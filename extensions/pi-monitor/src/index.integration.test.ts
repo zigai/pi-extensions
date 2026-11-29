@@ -22,6 +22,7 @@ import { Compile } from "typebox/compile";
 import { afterEach, expect, it } from "vitest";
 import monitorExtension from "./index.ts";
 import {
+    MAX_FRAME_BYTES,
     monitorSchema,
     stopOutputSchema,
     type CommandArgs,
@@ -344,6 +345,41 @@ function frame(opcode: number, payload: Buffer): Buffer {
     return Buffer.concat([Buffer.from([0x80 | opcode, payload.length]), payload]);
 }
 
+function onClientFrames(socket: Socket, onFrame: (opcode: number, payload: Buffer) => void): void {
+    let pending = Buffer.alloc(0);
+    socket.on("data", (chunk: Buffer) => {
+        pending = Buffer.concat([pending, chunk]);
+        for (;;) {
+            if (pending.length < 2) return;
+
+            const lengthMarker = (pending[1] ?? 0) & 0x7f;
+            let offset = 2;
+            let length = lengthMarker;
+            if (lengthMarker === 126) {
+                if (pending.length < 4) return;
+                length = pending.readUInt16BE(2);
+                offset = 4;
+            } else if (lengthMarker === 127) {
+                if (pending.length < 10) return;
+                length = Number(pending.readBigUInt64BE(2));
+                offset = 10;
+            }
+
+            const end = offset + 4 + length;
+            if (pending.length < end) return;
+
+            const mask = pending.subarray(offset, offset + 4);
+            const payload = Buffer.from(
+                pending
+                    .subarray(offset + 4, end)
+                    .map((byte, index) => byte ^ (mask[index % 4] ?? 0)),
+            );
+            onFrame((pending[0] ?? 0) & 0x0f, payload);
+            pending = pending.subarray(end);
+        }
+    });
+}
+
 async function startWebSocketServer(send: (socket: Socket) => void): Promise<string> {
     server = createServer();
     server.on("upgrade", (request, socket: Socket) => {
@@ -383,4 +419,29 @@ it("turns WebSocket frames into events and reports the close", async () => {
     const all = runtime.notifications().join("\n");
     expect(runtime.notifications()[0]).toContain("deploy started");
     expect(all).toContain("[binary frame, 3 bytes]");
+});
+
+it("drops an oversized frame, closes the socket and keeps running", async () => {
+    const runtime = await createRuntime();
+    await runtime.session.prompt("Start watching");
+    const url = await startWebSocketServer((socket) => {
+        const payload = Buffer.alloc(MAX_FRAME_BYTES + 10, "a");
+        const header = Buffer.alloc(10);
+        header.writeUInt8(0x81, 0);
+        header.writeUInt8(127, 1);
+        header.writeBigUInt64BE(BigInt(payload.length), 2);
+        socket.write(Buffer.concat([header, payload]));
+        onClientFrames(socket, (opcode, payload) => {
+            if (opcode === 0x8) socket.end(frame(0x8, payload.subarray(0, 2)));
+        });
+    });
+
+    await runtime.startWebSocket({ description: "big frames", url });
+
+    await expect
+        .poll(() => runtime.notifications().at(-1), { timeout: 5000 })
+        .toContain("connection closed (code 4009)");
+    expect(runtime.notifications().join("\n")).toContain(
+        `Dropped ${MAX_FRAME_BYTES + 10}-byte frame`,
+    );
 });

@@ -545,7 +545,9 @@ export class Monitors {
                     const line = `[Dropped ${size}-byte frame (exceeds ${MAX_FRAME_BYTES}); closing]`;
                     this.append(monitor, `${line}\n`);
                     monitor.events.pushMessage(line);
-                    socket.close(1009);
+
+                    // WebSocket clients may only send 1000 or 3000-4999; 4009 mirrors 1009.
+                    socket.close(4009, "frame too large");
                     return;
                 }
 
