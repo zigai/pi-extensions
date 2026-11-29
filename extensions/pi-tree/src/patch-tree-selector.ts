@@ -81,7 +81,10 @@ type TreeSelectorPrototype = {
 type PatchTreeSelectorOptions = {
     readonly treeSelectorComponent?: TreeSelectorConstructor;
     readonly theme: () => TreeTheme | undefined;
-    readonly patchTreeHeaderText?: (prototype: TreeHeaderPatchTarget) => void;
+    readonly patchTreeHeaderText?: (
+        prototype: TreeHeaderPatchTarget,
+        getTheme?: () => TreeTheme | undefined,
+    ) => void;
     readonly settings?: TreePatchSettings;
 };
 
@@ -280,7 +283,11 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
     const treeListPrototype = treeListPrototypeValue;
 
     if (isTreeHeaderPatchTarget(selectorPrototype)) {
-        patchHeaderText(selectorPrototype);
+        patchHeaderText(selectorPrototype, () => {
+            const candidate = patchState.getTheme();
+            if (isTreeTheme(candidate)) return candidate;
+            return undefined;
+        });
     }
 
     selectorPrototype.getTreeList = function patchedGetTreeList(this: TreeSelectorInstance) {

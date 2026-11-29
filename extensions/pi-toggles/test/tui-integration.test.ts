@@ -151,7 +151,7 @@ describe.each(tuiModes)("TogglesPanel through the Pi $name TUI", ({ create }) =>
         await terminal.settle();
 
         expect(panel.focused).toBe(true);
-        expect(terminal.screenText()).toContain("Pi Toggles  SESSION POLICY");
+        expect(terminal.screenText()).toContain("Pi Toggles · Session Policy");
         expect(terminal.screenText()).toContain("Tools 15");
         expect(terminal.screenText()).toContain("Profile 1");
         expect(terminal.screenText()).toContain("read");

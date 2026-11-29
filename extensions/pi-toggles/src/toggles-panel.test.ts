@@ -82,17 +82,17 @@ describe("TogglesPanel", () => {
 
         const lines = panel.render(36);
         expect(lines.every((line) => visibleWidth(line) <= 36)).toBe(true);
-        expect(lines.join("\n")).toContain("ctrl+s apply");
-        expect(lines.join("\n")).toContain("esc cancel");
+        expect(lines.join("\n")).toContain("Ctrl+S apply");
+        expect(lines.join("\n")).toContain("Esc cancel");
     });
 
     it("promotes capability context into columns on wide terminals", () => {
         const panel = new TogglesPanel([item("tool", "read")], "global", styles, vi.fn(), vi.fn());
 
         const output = panel.render(120).join("\n");
-        expect(output).toContain("EFFECTIVE");
-        expect(output).toContain("DECIDED BY");
-        expect(output).toContain("DESCRIPTION");
+        expect(output).toContain("Effective");
+        expect(output).toContain("Decided By");
+        expect(output).toContain("Description");
         expect(output).toContain("Description for read");
     });
 

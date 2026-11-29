@@ -67,6 +67,8 @@ function policyStyle(styles: TogglesPanelStyles, value: string): (text: string) 
         case "name-only":
         case "user-only":
             return styles.success;
+        case "lazy":
+            return styles.accent;
         case "off":
             return styles.error;
         case "unsupported":
@@ -75,6 +77,11 @@ function policyStyle(styles: TogglesPanelStyles, value: string): (text: string) 
         default:
             return styles.muted;
     }
+}
+
+function titleCaseScope(scope: string): string {
+    if (scope.length === 0) return "";
+    return `${scope[0]!.toUpperCase()}${scope.slice(1).toLowerCase()}`;
 }
 
 function tableLayout(width: number): TableLayout | undefined {
@@ -236,7 +243,7 @@ export class TogglesPanel implements Component, Focusable {
     }
 
     private renderTitle(width: number): string {
-        const title = `${this.styles.accent(this.styles.bold("Pi Toggles"))}  ${this.styles.dim(`${this.scope.toUpperCase()} POLICY`)}`;
+        const title = `${this.styles.accent(this.styles.bold("Pi Toggles"))} ${this.styles.dim("·")} ${this.styles.muted(`${titleCaseScope(this.scope)} Policy`)}`;
         const items = this.filteredItems();
         if (items.length <= MAX_VISIBLE_ROWS) {
             return truncateToWidth(`  ${title}`, width, "");
@@ -286,29 +293,44 @@ export class TogglesPanel implements Component, Focusable {
                 index === this.activeTabIndex
                     ? this.styles.selected(this.styles.bold(label))
                     : this.styles.muted(label);
-            if (visibleWidth(line) > 2 && visibleWidth(line) + visibleWidth(styled) + 1 > width) {
+            const separator = line === "  " ? "" : this.styles.dim("│");
+            if (
+                line !== "  " &&
+                visibleWidth(line) + visibleWidth(separator) + visibleWidth(styled) > width
+            ) {
                 lines.push(truncateToWidth(line, width, ""));
                 line = "  ";
             }
-            line += `${styled} `;
+            line += `${line === "  " ? "" : separator}${styled}`;
         }
         lines.push(truncateToWidth(line, width, ""));
         return lines;
     }
 
     private renderFooter(width: number): string[] {
-        const segments = ["←/→ tabs", "↑/↓ navigate", "enter change", "ctrl+s apply", "esc cancel"];
+        const hints: readonly (readonly [string, string])[] = [
+            ["←/→", "tabs"],
+            ["↑/↓", "navigate"],
+            ["Enter", "change"],
+            ["Ctrl+S", "apply"],
+            ["Esc", "cancel"],
+        ];
+        const sep = this.styles.dim(" · ");
         const lines: string[] = [];
         let line = "  ";
-        for (const segment of segments) {
-            const separator = line === "  " ? "" : " • ";
-            if (line !== "  " && visibleWidth(line) + separator.length + segment.length > width) {
-                lines.push(this.styles.dim(truncateToWidth(line, width, "")));
+        for (const [key, action] of hints) {
+            const segment = `${this.styles.text(key)} ${this.styles.dim(action)}`;
+            const separator = line === "  " ? "" : sep;
+            if (
+                line !== "  " &&
+                visibleWidth(line) + visibleWidth(separator) + visibleWidth(segment) > width
+            ) {
+                lines.push(truncateToWidth(line, width, ""));
                 line = "  ";
             }
-            line += `${line === "  " ? "" : " • "}${segment}`;
+            line += `${line === "  " ? "" : sep}${segment}`;
         }
-        lines.push(this.styles.dim(truncateToWidth(line, width, "")));
+        lines.push(truncateToWidth(line, width, ""));
         return lines;
     }
 
@@ -340,17 +362,17 @@ export class TogglesPanel implements Component, Focusable {
         const lines: string[] = [];
         const layout = tableLayout(width);
         if (layout !== undefined) {
-            const headers = [cell("NAME", layout.nameWidth), cell("POLICY", POLICY_COLUMN_WIDTH)];
+            const headers = [cell("Name", layout.nameWidth), cell("Policy", POLICY_COLUMN_WIDTH)];
             if (layout.effectiveWidth !== undefined) {
-                headers.push(cell("EFFECTIVE", layout.effectiveWidth));
+                headers.push(cell("Effective", layout.effectiveWidth));
             }
             if (layout.decidedByWidth !== undefined) {
-                headers.push(cell("DECIDED BY", layout.decidedByWidth));
+                headers.push(cell("Decided By", layout.decidedByWidth));
             }
             if (layout.descriptionWidth !== undefined) {
-                headers.push(descriptionCell("DESCRIPTION", layout.descriptionWidth));
+                headers.push(descriptionCell("Description", layout.descriptionWidth));
             }
-            lines.push(this.styles.dim(`  ${headers.join("  ")}`));
+            lines.push(this.styles.muted(this.styles.bold(`  ${headers.join("  ")}`)));
         }
         for (let index = startIndex; index < endIndex; index += 1) {
             const item = items[index];

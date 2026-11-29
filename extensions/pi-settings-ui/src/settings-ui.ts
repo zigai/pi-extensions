@@ -629,6 +629,31 @@ function rightAlignedLine(left: string, right: string, width: number): string {
     return `${baseLine}${" ".repeat(gap)}${right}`;
 }
 
+type ShortcutHint = readonly [key: string, action: string];
+
+function formatShortcutHints(theme: SettingsUiTheme, hints: readonly ShortcutHint[]): string {
+    return hints
+        .map(([key, action]) => `${theme.fg("text", key)} ${theme.fg("dim", action)}`)
+        .join(theme.fg("dim", " · "));
+}
+
+function fieldValueColor(field: EditorFieldView): Parameters<SettingsUiTheme["fg"]>[0] {
+    const { value } = field;
+    if (value === undefined || value === null) return "dim";
+    if (isJsonBoolean(value)) return value ? "success" : "muted";
+    if (isJsonNumber(value)) return "syntaxNumber";
+    if (isJsonArray(value)) return value.length === 0 ? "dim" : "text";
+    if (isJsonObject(value)) return Object.keys(value).length === 0 ? "dim" : "text";
+    if (
+        isJsonString(value) &&
+        (field.control._tag === "ChoiceControl" ||
+            (field.control._tag === "ReadOnlyControl" && field.control.fixedValue !== undefined))
+    ) {
+        return "accent";
+    }
+    return "text";
+}
+
 function border(theme: SettingsUiTheme, width: number): string {
     return theme.fg("border", "─".repeat(Math.max(1, width)));
 }
@@ -662,6 +687,7 @@ export class SettingsEditorComponent implements Component, Focusable {
     private discardArmed = false;
     private _focused = false;
     private readonly tabPickerKey: KeyId;
+    private readonly tabPickerKeyLabel: string;
     private readonly tabPickerHint: string;
 
     constructor(private readonly options: SettingsEditorComponentOptions) {
@@ -669,11 +695,12 @@ export class SettingsEditorComponent implements Component, Focusable {
         if (!isPickerShortcut(key)) throw new Error("Invalid settings-tab picker shortcut.");
 
         this.tabPickerKey = key;
-        this.tabPickerHint = `${key
+        this.tabPickerKeyLabel = key
             .toLowerCase()
             .split("+")
             .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-            .join("+")} choose`;
+            .join("+");
+        this.tabPickerHint = `${this.tabPickerKeyLabel} choose`;
     }
 
     get focused(): boolean {
@@ -976,18 +1003,37 @@ export class SettingsEditorComponent implements Component, Focusable {
                         field.control._tag !== "NullControl",
                 );
         const structuredTextEditing = this.structuredEditing?.textEditing;
-        const help =
+        const helpHints: readonly ShortcutHint[] =
             this.editing !== undefined ||
             this.inlineEditing !== undefined ||
             structuredTextEditing !== undefined
-                ? "Enter apply • Esc cancel"
+                ? [
+                      ["Enter", "apply"],
+                      ["Esc", "cancel"],
+                  ]
                 : this.structuredEditing !== undefined
-                  ? "Enter change • Del remove • Esc back"
+                  ? [
+                        ["Enter", "change"],
+                        ["Del", "remove"],
+                        ["Esc", "back"],
+                    ]
                   : canChange
-                    ? `Tab switch • ${this.tabPickerHint} • Ctrl+G scope • Enter change • Esc close`
-                    : `Tab switch • ${this.tabPickerHint} • Ctrl+G scope • Esc close`;
+                    ? [
+                          ["Tab", "switch"],
+                          [this.tabPickerKeyLabel, "choose"],
+                          ["Ctrl+G", "scope"],
+                          ["Enter", "change"],
+                          ["Esc", "close"],
+                      ]
+                    : [
+                          ["Tab", "switch"],
+                          [this.tabPickerKeyLabel, "choose"],
+                          ["Ctrl+G", "scope"],
+                          ["Enter", "change"],
+                          ["Esc", "close"],
+                      ];
 
-        footer.push(...wrapInset(this.options.theme.fg("dim", help), safeWidth));
+        footer.push(...wrapInset(formatShortcutHints(this.options.theme, helpHints), safeWidth));
         footer.push(border(this.options.theme, safeWidth));
 
         if (this.options.model.extensionCount === 0) {
@@ -1026,7 +1072,7 @@ export class SettingsEditorComponent implements Component, Focusable {
         if (header.showFieldCounter && counter !== undefined)
             counterWidth = visibleWidth(counter) + 1;
 
-        const navigationWidth = width - visibleWidth(title) - 2 - counterWidth;
+        const navigationWidth = width - visibleWidth(title) - 3 - counterWidth;
         const separateNavigation = navigationWidth < 32;
         let navigation = this.renderNavigation(navigationWidth);
         if (separateNavigation) navigation = this.renderNavigation(width - counterWidth);
@@ -1037,9 +1083,9 @@ export class SettingsEditorComponent implements Component, Focusable {
             this.navigationColumn = 0;
         }
 
-        const primary = `${title}  ${navigation}`;
+        const primary = `${title} ${this.options.theme.fg("dim", "│")}${navigation}`;
         const scope = this.renderScope(width);
-        const hint = this.options.theme.fg("dim", this.tabPickerHint);
+        const hint = formatShortcutHints(this.options.theme, [[this.tabPickerKeyLabel, "choose"]]);
         const lines = [primary];
         if (separateNavigation) lines.splice(0, 1, title, navigation);
 
@@ -1084,21 +1130,17 @@ export class SettingsEditorComponent implements Component, Focusable {
                 this.tabChoices().find((choice) => choice.tabIndex === this.searchScope)?.title ??
                 "Everything";
 
-            let searchHint = " Ctrl+F";
-            let scopeHint = " Ctrl+S";
+            const searchHint =
+                this.tabPickerKey === Key.ctrl("f")
+                    ? ""
+                    : ` ${this.options.theme.fg("text", "Ctrl+F")}`;
+            const scopeHint =
+                this.tabPickerKey === Key.ctrl("s")
+                    ? ""
+                    : ` ${this.options.theme.fg("text", "Ctrl+S")}`;
+            const searchLine = `${this.options.theme.fg("muted", "Search settings…")}${searchHint}${this.options.theme.fg("dim", " · Search scope: ")}${this.options.theme.fg("accent", searchScope)}${scopeHint}`;
 
-            if (this.tabPickerKey === Key.ctrl("f")) searchHint = "";
-            if (this.tabPickerKey === Key.ctrl("s")) scopeHint = "";
-
-            lines.push(
-                ...wrapTextWithAnsi(
-                    this.options.theme.fg(
-                        "dim",
-                        `Search settings…${searchHint} · Search scope: ${searchScope}${scopeHint}`,
-                    ),
-                    width,
-                ),
-            );
+            lines.push(...wrapTextWithAnsi(searchLine, width));
         }
 
         return lines.map((line) => truncateToWidth(line, width, ""));
@@ -1150,7 +1192,7 @@ export class SettingsEditorComponent implements Component, Focusable {
                 return { start, end: column - 1, activate: part.activate };
             });
 
-            return parts.map((part) => part.text).join(" ");
+            return parts.map((part) => part.text).join(this.options.theme.fg("dim", "│"));
         };
         const all = renderParts(
             choices.map((choice) => ({
@@ -1325,7 +1367,12 @@ export class SettingsEditorComponent implements Component, Focusable {
 
         lines.push(
             border(this.options.theme, width),
-            this.options.theme.fg("dim", "Type to filter • ↑↓ move • Enter select • Esc cancel"),
+            formatShortcutHints(this.options.theme, [
+                ["Type", "to filter"],
+                ["↑/↓", "move"],
+                ["Enter", "select"],
+                ["Esc", "cancel"],
+            ]),
         );
 
         return lines;
@@ -1389,7 +1436,12 @@ export class SettingsEditorComponent implements Component, Focusable {
 
         lines.push(
             border(this.options.theme, width),
-            this.options.theme.fg("dim", "Type to filter • ↑↓ move • Enter select • Esc cancel"),
+            formatShortcutHints(this.options.theme, [
+                ["Type", "to filter"],
+                ["↑/↓", "move"],
+                ["Enter", "select"],
+                ["Esc", "cancel"],
+            ]),
         );
 
         return lines;
@@ -1461,7 +1513,7 @@ export class SettingsEditorComponent implements Component, Focusable {
             Math.min(12, this.options.tui.terminal.rows - 10 - visible.length - categoryCount * 2),
         );
         const maxLabelWidth = Math.max(1, width - 12);
-        const minLabelWidth = Math.min(12, maxLabelWidth);
+        const minLabelWidth = Math.min(22, maxLabelWidth);
         const labelWidth = Math.min(
             maxLabelWidth,
             Math.max(minLabelWidth, ...visible.map((field) => visibleWidth(field.label))),
@@ -1475,7 +1527,7 @@ export class SettingsEditorComponent implements Component, Focusable {
                 lines.push("");
                 lines.push(
                     truncateToWidth(
-                        `  ${this.options.theme.fg("muted", this.options.theme.bold(group))}`,
+                        `  ${this.options.theme.fg("mdHeading", this.options.theme.bold(group))}`,
                         width,
                         "",
                     ),
@@ -1488,16 +1540,25 @@ export class SettingsEditorComponent implements Component, Focusable {
             const prefix = selected ? this.options.theme.fg("accent", "▎") : " ";
             const label = paddedLine(field.label, labelWidth);
             const valueWidth = Math.max(1, width - labelWidth - 4);
-            const color = selected ? "accent" : field.overridden ? "text" : "muted";
+            const valueColor = fieldValueColor(field);
             const inlineEditing = this.inlineEditing;
             const inlineValue =
                 inlineEditing?.fieldIndex === index
                     ? renderInlineControl(inlineEditing.input, field.control, valueWidth)
                     : undefined;
+            const styledLabel = selected
+                ? this.options.theme.fg("accent", this.options.theme.bold(label))
+                : this.options.theme.fg(field.overridden ? "accent" : "text", label);
             const value =
                 inlineValue ??
-                this.options.theme.fg(color, truncateWithEllipsis(displayValue(field), valueWidth));
-            const row = `${prefix} ${this.options.theme.fg(color, label)}  ${value}`;
+                this.options.theme.fg(
+                    selected && valueColor === "dim" ? "muted" : valueColor,
+                    truncateWithEllipsis(displayValue(field), valueWidth),
+                );
+            const rawRow = truncateToWidth(`${prefix} ${styledLabel}  ${value}`, width, "");
+            const row = selected
+                ? this.options.theme.bg("selectedBg", paddedLine(rawRow, width))
+                : rawRow;
 
             if (selected) selectedLine = lines.length;
             lines.push(truncateToWidth(row, width, ""));
@@ -1517,22 +1578,19 @@ export class SettingsEditorComponent implements Component, Focusable {
                 ? `${this.options.model.activeScope === "global" ? "Global" : "Project"} override; Delete restores the inherited or default value.`
                 : "Inherited or default value.";
             const requirement = selected.required ? " Required setting." : "";
-            const details =
+            const meta =
                 selected.constraints === ""
-                    ? `${selected.description} ${origin}${requirement}`
-                    : `${selected.description} ${origin}${requirement} (${selected.constraints})`;
+                    ? `${origin}${requirement}`
+                    : `${origin}${requirement} (${selected.constraints})`;
             const guidance = controlGuidance(selected.control);
+            const trailing = guidance === "" ? meta : `${meta} ${guidance}`;
+            const styledDetails =
+                selected.description === ""
+                    ? this.options.theme.fg("dim", trailing)
+                    : `${this.options.theme.fg("muted", selected.description)} ${this.options.theme.fg("dim", trailing)}`;
 
             detailsLines.push("");
-            detailsLines.push(
-                ...wrapInset(
-                    this.options.theme.fg(
-                        "dim",
-                        guidance === "" ? details : `${details} ${guidance}`,
-                    ),
-                    width,
-                ),
-            );
+            detailsLines.push(...wrapInset(styledDetails, width));
 
             if (this.inlineEditing?.error !== undefined) {
                 errorLines.push(

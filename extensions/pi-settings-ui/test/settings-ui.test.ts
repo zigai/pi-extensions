@@ -720,7 +720,7 @@ describe("settings TUI", () => {
         expect(initial).toContain("Steering mode");
         expect(initial).not.toContain(" Extensions ");
         expect(initial).toContain("Type to search");
-        expect(initial).not.toContain("Tab switch • Ctrl+P choose");
+        expect(initial).not.toContain("Tab switch · Ctrl+P choose");
         expect(initial).toContain("First Extension");
         expect(initial).toContain("Second Extension");
         expect(model.activeExtensionId).toBe("pi-first");
@@ -1160,7 +1160,7 @@ describe("settings TUI", () => {
         const rendered = component.render(100).join("\n");
         expect(rendered).toContain("Threshold");
         expect(rendered).toContain("Nested");
-        expect(rendered).toContain("Enter apply • Esc cancel");
+        expect(rendered).toContain("Enter apply · Esc cancel");
         expect(rendered).not.toContain("Shift+Enter newline");
 
         component.handleInput("\u001b");
@@ -1193,7 +1193,7 @@ describe("settings TUI", () => {
         expect(rendered).toContain("First line");
         expect(rendered).toContain("Second line");
         expect(rendered).not.toContain("Name  short value");
-        expect(rendered).toContain("Enter apply • Esc cancel");
+        expect(rendered).toContain("Enter apply · Esc cancel");
     });
 
     it("renders searchable choices, sliders, path completion, colors, and comboboxes", async () => {
@@ -1369,7 +1369,7 @@ describe("settings TUI", () => {
         expect(slots).toContain("Slots");
         expect(slots).toContain("Entry 1");
         expect(slots).toContain("+ Add entry");
-        expect(slots).toContain("Enter change • Del remove • Esc back");
+        expect(slots).toContain("Enter change · Del remove · Esc back");
         expect(slots).not.toContain('[\n  "cwd"');
 
         component.handleInput("\r");
@@ -1396,7 +1396,7 @@ describe("settings TUI", () => {
         expect(inlineProvider).toContain("Provider");
         expect(inlineProvider).toContain("Model");
         expect(inlineProvider).toContain("+ Add entry");
-        expect(inlineProvider).toContain("Enter apply • Esc cancel");
+        expect(inlineProvider).toContain("Enter apply · Esc cancel");
 
         component.handleInput("\u001b");
         component.handleInput("\u001b");

@@ -128,7 +128,10 @@ export class SettingsSearch implements Component, Focusable {
             this.options.scopes.find((scope) => scope.tabIndex === this.scope)?.title ??
             "Everything";
 
-        lines.push(theme.fg("muted", `Search scope: ${scopeTitle} · Ctrl+S change`), "");
+        lines.push(
+            `${theme.fg("dim", "Search scope: ")}${theme.fg("accent", scopeTitle)}${theme.fg("dim", " · ")}${theme.fg("text", "Ctrl+S")} ${theme.fg("dim", "change")}`,
+            "",
+        );
 
         const count = this.visibleCount();
         if (this.scopeInput !== undefined) {
@@ -180,7 +183,16 @@ export class SettingsSearch implements Component, Focusable {
             }
         }
 
-        lines.push("", theme.fg("dim", "Type to search · ↑↓ move · Enter select · Esc back"));
+        const footerHints: readonly (readonly [string, string])[] = [
+            ["Type", "to search"],
+            ["↑/↓", "move"],
+            ["Enter", "select"],
+            ["Esc", "back"],
+        ];
+        const searchFooter = footerHints
+            .map(([key, action]) => `${theme.fg("text", key)} ${theme.fg("dim", action)}`)
+            .join(theme.fg("dim", " · "));
+        lines.push("", searchFooter);
 
         return lines.map((line) => truncateToWidth(line, width, ""));
     }
