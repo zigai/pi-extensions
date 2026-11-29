@@ -349,6 +349,19 @@ function stringifyPromptValue(value: ToolCall["arguments"]): string {
     }
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function truncateGraphemes(text: string, maxLength: number): string {
+    let end = 0;
+    for (const { segment } of graphemes.segment(text)) {
+        if (end + segment.length > maxLength) break;
+
+        end += segment.length;
+    }
+
+    return text.slice(0, end);
+}
+
 export function normalizeSessionName(
     rawName: string,
     minLength: number,
@@ -378,7 +391,7 @@ export function normalizeSessionName(
     }
 
     if (name.length > maxLength) {
-        name = name.slice(0, maxLength).trimEnd();
+        name = truncateGraphemes(name, maxLength).trimEnd();
     }
 
     return name.length >= minLength ? name : undefined;

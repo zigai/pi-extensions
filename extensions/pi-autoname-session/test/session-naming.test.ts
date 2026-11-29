@@ -202,6 +202,11 @@ describe("session naming", () => {
         expect(normalizeSessionName("A very long session name", 3, 10)).toBe("A very lon");
     });
 
+    it("never truncates inside an emoji", () => {
+        expect(normalizeSessionName("Fix login 🔥 bug", 3, 11)).toBe("Fix login");
+        expect(normalizeSessionName("Fix login 👩‍💻 bug", 3, 14)).toBe("Fix login");
+    });
+
     it("renders configurable prompt placeholders in a single pass", () => {
         const prompt = renderNamingPrompt(
             "{{reason}} {{cwd}} {{current_name}} {{conversation}} {{repository_context}}",
