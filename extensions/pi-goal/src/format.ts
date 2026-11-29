@@ -59,9 +59,15 @@ export function formatCompactTokenValue(value: number): string {
     return formatInteger(normalized);
   }
 
-  const unit = COMPACT_TOKEN_UNITS.find((candidate) => normalized >= candidate.value);
+  const index = COMPACT_TOKEN_UNITS.findIndex((candidate) => normalized >= candidate.value);
+  let unit = COMPACT_TOKEN_UNITS[index];
   if (!unit) {
     return formatInteger(normalized);
+  }
+
+  const larger = COMPACT_TOKEN_UNITS[index - 1];
+  if (larger && Math.round(normalized / unit.value) >= larger.value / unit.value) {
+    unit = larger;
   }
 
   const scaled = normalized / unit.value;

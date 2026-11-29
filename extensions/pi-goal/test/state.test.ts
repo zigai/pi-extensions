@@ -282,6 +282,10 @@ test("timeLimited goals can complete after the maximum-time checkpoint but canno
   assert.equal(updateGoalStatus(limited, "complete").goal?.status, "complete");
 });
 
+test("a compact token count that rounds up uses the larger unit", () => {
+  assert.equal(formatTokenValue(999_995), "1M (999,995)");
+});
+
 test("formatters show time constraints without token-limit terminology", () => {
   const created = createGoal(null, "finish", constraints(60, 300)).goal;
   assert.ok(created);
