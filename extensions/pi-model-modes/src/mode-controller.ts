@@ -53,6 +53,7 @@ export class ModeController {
 
     resetSession(): void {
         this.sessionGeneration += 1;
+        this.appliedSelection = null;
     }
 
     private requestEditorRender: (() => void) | undefined;
@@ -60,6 +61,10 @@ export class ModeController {
     private showThinkingLevelStatus = false;
     private customOverlay: ModeSpec | null = null;
     private lastObservedModel: Pick<ModeSpec, "provider" | "modelId"> = {};
+
+    // Omitted or capability-clamped thinking levels make inference ambiguous, so cycling
+    // starts from the tracked mode while the runtime still matches what it applied.
+    private appliedSelection: { mode: string; selection: ModeSpec } | null = null;
 
     constructor(
         private readonly pi: ModeControllerPi,
@@ -284,6 +289,7 @@ export class ModeController {
             }
 
             if (spec.thinkingLevel !== undefined) this.pi.setThinkingLevel(spec.thinkingLevel);
+            this.trackAppliedSelection(ctx);
         }
 
         if (!modelApplied) {
@@ -362,6 +368,7 @@ export class ModeController {
 
         if (this.runtime.currentMode === oldName) this.runtime.currentMode = newName;
         if (this.runtime.lastRealMode === oldName) this.runtime.lastRealMode = newName;
+        if (this.appliedSelection?.mode === oldName) this.appliedSelection.mode = newName;
 
         if (this.runtime.currentMode !== previousMode) this.onSelection?.(this.runtime.currentMode);
 
@@ -411,7 +418,13 @@ export class ModeController {
         if (names.length === 0) return;
 
         let baseMode =
-            findModeForModel(this.runtime.data.modes, ctx.model?.provider, ctx.model?.id) ??
+            this.trackedModeMatchingRuntime(ctx) ??
+            findModeForModel(
+                this.runtime.data.modes,
+                ctx.model?.provider,
+                ctx.model?.id,
+                this.pi.getThinkingLevel(),
+            ) ??
             this.runtime.currentMode;
         if (this.runtime.currentMode === CUSTOM_MODE_NAME && baseMode === CUSTOM_MODE_NAME) {
             baseMode = this.runtime.lastRealMode;
@@ -451,10 +464,12 @@ export class ModeController {
             this.runtime.data.modes,
             ctx.model?.provider,
             ctx.model?.id,
+            this.pi.getThinkingLevel(),
         );
         if (inferred !== null && inferred.length > 0) {
             this.runtime.currentMode = inferred;
             this.runtime.lastRealMode = inferred;
+            this.trackAppliedSelection(ctx);
         } else {
             this.runtime.currentMode = CUSTOM_MODE_NAME;
             this.customOverlay = this.getCurrentSelection();
@@ -491,6 +506,41 @@ export class ModeController {
         this.onSelection?.(this.runtime.currentMode);
 
         if (ctx.hasUI) this.requestEditorRender?.();
+    }
+
+    private trackAppliedSelection(ctx: ExtensionContext): void {
+        this.appliedSelection = {
+            mode: this.runtime.currentMode,
+            selection: {
+                provider: ctx.model?.provider,
+                modelId: ctx.model?.id,
+                thinkingLevel: this.pi.getThinkingLevel(),
+            },
+        };
+    }
+
+    private trackedModeMatchingRuntime(ctx: ExtensionContext): string | null {
+        const mode = this.runtime.currentMode;
+        const applied = this.appliedSelection;
+        if (
+            applied === null ||
+            applied.mode !== mode ||
+            mode === CUSTOM_MODE_NAME ||
+            !(mode in this.runtime.data.modes)
+        ) {
+            return null;
+        }
+
+        const { selection } = applied;
+        if (
+            selection.provider !== ctx.model?.provider ||
+            selection.modelId !== ctx.model?.id ||
+            selection.thinkingLevel !== this.pi.getThinkingLevel()
+        ) {
+            return null;
+        }
+
+        return mode;
     }
 
     private getFallbackModeSpec(ctx: ExtensionContext): ModeSpec {

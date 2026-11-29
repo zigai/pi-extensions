@@ -334,14 +334,18 @@ export function findModeForModel(
     modes: Record<string, ModeSpec>,
     provider: string | undefined,
     modelId: string | undefined,
+    thinkingLevel?: ThinkingLevel,
 ): string | null {
     if (provider === undefined || modelId === undefined) return null;
 
-    for (const name of orderedModeNames(modes)) {
-        if (modeUsesModel(modes[name], provider, modelId)) return name;
-    }
-
-    return null;
+    const matches = orderedModeNames(modes).filter((name) =>
+        modeUsesModel(modes[name], provider, modelId),
+    );
+    return (
+        matches.find((name) => modes[name]?.thinkingLevel === thinkingLevel) ??
+        matches.at(0) ??
+        null
+    );
 }
 
 type SessionEntryKind = {

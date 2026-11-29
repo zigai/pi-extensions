@@ -84,11 +84,12 @@ async function createFixture(root: string, agentDir: string, config: StartupConf
     const thinkingSelections: ThinkingLevel[] = [];
     const published: string[] = [];
     let selectModel: () => Promise<boolean> = async () => true;
+    let clampThinking: (level: ThinkingLevel) => ThinkingLevel = (level) => level;
     const controller = new ModeController(
         {
             getThinkingLevel: () => thinking,
             setThinkingLevel: (level) => {
-                thinking = level;
+                thinking = clampThinking(level);
                 thinkingSelections.push(level);
             },
             setModel: async (next) => {
@@ -124,6 +125,12 @@ async function createFixture(root: string, agentDir: string, config: StartupConf
         },
         setSelectionBehavior(behavior: typeof selectModel) {
             selectModel = behavior;
+        },
+        changeThinkingExternally(level: ThinkingLevel) {
+            thinking = level;
+        },
+        setThinkingClamp(clamp: typeof clampThinking) {
+            clampThinking = clamp;
         },
         async manuallySelect(id: string) {
             activeModel = model(id);
@@ -330,6 +337,117 @@ test("forward and backward cycling wrap in the persisted startup order", async (
         assert.deepEqual(f.modelSelections, ["second", "first", "second", "first", "second"]);
         assert.deepEqual(f.thinkingSelections, ["low", "high", "low", "high", "low"]);
         assert.equal(f.ctx.model?.id, "second");
+    });
+});
+
+test("cycling forward reaches every mode when two modes share a model", async () => {
+    const modes = {
+        fast: { ...first, thinkingLevel: "low" },
+        deep: { ...first, thinkingLevel: "high" },
+        other: second,
+    } satisfies Record<string, ModeSpec>;
+    await withFixture({ currentMode: "fast", modes }, async (f) => {
+        await f.controller.handleSessionActivated(f.ctx, { type: "session_start", reason: "new" });
+
+        const visited: string[] = [f.controller.currentMode];
+        for (let step = 0; step < 3; step += 1) {
+            await f.controller.cycle(f.ctx, 1);
+            visited.push(f.controller.currentMode);
+        }
+
+        assert.deepEqual(visited, ["fast", "deep", "other", "fast"]);
+    });
+});
+
+test("cycling from a mode that omits thinking advances to the next mode", async () => {
+    const modes = {
+        inherit: { provider: "synthetic", modelId: "first" },
+        deep: { ...first, thinkingLevel: "high" },
+        other: second,
+    } satisfies Record<string, ModeSpec>;
+    await withFixture({ currentMode: "inherit", modes }, async (f) => {
+        await f.controller.applyMode(f.ctx, "deep");
+        await f.controller.applyMode(f.ctx, "inherit");
+        assert.equal(f.thinking, "high");
+        const visited: string[] = [f.controller.currentMode];
+        for (let step = 0; step < 3; step += 1) {
+            await f.controller.cycle(f.ctx, 1);
+            visited.push(f.controller.currentMode);
+        }
+
+        assert.deepEqual(visited, ["inherit", "deep", "other", "inherit"]);
+    });
+});
+
+test("cycling from a capability-clamped mode advances to the next mode", async () => {
+    const modes = {
+        max: { ...first, thinkingLevel: "xhigh" },
+        deep: { ...first, thinkingLevel: "high" },
+        other: second,
+    } satisfies Record<string, ModeSpec>;
+    await withFixture({ currentMode: "max", modes }, async (f) => {
+        f.setThinkingClamp((level) => {
+            if (level === "xhigh") return "high";
+            return level;
+        });
+        await f.controller.applyMode(f.ctx, "max");
+        assert.equal(f.thinking, "high");
+        const visited: string[] = [f.controller.currentMode];
+        for (let step = 0; step < 3; step += 1) {
+            await f.controller.cycle(f.ctx, 1);
+            visited.push(f.controller.currentMode);
+        }
+
+        assert.deepEqual(visited, ["max", "deep", "other", "max"]);
+    });
+});
+
+test("cycling infers the position after thinking changes outside the tracked mode", async () => {
+    const modes = {
+        fast: { ...first, thinkingLevel: "low" },
+        deep: { ...first, thinkingLevel: "high" },
+        other: second,
+    } satisfies Record<string, ModeSpec>;
+    await withFixture({ currentMode: "fast", modes }, async (f) => {
+        await f.controller.applyMode(f.ctx, "fast");
+        f.changeThinkingExternally("high");
+
+        await f.controller.cycle(f.ctx, 1);
+        assert.equal(f.controller.currentMode, "other");
+    });
+});
+
+test("cycling after a reload replaces the active mode advances from the runtime match", async () => {
+    const one: ModeSpec = { provider: "synthetic", modelId: "first", thinkingLevel: "low" };
+    const modes = {
+        a: one,
+        b: { provider: "synthetic", modelId: "second", thinkingLevel: "low" },
+        c: one,
+        d: { provider: "synthetic", modelId: "legacy", thinkingLevel: "low" },
+    } satisfies Record<string, ModeSpec>;
+    await withFixture({ currentMode: "a", modes }, async (f) => {
+        await f.controller.applyMode(f.ctx, "a");
+        const { a: _deleted, ...remaining } = modes;
+        await writeFile(f.configPath, JSON.stringify({ currentMode: "b", modes: remaining }));
+
+        await f.controller.cycle(f.ctx, 1);
+        assert.equal(f.controller.currentMode, "d");
+        assert.equal(f.ctx.model?.id, "legacy");
+    });
+});
+
+test("resume infers the mode matching the restored thinking level", async () => {
+    const modes = {
+        fast: { provider: "synthetic", modelId: "existing", thinkingLevel: "low" },
+        deep: { provider: "synthetic", modelId: "existing", thinkingLevel: "medium" },
+    } satisfies Record<string, ModeSpec>;
+    await withFixture({ currentMode: "fast", modes }, async (f) => {
+        f.sessions.appendMessage({ role: "user", content: "restored message", timestamp: 1 });
+        await f.controller.handleSessionActivated(f.ctx, {
+            type: "session_start",
+            reason: "resume",
+        });
+        assert.equal(f.controller.currentMode, "deep");
     });
 });
 

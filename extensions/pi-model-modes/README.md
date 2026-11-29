@@ -18,7 +18,7 @@ pi install npm:@zigai/pi-model-modes
 - Uses the first configured cycle mode for fresh startup and `/new`, including its thinking level and border appearance.
 - Preserves the selected model and thinking level when resuming, forking, or reloading a session.
 
-Modes can store a provider, model, thinking level, and optional color. Their JSON object order is the exact cycle order; with configured modes, no implicit entries are added. Mode cycling matches the active provider and model, ignoring thinking level, and wraps from the last mode to the first and vice versa. Set `shortcuts.forward` or `shortcuts.backward` to add cycling shortcuts.
+Modes can store a provider, model, thinking level, and optional color. Their JSON object order is the exact cycle order; with configured modes, no implicit entries are added. Mode cycling advances from the active mode, matching provider, model, and thinking level after outside changes, and wraps from the last mode to the first and vice versa. Set `shortcuts.forward` or `shortcuts.backward` to add cycling shortcuts.
 
 The first mode is marked **(startup)** in the picker. To change startup selection, use `Ctrl+Shift+M` → `Configure modes…` → select a mode → `Move to first / use on startup`, or reorder the `modes` object in the configuration file. Reordering does not switch the active session; it takes effect on the next fresh session. New modes append to the cycle, renaming preserves position, and deleting the first mode makes the next one the startup mode.
 
