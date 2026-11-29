@@ -54,10 +54,10 @@
     "proper-lockfile": "4.1.2"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@earendil-works/pi-tui": "1.6.0",
+    "@earendil-works/pi-agent-core": "1.6.1",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-tui": "1.6.1",
     "@types/node": "~22.19.21",
     "@types/proper-lockfile": "4.1.4",
     "@vitest/coverage-v8": "5.1.0",
@@ -69,7 +69,7 @@
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",
     "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-coding-agent": "^1.6.1",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },

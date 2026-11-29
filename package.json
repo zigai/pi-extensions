@@ -55,10 +55,10 @@
     "@zigai/pi-extension-settings": "0.6.1"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@earendil-works/pi-tui": "1.6.0",
+    "@earendil-works/pi-agent-core": "1.6.1",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-tui": "1.6.1",
     "@types/node": "~22.19.21",
     "@vitest/coverage-v8": "5.1.0",
     "oxfmt": "0.79.0",
@@ -81,13 +81,13 @@
   },
   "packageManager": "npm@11.19.0",
   "overrides": {
-    "@earendil-works/pi-agent-core": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-codemode": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@earendil-works/pi-mcp": "1.6.0",
-    "@earendil-works/pi-telemetry": "1.6.0",
-    "@earendil-works/pi-tui": "1.6.0"
+    "@earendil-works/pi-agent-core": "1.6.1",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-codemode": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-mcp": "1.6.1",
+    "@earendil-works/pi-telemetry": "1.6.1",
+    "@earendil-works/pi-tui": "1.6.1"
   },
   "allowScripts": {
     "node-pty@1.1.0": true,

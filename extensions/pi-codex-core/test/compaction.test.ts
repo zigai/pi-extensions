@@ -2111,6 +2111,7 @@ test("shrinks oversized tool outputs before remote v2 compaction", async () => {
         call_id: "call/1",
         name: "read",
         arguments: JSON.stringify({ path: "big.txt" }),
+        status: "completed",
     });
     const outputItem = responseInput(requestBody).find(
         (item) => isRecord(item) && item.type === "function_call_output",

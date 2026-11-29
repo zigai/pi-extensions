@@ -6,7 +6,7 @@ export function createSettingsCommandEditor(
     base: EditorComponent,
     keybindings: Pick<KeybindingsManager, "matches">,
     openSettings: () => Promise<void>,
-    reportOpenFailure: () => void,
+    reportOpenFailure: (cause: unknown) => void,
 ): EditorComponent {
     let opening = false;
     const handleInput = base.handleInput.bind(base);
@@ -24,9 +24,9 @@ export function createSettingsCommandEditor(
                 () => {
                     opening = false;
                 },
-                () => {
+                (cause: unknown) => {
                     opening = false;
-                    reportOpenFailure();
+                    reportOpenFailure(cause);
                 },
             );
 

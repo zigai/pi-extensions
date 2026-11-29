@@ -55,9 +55,9 @@
     "glob": "^14.0.6"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@earendil-works/pi-tui": "1.6.0",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-tui": "1.6.1",
     "@types/node": "~22.19.21",
     "@vitest/coverage-v8": "5.1.0",
     "@xterm/headless": "^6.0.0",

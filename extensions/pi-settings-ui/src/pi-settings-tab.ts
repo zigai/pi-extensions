@@ -153,11 +153,6 @@ const PI_SETTINGS_ENTRIES: readonly PiSettingEntry[] = [
         description: "Render Mermaid code blocks as Unicode diagrams",
     },
     {
-        id: "cache-miss-notices",
-        label: "Cache miss notices",
-        description: "Show transcript notices for cache costs and provider recovery diagnostics",
-    },
-    {
         id: "collapse-changelog",
         label: "Collapse changelog",
         description: "Show condensed changelog after updates",
@@ -192,6 +187,12 @@ const PI_SETTINGS_ENTRIES: readonly PiSettingEntry[] = [
         id: "warnings",
         label: "Warnings",
         description: "Enable or disable individual warnings",
+    },
+    {
+        id: "notices",
+        label: "Notices",
+        description:
+            "Notices about cache misses, cache warming, compaction costs and dropped reasoning",
     },
     {
         id: "model-thinking",
@@ -442,7 +443,6 @@ export class PiSettingsTab implements PiSettingsPane {
             availableThemes: ui.getAllThemes().map(({ name }) => name),
             hideThinkingBlock: settings.getHideThinkingBlock(),
             mermaidRenderingMode: settings.getMermaidRenderingMode(),
-            showCacheMissNotices: settings.getShowCacheMissNotices(),
             collapseChangelog: settings.getCollapseChangelog(),
             enableInstallTelemetry: settings.getEnableInstallTelemetry(),
             doubleEscapeAction: settings.getDoubleEscapeAction(),
@@ -464,6 +464,7 @@ export class PiSettingsTab implements PiSettingsPane {
             fullscreenCopyOnSelect: settings.getFullscreenCopyOnSelect(),
             fullscreenWheelScrollLines: settings.getFullscreenWheelScrollLines(),
             warnings: settings.getWarnings(),
+            notices: settings.getNotices(),
         };
         if (model !== undefined) config.currentModel = model;
 
@@ -573,10 +574,6 @@ export class PiSettingsTab implements PiSettingsPane {
                 this.persist(["markdown", "mermaid"], mode, () =>
                     settings.setMermaidRenderingMode(mode),
                 ),
-            onShowCacheMissNoticesChange: (shown) =>
-                this.persist(["showCacheMissNotices"], shown, () =>
-                    settings.setShowCacheMissNotices(shown),
-                ),
             onCollapseChangelogChange: (collapsed) =>
                 this.persist(["collapseChangelog"], collapsed, () =>
                     settings.setCollapseChangelog(collapsed),
@@ -671,6 +668,8 @@ export class PiSettingsTab implements PiSettingsPane {
                 this.persist(["warnings"], warningSettingsValue(warnings), () =>
                     settings.setWarnings(warnings),
                 ),
+            onNoticeChange: (key, shown) =>
+                this.persist(["notices", key], shown, () => settings.setNotice(key, shown)),
             onCancel,
         };
     }

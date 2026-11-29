@@ -101,7 +101,11 @@ export default function extension(pi: ExtensionAPI): void {
                     base,
                     keybindings,
                     async () => openSettingsEditor(pi, ctx),
-                    () => ctx.ui.notify("Settings could not be opened", "error"),
+                    (cause) =>
+                        ctx.ui.notify(
+                            `Settings could not be opened: ${cause instanceof Error ? cause.message : String(cause)}`,
+                            "error",
+                        ),
                 ),
         );
 

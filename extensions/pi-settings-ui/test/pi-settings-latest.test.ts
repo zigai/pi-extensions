@@ -124,6 +124,32 @@ describe("latest native settings contract", () => {
         },
     );
 
+    it.each(["global", "project"] as const)(
+        "persists one notice toggle in %s scope",
+        async (scope) => {
+            const { tab, cwd, agentDir, globalSettings, projectSettings } = await fixture();
+            tab.selectScope(scope);
+            openSetting(tab, "Notices");
+            tab.handleInput("\r");
+            await tab.flush();
+
+            const target =
+                scope === "global"
+                    ? join(agentDir, "settings.json")
+                    : join(cwd, ".pi", "settings.json");
+            const saved: unknown = JSON.parse(await readFile(target, "utf8"));
+            expect(saved).toMatchObject({ notices: { cacheMisses: true } });
+            expect(saved).not.toHaveProperty("notices.cacheWarming");
+
+            expect(globalSettings.getNotices().cacheMisses).toBe(scope === "global");
+            await projectSettings.reload();
+            expect(projectSettings.getNotices()).toMatchObject({
+                cacheMisses: true,
+                cacheWarming: false,
+            });
+        },
+    );
+
     it("persists cache warming in global scope", async () => {
         const { tab, globalSettings, notifications, agentDir } = await fixture();
         expect(globalSettings.getCacheWarmingMode()).toBe("idle");

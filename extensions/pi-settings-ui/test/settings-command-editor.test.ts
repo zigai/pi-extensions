@@ -60,6 +60,25 @@ describe("reserved settings command editor", () => {
         expect(base.inputs).toEqual([]);
     });
 
+    it("reports why settings could not be opened", async () => {
+        const failure = new TypeError("settings getter missing");
+        const reported: unknown[] = [];
+        const editor = createSettingsCommandEditor(
+            new RecordingEditor(),
+            submitKeys,
+            async () => {
+                throw failure;
+            },
+            (cause) => {
+                reported.push(cause);
+            },
+        );
+        editor.setText("/settings");
+        editor.handleInput("\r");
+
+        await expect.poll(() => reported).toEqual([failure]);
+    });
+
     it("preserves an independently registered editor capability", () => {
         const base = new RecordingEditor();
         const capability = Symbol.for("test.editor.document");
