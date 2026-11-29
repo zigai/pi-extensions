@@ -108,6 +108,13 @@ export class Timestamps {
         { timestamp: Moment | undefined; details: string[] }
     >();
 
+    private readonly rowPatches = new WeakMap<Component, { dispose(): void }[]>();
+    private readonly patchedRows = new Set<WeakRef<Component>>();
+
+    private readonly releasedRows = new FinalizationRegistry<WeakRef<Component>>((row) => {
+        this.patchedRows.delete(row);
+    });
+
     private readonly completions = new WeakMap<object, number>();
     private readonly history = new WeakMap<object, string>();
     private readonly prototype: StaticDecode<typeof prototypeSchema>;
@@ -546,7 +553,11 @@ export class Timestamps {
                 throw cause;
             }
 
-            this.patches.push(renderPatch, mousePatch);
+            const patched = new WeakRef(component);
+
+            this.rowPatches.set(component, [renderPatch, mousePatch]);
+            this.patchedRows.add(patched);
+            this.releasedRows.register(component, patched);
             this.rows.set(component, row);
         } catch {
             if (!this.warned) {
@@ -564,6 +575,15 @@ export class Timestamps {
 
         this.disposed = true;
         if (this.timer !== undefined) clearInterval(this.timer);
+
+        for (const patched of [...this.patchedRows].reverse()) {
+            const component = patched.deref();
+            if (component === undefined) continue;
+
+            for (const patch of this.rowPatches.get(component)?.reverse() ?? []) patch.dispose();
+        }
+
+        this.patchedRows.clear();
 
         for (const patch of this.patches.reverse()) patch.dispose();
         this.patches.length = 0;

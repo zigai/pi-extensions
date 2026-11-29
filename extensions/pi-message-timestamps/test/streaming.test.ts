@@ -76,6 +76,7 @@ const hostSchema = Type.Object({
     chatContainer: Type.Object({
         children: Type.Array(rowSchema),
         addChild: Type.Function([Type.Unknown()], Type.Void()),
+        clear: Type.Function([], Type.Void()),
     }),
     streamingComponent: Type.Optional(rowSchema),
     handleEvent: Type.Function([Type.Unknown()], Type.Unknown()),
@@ -592,6 +593,47 @@ it("does not revisit existing rows when the SDK restores more session entries", 
     } finally {
         historyReads.restore();
         reads.restore();
+        await fixture.dispose();
+    }
+});
+
+function weakFirstRow(rows: readonly object[]): WeakRef<object> {
+    const row = rows.at(0);
+    if (row === undefined) throw new Error("Historical assistant missing");
+
+    return new WeakRef(row);
+}
+
+async function collectGarbage(): Promise<void> {
+    const { setFlagsFromString } = await import("node:v8");
+    const { runInNewContext } = await import("node:vm");
+    const exposedAtStartup = globalThis.gc !== undefined;
+    setFlagsFromString("--expose-gc");
+    try {
+        for (let pass = 0; pass < 5; pass += 1) {
+            runInNewContext("gc()");
+            await new Promise((resolve) => {
+                setTimeout(resolve, 10);
+            });
+        }
+    } finally {
+        if (!exposedAtStartup) setFlagsFromString("--no-expose-gc");
+    }
+}
+
+it("releases rows that a chat rebuild replaced", async () => {
+    const fixture = await createHost("time-only", [assistant([{ type: "text", text: "Old" }])]);
+    try {
+        const old = weakFirstRow(fixture.host.chatContainer.children);
+        fixture.host.chatContainer.clear();
+        fixture.restore();
+        await collectGarbage();
+
+        expect(old.deref()).toBeUndefined();
+        expect(fixture.host.chatContainer.children[0]?.render(64).join("\n")).toContain(
+            fixture.style("10:30"),
+        );
+    } finally {
         await fixture.dispose();
     }
 });
