@@ -82,6 +82,21 @@ test("createFooterComponent renders key session status without exceeding width",
     assert.match(plain, /MCP: 2 servers/);
 });
 
+test("createFooterComponent shows a context window that rounds to a million in M", () => {
+    const component = createFooterComponent(
+        {
+            ...footerContext(),
+            getContextUsage: () => ({ tokens: 0, percent: 0, contextWindow: 999_500 }),
+        },
+        footerData(null, new Map()),
+        () => "medium",
+        () => undefined,
+        DEFAULT_FOOTER_CONFIG,
+    );
+
+    assert.match(stripAnsi(component.render(120)[0] ?? ""), /0\.0%\/1\.0M/);
+});
+
 test("createFooterComponent leaves plain footer background transparent", () => {
     const theme = {
         fg(role: "muted" | "dim", text: string): string {
