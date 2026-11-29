@@ -64,7 +64,7 @@ function renumberFollowingItems(
         const [prefix, indent = "", digits = "", delimiter = "", spacing = ""] = match;
         if (indent.length > ordered.indent.length) continue;
         if (indent !== ordered.indent || delimiter !== ordered.delimiter) return;
-        if (Number.parseInt(digits, 10) >= expected) return;
+        if (Number.parseInt(digits, 10) !== expected - 1) return;
 
         lines[index] = `${indent}${expected}${delimiter}${spacing}${line.slice(prefix.length)}`;
         expected += 1;

@@ -94,6 +94,10 @@ describe("continueList", () => {
     it("stops renumbering at items that already have higher numbers", () => {
         assert.equal(continued("1. a|\n5. e"), "1. a\n2. |\n5. e");
     });
+
+    it("keeps a list numbered 1. 1. 1. as written", () => {
+        assert.equal(continued("1. a|\n1. b\n1. c"), "1. a\n2. |\n1. b\n1. c");
+    });
 });
 
 class FakeTerminal implements Terminal {
