@@ -207,7 +207,7 @@ export function loadModelAliasSettings(
         }
 
         state.configCache = loaded;
-        state.configCacheSignature = settingsSignature(globalConfigPath, watchedProjectPath);
+        state.configCacheSignature = cacheSignature;
         return loaded;
     } catch (cause: unknown) {
         let message = String(cause);
@@ -221,7 +221,7 @@ export function loadModelAliasSettings(
         };
 
         state.configCache = loaded;
-        state.configCacheSignature = settingsSignature(globalConfigPath, watchedProjectPath);
+        state.configCacheSignature = cacheSignature;
         return loaded;
     }
 }

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { utimesSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, test } from "vitest";
+import { afterAll, test, vi } from "vitest";
 
 import type { ModelAliasSettingsLoadState } from "../src/settings.ts";
 
@@ -27,6 +29,22 @@ afterAll(async () => {
 
 function runtimeState(): ModelAliasSettingsLoadState {
     return {};
+}
+
+function afterReading(path: string, onRead: () => void): () => void {
+    const readFileSync = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+        const content = readFileSync(file, options);
+
+        if (file === path) onRead();
+        return content;
+    });
+    syncBuiltinESMExports();
+
+    return () => {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+    };
 }
 
 test("loadModelAliasSettings scaffolds defaults for a missing aliases file", async () => {
@@ -72,6 +90,39 @@ test("loadModelAliasSettings reuses an unchanged config without reloading settin
     state.configCache = undefined;
     settings.loadModelAliasSettings(state);
     assert.match(await readFile(schemaPath, "utf8"), /Pi Model Alias settings/);
+});
+
+test("loadModelAliasSettings rereads a config saved while it was loading", async () => {
+    const firstMtime = new Date("2026-01-01T00:00:00Z");
+    const savedMtime = new Date("2026-01-01T00:00:05Z");
+    await writeFile(
+        configPath,
+        JSON.stringify({ aliases: [], providerAliases: [], stableProviderColumn: true }),
+        "utf8",
+    );
+    await utimes(configPath, firstMtime, firstMtime);
+
+    const state: ModelAliasSettingsLoadState = {};
+    const restoreRead = afterReading(configPath, () => {
+        utimesSync(configPath, savedMtime, savedMtime);
+    });
+    try {
+        assert.deepEqual(settings.loadModelAliasSettings(state).settings.aliases, []);
+    } finally {
+        restoreRead();
+    }
+
+    await writeFile(
+        configPath,
+        JSON.stringify({
+            aliases: [{ provider: "openai", model: "gpt-5", alias: "fast" }],
+            providerAliases: [],
+            stableProviderColumn: true,
+        }),
+        "utf8",
+    );
+    await utimes(configPath, savedMtime, savedMtime);
+    assert.equal(settings.loadModelAliasSettings(state).settings.aliases.length, 1);
 });
 
 test("loadModelAliasSettings parses and trims valid aliases", async () => {

@@ -115,7 +115,7 @@ export function loadModelFilterSettings(
         }
 
         state.configCache = loaded;
-        state.configCacheSignature = settingsSignature(globalConfigPath, watchedProjectPath);
+        state.configCacheSignature = cacheSignature;
         return loaded;
     } catch (cause: unknown) {
         let message = String(cause);
@@ -128,7 +128,7 @@ export function loadModelFilterSettings(
             diagnostic: `Failed to load ${configPath}: ${message}`,
         };
         state.configCache = loaded;
-        state.configCacheSignature = settingsSignature(globalConfigPath, watchedProjectPath);
+        state.configCacheSignature = cacheSignature;
         return loaded;
     }
 }

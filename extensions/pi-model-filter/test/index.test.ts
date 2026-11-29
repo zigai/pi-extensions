@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { utimesSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterAll, test } from "vitest";
+import { afterAll, test, vi } from "vitest";
 import { PHYSICAL_MODEL_ID } from "@zigai/pi-extension-internals";
 
 import type { ModelLike } from "../src/model-filter.ts";
@@ -105,6 +107,22 @@ test("filter rules use the physical model identity for aliased models", () => {
     assert.equal(registry.find("openai", "compact"), undefined);
 });
 
+function afterReading(path: string, onRead: () => void): () => void {
+    const readFileSync = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+        const content = readFileSync(file, options);
+
+        if (file === path) onRead();
+        return content;
+    });
+    syncBuiltinESMExports();
+
+    return () => {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+    };
+}
+
 test("loadModelFilterSettings falls back for missing and malformed config files", async () => {
     await rm(configPath, { force: true });
     const state: RuntimeState = {
@@ -164,6 +182,31 @@ test("loadModelFilterSettings reuses an unchanged config without reloading setti
     state.configCache = undefined;
     modelFilter.loadModelFilterSettings(state);
     assert.match(await readFile(schemaPath, "utf8"), /Pi Model Filter settings/);
+});
+
+test("loadModelFilterSettings rereads a config saved while it was loading", async () => {
+    const firstMtime = new Date("2026-01-01T00:00:00Z");
+    const savedMtime = new Date("2026-01-01T00:00:05Z");
+    await writeFile(configPath, JSON.stringify({ include: [], exclude: [] }), "utf8");
+    await utimes(configPath, firstMtime, firstMtime);
+
+    const state: ModelFilterSettingsLoadState = {};
+    const restoreRead = afterReading(configPath, () => {
+        utimesSync(configPath, savedMtime, savedMtime);
+    });
+    try {
+        assert.deepEqual(modelFilter.loadModelFilterSettings(state).settings.includeRules, []);
+    } finally {
+        restoreRead();
+    }
+
+    await writeFile(
+        configPath,
+        JSON.stringify({ include: [{ provider: "openai", models: ["gpt-5"] }], exclude: [] }),
+        "utf8",
+    );
+    await utimes(configPath, savedMtime, savedMtime);
+    assert.equal(modelFilter.loadModelFilterSettings(state).settings.includeRules.length, 1);
 });
 
 test("loadModelFilterSettings parses and trims valid config rules", async () => {
