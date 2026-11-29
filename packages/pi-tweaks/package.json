@@ -43,6 +43,7 @@
     "@zigai/pi-message-timestamps": "0.1.0",
     "@zigai/pi-model-alias": "0.6.1",
     "@zigai/pi-model-filter": "0.6.1",
+    "@zigai/pi-model-instructions": "0.1.0",
     "@zigai/pi-model-modes": "0.9.1",
     "@zigai/pi-plain-user-messages": "0.2.0",
     "@zigai/pi-prompt-history": "0.2.0",
@@ -77,6 +78,7 @@
     "@zigai/pi-message-timestamps",
     "@zigai/pi-model-alias",
     "@zigai/pi-model-filter",
+    "@zigai/pi-model-instructions",
     "@zigai/pi-model-modes",
     "@zigai/pi-plain-user-messages",
     "@zigai/pi-prompt-history",
@@ -115,7 +117,8 @@
       "./node_modules/@zigai/pi-toggles/src/index.ts",
       "./node_modules/@zigai/pi-settings-ui/src/index.ts",
       "./node_modules/@zigai/pi-enhanced-skills/src/index.ts",
-      "./node_modules/@zigai/pi-input-corrections/src/index.ts"
+      "./node_modules/@zigai/pi-input-corrections/src/index.ts",
+      "./node_modules/@zigai/pi-model-instructions/src/index.ts"
     ]
   }
 }

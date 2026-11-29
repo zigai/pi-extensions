@@ -24,6 +24,7 @@ A collection of small Pi extensions for improving interaction, display, and mode
 | [@zigai/pi-input-corrections](extensions/pi-input-corrections)     | Applies your own correction rules to prompts you type.                            | `pi install npm:@zigai/pi-input-corrections`   |
 | [@zigai/pi-prompt-history](extensions/pi-prompt-history)           | Current-session prompt history for Pi's prompt editor.                            | `pi install npm:@zigai/pi-prompt-history`      |
 | [@zigai/pi-trust-all-folders](extensions/pi-trust-all-folders)     | Automatically trust all folders in Pi.                                            | `pi install npm:@zigai/pi-trust-all-folders`   |
+| [@zigai/pi-model-instructions](extensions/pi-model-instructions)   | Injects per-model instruction overlays from compiled skills instructions.         | `pi install npm:@zigai/pi-model-instructions`  |
 | [@zigai/pi-branch](extensions/pi-branch)                           | Pi package for branching the current session into parallel tmux or Ghostty panes. | `pi install npm:@zigai/pi-branch`              |
 | [@zigai/pi-codex-core](extensions/pi-codex-core)                   | Everything GPT models need to feel at home in Pi.                                 | `pi install npm:@zigai/pi-codex-core`          |
 | [@zigai/pi-glowup](extensions/pi-glowup)                           | Compact, high-signal rendering for Pi tool calls and results.                     | `pi install npm:@zigai/pi-glowup`              |
