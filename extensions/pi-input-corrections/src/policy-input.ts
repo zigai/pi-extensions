@@ -43,7 +43,7 @@ export const policySchema = Type.Object(
         $schema: Type.Optional(Type.String()),
         version: Type.Literal(1),
         trailingQuestionMark: Type.Optional(Type.Boolean({ default: true })),
-        rules: Type.Array(ruleSchema, { maxItems: 512 }),
+        rules: Type.Array(ruleSchema),
     },
     {
         $schema: "https://json-schema.org/draft/2020-12/schema",

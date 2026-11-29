@@ -108,8 +108,8 @@ describe("Pi input lifecycle with real isolated settings files", () => {
         expect(notifications).toEqual([]);
     });
 
-    it("loads a full personal allowlist and rejects an oversized layer without rewriting it", () => {
-        const rules = Array.from({ length: 512 }, (_, index) => ({
+    it("loads policies with more than 512 rules", () => {
+        const rules = Array.from({ length: 600 }, (_, index) => ({
             name: `Correction ${index}`,
             kind: "word",
             find: `wrong${index}`,
@@ -120,20 +120,12 @@ describe("Pi input lifecycle with real isolated settings files", () => {
             JSON.stringify({ version: 1, trailingQuestionMark: false, rules }),
         );
 
-        expect(host.input("please correct wrong511", context)).toMatchObject({
+        expect(host.input("please correct wrong599", context)).toMatchObject({
             action: "transform",
-            text: "please correct right511",
+            text: "please correct right599",
         });
 
         expect(notifications).toEqual([]);
-
-        rules.push({ name: "One too many", kind: "word", find: "overflow", replacement: "fixed" });
-        const oversized = JSON.stringify({ version: 1, rules });
-        writeFileSync(policyPath, oversized);
-        host.handlers.session_start?.();
-        expect(host.input("please correct overflow", context)).toEqual({ action: "continue" });
-        expect(notifications).toHaveLength(1);
-        expect(readFileSync(policyPath, "utf8")).toBe(oversized);
     });
 
     it("caches disabled settings until reset, then reloads; shutdown clears cache", () => {

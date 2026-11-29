@@ -55,8 +55,7 @@
         },
         "title": "CorrectionRule",
         "additionalProperties": false
-      },
-      "maxItems": 512
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -55,7 +55,7 @@ A policy has this shape (these examples are generic, not a bundled correction li
 }
 ```
 
-The optional `$schema` is editor metadata. `version` must be `1` and `rules` must be an array (use `[]` for built-in only). Omitted `trailingQuestionMark` defaults to `true`; unknown fields, incorrect types, more than 512 rules, and rule field length violations reject the whole policy. Rule names are required (1–80 characters), `find` is 1–128 characters, and replacement text is at most 1,024 characters. Optional `enabled`, `kind`, and `flags` retain the engine defaults described above.
+The optional `$schema` is editor metadata. `version` must be `1` and `rules` must be an array (use `[]` for built-in only). Omitted `trailingQuestionMark` defaults to `true`; unknown fields, incorrect types, and rule field length violations reject the whole policy. Rule names are required (1–80 characters), `find` is 1–128 characters, and replacement text is at most 1,024 characters. Optional `enabled`, `kind`, and `flags` retain the engine defaults described above.
 
 An empty `policyFile` intentionally disables corrections without a diagnostic or private fallback. `~/` expands using the operating system home directory, in either path argument. Absolute policy paths are used directly; relative policy paths resolve beside the harness settings file, never against the current project or working directory. The public loader requires an absolute (or `~/`-based) `configFile` to keep that base unambiguous.
 
