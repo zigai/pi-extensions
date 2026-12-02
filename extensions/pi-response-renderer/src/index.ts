@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerExtensionDiagnostics } from "@zigai/pi-extension-internals";
+import { registerInlineImages } from "./inline-images.ts";
 import { installResponseRendering } from "./response-rendering.ts";
 import { loadResponseRendererSettings } from "./settings.ts";
 import { unwrapTableFences } from "./table-fence-normalization.ts";
@@ -18,6 +19,8 @@ export {
 } from "./table-rendering.ts";
 
 export default function assistantRenderingExtension(pi: ExtensionAPI): void {
+    registerInlineImages(pi);
+
     pi.registerMarkdownTransformer((markdown, context) => {
         if (context.messageType === "assistant") return unwrapTableFences(markdown);
 

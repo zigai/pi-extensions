@@ -1,0 +1,186 @@
+import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, extname, isAbsolute, resolve } from "node:path";
+import type { ExtensionAPI, MessageEndEvent } from "@earendil-works/pi-coding-agent";
+import { Container, getCapabilities, Image, Text } from "@earendil-works/pi-tui";
+
+const ENTRY_TYPE = "inline-media";
+const MAX_IMAGES = 4;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const SINGLE_MAX_WIDTH_CELLS = 48;
+const SINGLE_MAX_HEIGHT_CELLS = 10;
+const MULTI_MAX_HEIGHT_CELLS = 8;
+const FENCED_BLOCK = /```[\s\S]*?```|~~~[\s\S]*?~~~/gu;
+const FILE_URL = /file:\/\/([^\s)\]>]+)/gu;
+const IMAGE_TOKEN =
+    /`([^`\n]+\.(?:png|jpe?g|gif|webp))`|(?<![\p{L}\p{N}\p{M}_/.@+~-])((?:~\/|\.{0,2}\/|\/)?[\p{L}\p{N}\p{M}_.@+-]+(?:\/[\p{L}\p{N}\p{M}_.@+-]+)*\.(?:png|jpe?g|gif|webp))(?=$|[\s),.;:!?\]>'"])/giu;
+
+const MIME_BY_EXT = new Map<string, string>([
+    [".png", "image/png"],
+    [".jpg", "image/jpeg"],
+    [".jpeg", "image/jpeg"],
+    [".gif", "image/gif"],
+    [".webp", "image/webp"],
+]);
+
+export type InlineMediaEntryData = {
+    readonly paths: readonly string[];
+};
+
+export type InlineMediaTheme = {
+    fg(color: "dim", text: string): string;
+};
+
+function normalizeFileUrlPath(decoded: string): string {
+    if (decoded.startsWith("/")) return decoded;
+
+    return `/${decoded.replace(/^[^/]*\//u, "")}`;
+}
+
+function resolveCandidatePath(raw: string, cwd: string, home: string): string {
+    if (raw.startsWith("~/")) return resolve(home, raw.slice(2));
+    if (isAbsolute(raw)) return resolve(raw);
+
+    return resolve(cwd, raw);
+}
+
+export function extractImagePaths(text: string): string[] {
+    const stripped = text.replace(FENCED_BLOCK, "");
+    const seen = new Set<string>();
+    const paths: string[] = [];
+
+    const push = (raw: string): void => {
+        const cleaned = raw.trim().replace(/[.,;:!?]+$/u, "");
+        if (cleaned === "" || seen.has(cleaned)) return;
+
+        seen.add(cleaned);
+        paths.push(cleaned);
+    };
+
+    for (const match of stripped.matchAll(FILE_URL)) {
+        const encoded = match.at(1);
+        if (encoded === undefined || !/\.(?:png|jpe?g|gif|webp)$/iu.test(encoded)) continue;
+
+        try {
+            push(normalizeFileUrlPath(decodeURIComponent(encoded)));
+        } catch {
+            // Skip malformed percent-encoding.
+        }
+    }
+
+    for (const match of stripped.matchAll(IMAGE_TOKEN)) {
+        const candidate = match.at(1) ?? match.at(2);
+        if (candidate !== undefined) push(candidate);
+    }
+
+    return paths;
+}
+
+export function resolveExistingImagePaths(
+    text: string,
+    cwd: string = process.cwd(),
+    home: string = homedir(),
+): string[] {
+    const resolved: string[] = [];
+    const seen = new Set<string>();
+
+    for (const raw of extractImagePaths(text)) {
+        if (resolved.length >= MAX_IMAGES) break;
+
+        const absPath = resolveCandidatePath(raw, cwd, home);
+        if (seen.has(absPath)) continue;
+
+        const mime = MIME_BY_EXT.get(extname(absPath).toLowerCase());
+        if (mime === undefined) continue;
+
+        try {
+            const st = statSync(absPath);
+            if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) continue;
+        } catch {
+            continue;
+        }
+
+        seen.add(absPath);
+        resolved.push(absPath);
+    }
+
+    return resolved;
+}
+
+export function collectInlineImagePaths(
+    message: MessageEndEvent["message"],
+    cwd: string,
+): string[] {
+    if (getCapabilities().images === null || message.role !== "assistant") {
+        return [];
+    }
+
+    const text = message.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("\n");
+    if (text === "") return [];
+
+    return resolveExistingImagePaths(text, cwd);
+}
+
+export function renderInlineMediaEntry(
+    data: InlineMediaEntryData | undefined,
+    theme: InlineMediaTheme,
+): Container | undefined {
+    if (getCapabilities().images === null || data === undefined || data.paths.length === 0) {
+        return undefined;
+    }
+
+    const container = new Container();
+    let maxHeightCells = MULTI_MAX_HEIGHT_CELLS;
+    if (data.paths.length === 1) maxHeightCells = SINGLE_MAX_HEIGHT_CELLS;
+
+    for (const imgPath of data.paths) {
+        const mime = MIME_BY_EXT.get(extname(imgPath).toLowerCase());
+        if (mime === undefined) continue;
+
+        let base64: string;
+
+        try {
+            const st = statSync(imgPath);
+            if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) continue;
+            base64 = readFileSync(imgPath).toString("base64");
+        } catch {
+            continue;
+        }
+
+        const label = basename(imgPath);
+
+        container.addChild(
+            new Image(
+                base64,
+                mime,
+                { fallbackColor: (text) => theme.fg("dim", text) },
+                {
+                    maxWidthCells: SINGLE_MAX_WIDTH_CELLS,
+                    maxHeightCells,
+                    filename: label,
+                },
+            ),
+        );
+        container.addChild(new Text(theme.fg("dim", ` ${label}`), 0, 0));
+    }
+
+    return container;
+}
+
+export function registerInlineImages(pi: ExtensionAPI): void {
+    pi.registerEntryRenderer<InlineMediaEntryData>(ENTRY_TYPE, (entry, _options, theme) =>
+        renderInlineMediaEntry(entry.data, theme),
+    );
+
+    pi.on("message_end", (event, ctx) => {
+        if (!ctx.hasUI) return;
+
+        const paths = collectInlineImagePaths(event.message, ctx.cwd);
+        if (paths.length === 0) return;
+
+        pi.appendEntry<InlineMediaEntryData>(ENTRY_TYPE, { paths });
+    });
+}
