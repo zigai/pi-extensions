@@ -1,6 +1,6 @@
 import { numberParser, stringParser } from "../../json-scalar.ts";
-import { isJsonArray, jsonValueParser } from "../../json-value.ts";
-import Type from "typebox";
+import Type, { type Static } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import {
     type FindActionArgs,
@@ -8,29 +8,48 @@ import {
     type LsActionArgs,
     type ReadActionArgs,
 } from "../../rendering/tool-header.ts";
-import { isRecord, stringField } from "../../unknown-values.ts";
 import { type TextResult } from "./context.ts";
 import { type EditCallArgs, type EditTextPair } from "./edit-summary.ts";
 import { type WriteCallArgs } from "./write-preview.ts";
 
+// Renderers read a few scalar fields per frame; validating whole argument trees would
+// rescan large write contents and edit lists on every access.
+const argumentRecordSchema = Type.Record(Type.String(), Type.Unknown());
+const argumentRecordValidator = Compile(argumentRecordSchema);
+
+type ArgumentRecord = Static<typeof argumentRecordSchema>;
+
+const argumentRecordParser = {
+    parse(value: unknown): ArgumentRecord | undefined {
+        if (!argumentRecordValidator.Check(value)) return undefined;
+
+        return value;
+    },
+};
+
 export function textOutput(result: TextResult): string | undefined {
-    const content = jsonValueParser.parse(result.content);
-    if (!isJsonArray(content)) return undefined;
+    const content: unknown = result.content;
+    if (!Array.isArray(content)) return undefined;
 
     for (const item of content) {
-        if (!isRecord(item) || item.type !== "text") continue;
+        const record = argumentRecordParser.parse(item);
+        if (record?.type !== "text") continue;
 
-        const text = stringParser.parse(item.text);
+        const text = stringParser.parse(record.text);
         if (text !== undefined) return text;
     }
 
     return undefined;
 }
 
-function stringFieldFrom(args: unknown, keys: readonly string[]): string | undefined {
-    const value = jsonValueParser.parse(args);
+function stringFieldFrom(
+    args: ArgumentRecord | undefined,
+    keys: readonly string[],
+): string | undefined {
+    if (args === undefined) return undefined;
+
     for (const key of keys) {
-        const field = stringField(value, key);
+        const field = stringParser.parse(args[key]);
         if (field !== undefined) {
             return field;
         }
@@ -39,26 +58,25 @@ function stringFieldFrom(args: unknown, keys: readonly string[]): string | undef
     return undefined;
 }
 
+function recordPathField(args: ArgumentRecord | undefined): string | undefined {
+    return stringFieldFrom(args, ["path", "file_path"]);
+}
+
 export function pathField(args: unknown): string | undefined {
-    return stringFieldFrom(jsonValueParser.parse(args), ["path", "file_path"]);
+    return recordPathField(argumentRecordParser.parse(args));
 }
 
 export function commandField(args: unknown): string | undefined {
-    return stringFieldFrom(jsonValueParser.parse(args), ["command", "cmd"]);
+    return stringFieldFrom(argumentRecordParser.parse(args), ["command", "cmd"]);
 }
 
-function numberField(args: unknown, key: string): number | undefined {
-    const parsed = jsonValueParser.parse(args);
-    if (!isRecord(parsed)) {
-        return undefined;
-    }
-
-    return numberParser.parse(parsed[key]);
+function numberField(args: ArgumentRecord | undefined, key: string): number | undefined {
+    return numberParser.parse(args?.[key]);
 }
 
 export function normalizedWriteArgs(args: unknown): WriteCallArgs {
-    const parsed = jsonValueParser.parse(args);
-    const path = pathField(parsed);
+    const parsed = argumentRecordParser.parse(args);
+    const path = recordPathField(parsed);
     const content = stringFieldFrom(parsed, ["content", "contents"]);
 
     let normalized: WriteCallArgs = {};
@@ -69,18 +87,19 @@ export function normalizedWriteArgs(args: unknown): WriteCallArgs {
 }
 
 function editTextPair(value: unknown): EditTextPair | null {
-    const parsed = jsonValueParser.parse(value);
-    if (!isRecord(parsed)) return null;
-
+    const parsed = argumentRecordParser.parse(value);
     const oldText = stringFieldFrom(parsed, ["oldText", "old_string"]);
     const newText = stringFieldFrom(parsed, ["newText", "new_string"]);
-    return oldText === undefined || newText === undefined ? null : { oldText, newText };
+    if (oldText === undefined || newText === undefined) return null;
+
+    return { oldText, newText };
 }
 
-function replacementEditFromArgs(args: unknown): ReadonlyArray<EditTextPair> | undefined {
-    const parsed = jsonValueParser.parse(args);
-    const oldText = stringFieldFrom(parsed, ["oldText", "old_string"]);
-    const newText = stringFieldFrom(parsed, ["newText", "new_string"]);
+function replacementEditFromArgs(
+    args: ArgumentRecord | undefined,
+): ReadonlyArray<EditTextPair> | undefined {
+    const oldText = stringFieldFrom(args, ["oldText", "old_string"]);
+    const newText = stringFieldFrom(args, ["newText", "new_string"]);
     if (oldText === undefined || newText === undefined) {
         return undefined;
     }
@@ -89,11 +108,12 @@ function replacementEditFromArgs(args: unknown): ReadonlyArray<EditTextPair> | u
 }
 
 export function normalizedEditArgs(args: unknown): EditCallArgs {
-    const parsed = jsonValueParser.parse(args);
-    const path = pathField(parsed);
-    const existingEdits =
-        isRecord(parsed) && Array.isArray(parsed.edits) ? parsed.edits : undefined;
-    const edits = existingEdits?.map(editTextPair) ?? replacementEditFromArgs(parsed);
+    const parsed = argumentRecordParser.parse(args);
+    const path = recordPathField(parsed);
+    const existingEdits: unknown = parsed?.edits;
+    let edits: ReadonlyArray<EditTextPair | null> | undefined;
+    if (Array.isArray(existingEdits)) edits = existingEdits.map(editTextPair);
+    else edits = replacementEditFromArgs(parsed);
 
     let normalized: EditCallArgs = {};
     if (path !== undefined) normalized = { ...normalized, path };
@@ -103,8 +123,8 @@ export function normalizedEditArgs(args: unknown): EditCallArgs {
 }
 
 export function readActionArgs(args: unknown): ReadActionArgs {
-    const parsed = jsonValueParser.parse(args);
-    const path = pathField(parsed);
+    const parsed = argumentRecordParser.parse(args);
+    const path = recordPathField(parsed);
     const offset = numberField(parsed, "offset");
     const limit = numberField(parsed, "limit");
 
@@ -117,9 +137,9 @@ export function readActionArgs(args: unknown): ReadActionArgs {
 }
 
 export function findActionArgs(args: unknown): FindActionArgs {
-    const parsed = jsonValueParser.parse(args);
+    const parsed = argumentRecordParser.parse(args);
     const pattern = stringFieldFrom(parsed, ["pattern", "glob"]);
-    const path = pathField(parsed);
+    const path = recordPathField(parsed);
     const limit = numberField(parsed, "limit");
 
     let action: FindActionArgs = {};
@@ -131,9 +151,9 @@ export function findActionArgs(args: unknown): FindActionArgs {
 }
 
 export function grepActionArgs(args: unknown): GrepActionArgs {
-    const parsed = jsonValueParser.parse(args);
+    const parsed = argumentRecordParser.parse(args);
     const pattern = stringFieldFrom(parsed, ["pattern", "query"]);
-    const path = pathField(parsed);
+    const path = recordPathField(parsed);
     const glob = stringFieldFrom(parsed, ["glob", "include", "glob_filter"]);
     const limit = numberField(parsed, "limit");
 
@@ -147,8 +167,8 @@ export function grepActionArgs(args: unknown): GrepActionArgs {
 }
 
 export function lsActionArgs(args: unknown): LsActionArgs {
-    const parsed = jsonValueParser.parse(args);
-    const path = pathField(parsed);
+    const parsed = argumentRecordParser.parse(args);
+    const path = recordPathField(parsed);
     const limit = numberField(parsed, "limit");
 
     let action: LsActionArgs = {};
@@ -159,7 +179,7 @@ export function lsActionArgs(args: unknown): LsActionArgs {
 }
 
 export function webSearchQuery(args: unknown): string | undefined {
-    return stringFieldFrom(jsonValueParser.parse(args), ["query", "search_term"]);
+    return stringFieldFrom(argumentRecordParser.parse(args), ["query", "search_term"]);
 }
 
 const imageContentSchema = Type.Object(

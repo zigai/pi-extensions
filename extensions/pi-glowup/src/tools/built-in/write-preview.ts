@@ -3,6 +3,7 @@ import type { CodePreview } from "../../rendering/streaming/presentation.ts";
 import {
     renderSyntaxComponent,
     scheduleCodeOutputSyntaxLoad,
+    type CodeOutputSyntax,
 } from "../../rendering/syntax/code-component.ts";
 import { observeSyntaxHighlightSource } from "../../rendering/syntax/highlighter.ts";
 import {
@@ -215,8 +216,6 @@ class PartialWriteContentPreview {
     update(content: string, appendStart: number | undefined): void {
         this.incremental = appendStart !== undefined;
 
-        // Only the streaming owner can prove append identity from its already-owned
-        // previous args. Other callers safely rebuild; never retain another full source.
         if (appendStart === undefined || appendStart !== this.scannedLength) this.reset();
         this.consume(content, this.scannedLength);
         this.scannedLength = content.length;
@@ -442,6 +441,9 @@ class PartialWriteCallPreviewComponent implements Component {
     private cachedLines: readonly string[] | undefined;
     private invalidateHost: (() => void) | undefined;
 
+    // Borrows the latest partial args string to prove appends; released on completion.
+    private previousContent: string | undefined;
+
     private readonly invalidateSyntax = (): void => {
         this.invalidate();
         this.invalidateHost?.();
@@ -470,8 +472,26 @@ class PartialWriteCallPreviewComponent implements Component {
         this.expandedContent = update.expanded
             ? boundedWriteContentPreview(update.content, update.maxWritePreviewBytes)
             : "";
-        this.preview.update(update.content, update.appendStart);
+        this.preview.update(update.content, this.appendStart(update));
+        this.previousContent = update.content;
         this.invalidate();
+    }
+
+    releaseSource(): void {
+        this.previousContent = undefined;
+    }
+
+    private appendStart(update: PartialWritePreviewUpdate): number | undefined {
+        if (update.appendStart !== undefined) return update.appendStart;
+
+        const previous = this.previousContent;
+        if (previous === undefined) return undefined;
+
+        if (update.content === previous || update.content.startsWith(previous)) {
+            return previous.length;
+        }
+
+        return undefined;
     }
 
     render(width: number): readonly string[] {
@@ -500,6 +520,7 @@ class PartialWriteCallPreviewComponent implements Component {
                           ...writeDiffRenderOptions(PARTIAL_WRITE_PREVIEW_LINES, this.expanded),
                           lastComponent: this,
                           invalidate: this.invalidateSyntax,
+                          syntaxPersist: false,
                       },
                   );
 
@@ -651,7 +672,10 @@ class StreamingWritePreviewComponent implements Component {
         // A completed preview of the raw source has already requested this exact text.
         if (context.isPartial || display !== content) {
             const current = observeSyntaxHighlightSource(content, invalidate);
-            scheduleCodeOutputSyntaxLoad({ path }, invalidate, content, current, {
+            let syntax: CodeOutputSyntax = { path };
+            if (context.isPartial) syntax = { path, persist: false };
+
+            scheduleCodeOutputSyntaxLoad(syntax, invalidate, content, current, {
                 invalidateOnComplete: false,
             });
         }
@@ -685,6 +709,10 @@ function renderWriteCallPreviewInternal(
         completed: "Wrote",
     });
     if (context.isError) statusText = "Write";
+
+    if (!context.isPartial && context.lastComponent instanceof PartialWriteCallPreviewComponent) {
+        context.lastComponent.releaseSource();
+    }
 
     if (content === undefined && isActiveToolCall(context)) {
         return emptyComponent();

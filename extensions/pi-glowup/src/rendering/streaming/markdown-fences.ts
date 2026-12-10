@@ -66,7 +66,9 @@ function characterEnd(source: string, position: number): number {
 }
 
 function normalize(source: string): MappedText {
-    const text = source.replace(/\r\n?/gu, "\n");
+    let text = source;
+    if (source.includes("\r")) text = source.replace(/\r\n?/gu, "\n");
+
     const positions: number[] = [];
     let index = 0;
     for (let position = 0; position < text.length; position++) {
@@ -134,7 +136,6 @@ function project(mapped: MappedText, text: string): MappedText {
             match = expanded.lastIndexOf(content);
 
             const leading = line.length - content.length;
-
             positions.push(...Array.from({ length: leading }, () => undefined));
 
             if (match === -1) {
@@ -198,6 +199,8 @@ function lineEnd(source: string, position: number): number {
  * lists/quotes. Inline tokens are deliberately never traversed.
  */
 export function markdownFences(source: string): MarkdownFence[] {
+    if (!mayContainCodeBlock(source)) return [];
+
     const result: MarkdownFence[] = [];
     const sourceContentEnd = source.trimEnd().length;
 
@@ -361,6 +364,16 @@ export function markdownFences(source: string): MarkdownFence[] {
     walk(new Lexer().blockTokens(mapped.text), mapped, 0);
 
     return result;
+}
+
+// Marked only produces code tokens from fences or four columns of indentation.
+function mayContainCodeBlock(source: string): boolean {
+    return (
+        source.includes("```") ||
+        source.includes("~~~") ||
+        source.includes("\t") ||
+        source.includes("    ")
+    );
 }
 
 export function displayFenceCode(fence: MarkdownFence, display: string): string {

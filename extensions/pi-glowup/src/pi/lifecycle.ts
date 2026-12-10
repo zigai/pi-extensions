@@ -70,6 +70,7 @@ import {
     selectedGlowupPresentation,
 } from "../rendering/presentation-registry.ts";
 import { clearProtocolRenderingState } from "../tools/protocol/renderer.ts";
+import { compactPresentation } from "../rendering/presentation.ts";
 import { emptyComponent } from "../rendering/component.ts";
 import { diffDetailsParser } from "../unknown-values.ts";
 import { configureAssistantSeparatorPatch } from "./patches/assistant-separator.ts";
@@ -495,7 +496,12 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                 }
             },
             renderCall(toolName, args, theme, context) {
-                const renderer = selectedGlowupPresentation().createRenderer(
+                const presentation = selectedGlowupPresentation();
+                if (presentation === compactPresentation) {
+                    return nativeCall(toolName, args, theme, context) ?? emptyComponent();
+                }
+
+                const renderer = presentation.createRenderer(
                     toolName,
                     {
                         codeSource: (value, renderContext) =>
@@ -519,7 +525,10 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                 const rendered = nativeResult(toolName, result, options, theme, context);
                 if (rendered === undefined) return undefined;
 
-                const renderer = selectedGlowupPresentation().createRenderer(
+                const presentation = selectedGlowupPresentation();
+                if (presentation === compactPresentation) return rendered;
+
+                const renderer = presentation.createRenderer(
                     toolName,
                     {
                         codeSource: (value, renderContext) =>
@@ -770,14 +779,12 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
             storedEditPreview = true;
         }
 
-        const output = textOutput(event);
-
         debugLogger.record("tool_result", () => ({
             toolName: event.toolName,
             builtInToolName: canonicalBuiltInToolName(event.toolName),
             toolCallId: event.toolCallId,
             isError: event.isError,
-            outputTextBytes: textByteLength(output),
+            outputTextBytes: textByteLength(textOutput(event)),
             scheduledFormattedPreview,
             storedEditPreview,
             ...detailsDiagnostics(event.details),

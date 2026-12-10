@@ -7,7 +7,6 @@ import {
 import Type from "typebox";
 import { Compile } from "typebox/compile";
 import { normalizedCodeLines } from "../../text-boundaries.ts";
-import { scheduleCodeOutputSyntaxLoad } from "../../rendering/syntax/code-component.ts";
 
 const MARKDOWN_PATCH_KEY = Symbol.for("zigai.pi-glowup.syntax-markdown");
 const MARKDOWN_PATCH_STATE_KEY = Symbol.for("zigai.pi-glowup.syntax-markdown.state");
@@ -99,19 +98,11 @@ const transformedSourceValidator = Compile(Type.String());
 const markdownOwners = new WeakMap<MarkdownInstance, MarkdownOwner>();
 let activeMarkdownOwner: MarkdownOwner | undefined;
 let activeMarkdownInvalidation: (() => void) | undefined;
-let activeMarkdownSource: (() => boolean) | undefined;
 
 function highlightMarkdownCode(code: string, lang?: string): string[] {
     if (activeMarkdownOwner !== undefined) activeMarkdownOwner.highlighted = true;
 
     if (!markdownSyntaxEnabled) return normalizedCodeLines(code);
-
-    scheduleCodeOutputSyntaxLoad(
-        { ...(lang !== undefined && { language: lang }) },
-        activeMarkdownInvalidation,
-        code,
-        activeMarkdownSource,
-    );
 
     return highlightSyntaxCode(code, lang, { invalidate: activeMarkdownInvalidation });
 }
@@ -230,16 +221,12 @@ export function configureMarkdownSyntaxPatch(
             }
         }
 
-        let current: (() => boolean) | undefined;
-        if (this.text !== undefined)
-            current = observeSyntaxHighlightSource(this.text, owner.invalidate);
+        if (this.text !== undefined) observeSyntaxHighlightSource(this.text, owner.invalidate);
 
         const previousOwner = activeMarkdownOwner;
         const previousInvalidation = activeMarkdownInvalidation;
-        const previousSource = activeMarkdownSource;
         activeMarkdownOwner = owner;
         activeMarkdownInvalidation = owner.invalidate;
-        activeMarkdownSource = current;
 
         const restoreSyntaxTheme = prepareSyntaxTheme(this);
         let lines: readonly string[];
@@ -248,7 +235,6 @@ export function configureMarkdownSyntaxPatch(
         } finally {
             activeMarkdownOwner = previousOwner;
             activeMarkdownInvalidation = previousInvalidation;
-            activeMarkdownSource = previousSource;
             restoreSyntaxTheme?.();
         }
 

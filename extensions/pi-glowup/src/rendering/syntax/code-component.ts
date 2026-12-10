@@ -14,6 +14,7 @@ export type CodeOutputSyntax = {
     readonly language?: string;
     readonly path?: string;
     readonly cache?: boolean | undefined;
+    readonly persist?: boolean | undefined;
     readonly invalidate?: (() => void) | undefined;
 };
 
@@ -32,6 +33,7 @@ export function highlightCodeOutput(text: string, syntax: CodeOutputSyntax | und
     const language = syntax?.language ?? syntaxLanguageFromFile(syntax?.path, text);
     return highlightSyntaxCode(text, language, {
         cache: syntax?.cache,
+        persist: syntax?.persist,
         invalidate: syntax?.invalidate,
     });
 }
@@ -66,6 +68,7 @@ export function scheduleCodeOutputSyntaxLoad(
 
     scheduleSyntaxLanguageLoad(normalizedLanguage, invalidate, content, {
         cache: syntax?.cache,
+        persist: syntax?.persist,
         ...options,
     });
 
@@ -73,6 +76,7 @@ export function scheduleCodeOutputSyntaxLoad(
         void highlightSyntaxCodeAsync(content, normalizedLanguage, {
             invalidate,
             cache: syntax?.cache,
+            persist: syntax?.persist,
             ...options,
         });
 }

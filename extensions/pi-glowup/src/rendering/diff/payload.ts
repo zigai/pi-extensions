@@ -119,8 +119,11 @@ const restoredPayloadSchema = Type.Object({
 
 // Pierre diff details are checked on every render of a mutation row.
 const restoredPayloadValidator = Compile(restoredPayloadSchema);
+const payloadRecordSchema = Type.Record(Type.String(), Type.Unknown());
+const payloadRecordValidator = Compile(payloadRecordSchema);
 
 type RestoredPayload = Static<typeof restoredPayloadSchema>;
+type PayloadRecord = Static<typeof payloadRecordSchema>;
 type RestoredSummary = NonNullable<RestoredPayload["summary"]>;
 type RestoredStats = RestoredPayload["stats"];
 type RestoredMetadata = NonNullable<RestoredPayload["metadata"]>;
@@ -243,15 +246,25 @@ export function normalizePierreDiffPayload(
     payload: unknown,
     limits: DiffRenderLimits = DEFAULT_DIFF_RENDER_LIMITS,
 ): PierreDiffPayload | undefined {
+    return normalizePayloadRecord(parsePayloadRecord(payload), limits);
+}
+
+function normalizePayloadRecord(
+    payload: PayloadRecord | undefined,
+    limits: DiffRenderLimits,
+): PierreDiffPayload | undefined {
+    if (payload === undefined) return undefined;
+
+    // Only validated payloads are cached, and Parse returns its input reference.
+    const limitsKey = `${limits.maxLines ?? "none"}:${limits.maxBytes ?? "none"}`;
+    const cachedByLimits = normalizedPayloads.get(payload);
+    if (cachedByLimits?.has(limitsKey) === true) {
+        return cachedByLimits.get(limitsKey);
+    }
+
     const restored = parseRestoredPayload(payload);
     if (restored === undefined) {
         return undefined;
-    }
-
-    const limitsKey = `${limits.maxLines ?? "none"}:${limits.maxBytes ?? "none"}`;
-    const cachedByLimits = normalizedPayloads.get(restored);
-    if (cachedByLimits?.has(limitsKey) === true) {
-        return cachedByLimits.get(limitsKey);
     }
 
     const normalized = normalizePierreDiffPayloadUncached(restored, limits);
@@ -260,6 +273,14 @@ export function normalizePierreDiffPayload(
     normalizedPayloads.set(restored, nextCache);
 
     return normalized;
+}
+
+function parsePayloadRecord(payload: unknown): PayloadRecord | undefined {
+    try {
+        return payloadRecordValidator.Parse(payload);
+    } catch {
+        return undefined;
+    }
 }
 
 function parseRestoredPayload(payload: unknown): RestoredPayload | undefined {

@@ -63,6 +63,7 @@ const createHighlighter = createBundledHighlighter<string, string>({
     engine: async () => createOnigurumaEngine(import("shiki/wasm")),
 });
 let highlighter: Awaited<ReturnType<typeof createHighlighter>> | undefined;
+const loadedLanguages = new Set<SyntaxLanguage>();
 
 async function initialize(request: TokenizeInitialization): Promise<void> {
     const themes: ThemeRegistration[] = [];
@@ -72,6 +73,17 @@ async function initialize(request: TokenizeInitialization): Promise<void> {
         themes,
         langs: [syntaxLanguageInput(request.language)],
     });
+    loadedLanguages.add(request.language);
+}
+
+async function loadLanguage(
+    syntax: HighlighterGeneric<string, string>,
+    language: SyntaxLanguage,
+): Promise<void> {
+    if (loadedLanguages.has(language)) return;
+
+    await syntax.loadLanguage(syntaxLanguageInput(language));
+    loadedLanguages.add(language);
 }
 
 async function tokenize(request: SyntaxWorkerRequest): Promise<TokenizeResponse> {
@@ -86,7 +98,7 @@ async function tokenize(request: SyntaxWorkerRequest): Promise<TokenizeResponse>
             };
 
         if (request.operation === "compact-python") {
-            await syntax.loadLanguage("python");
+            await loadLanguage(syntax, "python");
             return {
                 id: request.id,
                 lines: compactPythonStructuralBlankRows(
@@ -96,7 +108,7 @@ async function tokenize(request: SyntaxWorkerRequest): Promise<TokenizeResponse>
             };
         }
 
-        await syntax.loadLanguage(syntaxLanguageInput(request.language));
+        await loadLanguage(syntax, request.language);
         configureBracketPairColoring(request.brackets);
 
         let tokens = tokenizeCode(syntax, request.code, request.language, request.theme);

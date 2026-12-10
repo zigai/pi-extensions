@@ -65,8 +65,33 @@ export function pythonFunctionNames(lines: Iterable<string>): ReadonlySet<string
     return functions;
 }
 
+// Worker requests carry a structured clone of their tokenizer's fixed theme, so the
+// object differs per request while its name identifies the theme within one highlighter.
+const callColorsByHighlighter = new WeakMap<
+    HighlighterGeneric<string, string>,
+    Map<string | undefined, PythonCallColors | undefined>
+>();
+
 /** The theme's colors for a PascalCase call and a plain call, or undefined when they match. */
 export function pythonCallColors(
+    syntax: HighlighterGeneric<string, string>,
+    theme: ThemeRegistration,
+): PythonCallColors | undefined {
+    let byTheme = callColorsByHighlighter.get(syntax);
+    if (byTheme === undefined) {
+        byTheme = new Map();
+        callColorsByHighlighter.set(syntax, byTheme);
+    }
+
+    if (byTheme.has(theme.name)) return byTheme.get(theme.name);
+
+    const colors = resolvePythonCallColors(syntax, theme);
+    byTheme.set(theme.name, colors);
+
+    return colors;
+}
+
+function resolvePythonCallColors(
     syntax: HighlighterGeneric<string, string>,
     theme: ThemeRegistration,
 ): PythonCallColors | undefined {

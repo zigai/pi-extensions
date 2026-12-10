@@ -449,22 +449,21 @@ export function renderGlowupOutput(
         return emptyComponent();
     }
 
+    const source = text ?? "";
+    const normalizedSource = normalizeOutputText(source);
     const retained: RetainedOutput = options.expanded
-        ? { kind: "expanded", text: normalizeOutputText(text ?? "") }
+        ? { kind: "expanded", text: normalizedSource }
         : {
               kind: "collapsed",
-              preview: collapsedPreviewLinesFromText(text ?? "", maxPreviewLines, mode),
+              preview: collapsedPreviewLinesFromText(normalizedSource, maxPreviewLines, mode),
           };
-
     reportRetainedOutput(retained, text, mode);
 
     let scheduleFull: (() => void) | undefined;
     let fullCode: string | undefined;
     let currentSource: (() => boolean) | undefined;
     if (syntax?.invalidate !== undefined) {
-        const source = text ?? "";
-        fullCode = source;
-        if (source.includes("\r")) fullCode = normalizeOutputText(source);
+        fullCode = normalizedSource;
 
         const current = observeSyntaxHighlightSource(
             options.syntaxSource ?? source,
@@ -514,12 +513,12 @@ export function renderGlowupOutput(
         }
 
         let displayLines: ReadonlyArray<string> = visible;
+        let complete: ReadonlyArray<string> | undefined;
 
         if (syntax !== undefined && sourceCurrent) {
             if (retained.kind === "expanded") {
                 displayLines = trimEdgeBlankLines(highlightCodeOutput(retained.text, syntax));
             } else if (!retained.preview.isEmpty) {
-                let complete: ReadonlyArray<string> | undefined;
                 if (fullCode !== undefined) {
                     const cached = cachedCodeOutput(fullCode, syntax);
                     if (cached !== undefined)
@@ -537,7 +536,8 @@ export function renderGlowupOutput(
             }
         }
 
-        scheduleFull?.();
+        // A cached complete highlight already covers the full source.
+        if (complete === undefined) scheduleFull?.();
 
         const wrappedLines: WrappedPreviewLine[] = [];
         for (const [index, line] of displayLines.entries()) {

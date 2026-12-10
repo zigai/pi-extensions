@@ -60,6 +60,7 @@ const MAX_PENDING_EXACT_SOURCE_CHARS = 256 * 1024;
 
 export type SyntaxHighlightOptions = {
     readonly cache?: boolean | undefined;
+    readonly persist?: boolean | undefined;
     readonly invalidate?: (() => void) | undefined;
     readonly invalidateOnComplete?: boolean;
     readonly signal?: AbortSignal;
@@ -268,7 +269,7 @@ export async function initializeSyntaxHighlighting(
     const generation = syntaxGeneration;
 
     initializationPromise = prepareSyntaxSource(env, options).then(async (source) => {
-        const state = await initializeSyntaxHighlightingOnce(source, options);
+        const state = await initializeSyntaxHighlightingOnce(source, options, generation);
         const configurationKey = source.configurationKey;
 
         if (generation !== syntaxGeneration) {
@@ -304,7 +305,7 @@ async function replaceSyntaxHighlighting(
 
     const previousState = syntaxState;
     const replacement = sourcePromise.then(async (source) => {
-        const state = await initializeSyntaxHighlightingOnce(source, options);
+        const state = await initializeSyntaxHighlightingOnce(source, options, generation);
         const configurationKey = source.configurationKey;
 
         if (generation !== syntaxGeneration) {
@@ -969,7 +970,6 @@ export async function highlightSyntaxCodeAsync(
 
     let request =
         observation ?? diagnoseHighlightRequest(code, normalizedLanguage, options, language);
-    const plainLines = normalizedCodeLines(code);
     const size = Buffer.byteLength(code, "utf8");
 
     if (
@@ -985,12 +985,12 @@ export async function highlightSyntaxCodeAsync(
         if (code.length > 0 && options.signal?.aborted !== true)
             scheduleSyntaxLanguageLoad(language, invalidate, code, options);
 
-        return plainLines;
+        return normalizedCodeLines(code);
     }
 
     if (options.signal?.aborted === true) {
         recordSyntaxHighlight(code, language, normalizedLanguage, "cancelled");
-        return plainLines;
+        return normalizedCodeLines(code);
     }
 
     const key = highlightedCodeCacheKey(state.theme.name, normalizedLanguage, code, size);
@@ -1021,7 +1021,7 @@ export async function highlightSyntaxCodeAsync(
     if (owner?.timedOut.has(key) === true) {
         transitionHighlightRequest(request, "failed", "worker-timeout");
         recordSyntaxHighlight(code, language, normalizedLanguage, "timeout");
-        return plainLines;
+        return normalizedCodeLines(code);
     }
 
     const generation = syntaxRenderingVersion;
@@ -1046,6 +1046,7 @@ export async function highlightSyntaxCodeAsync(
         if (request?.terminal === true)
             request = diagnoseHighlightRequest(code, normalizedLanguage, options, language, true);
 
+        const plainLines = normalizedCodeLines(code);
         const job = createHighlightJob(request);
         const diagnosticJob = () => observedHighlightJob(pending) ?? job;
         let started = 0;
@@ -1078,6 +1079,7 @@ export async function highlightSyntaxCodeAsync(
                 isCapacityRetryNeeded: owner?.isCapacityRetryNeeded,
                 onUnavailable,
                 onState: (phase) => highlightJobState(diagnosticJob(), phase),
+                persist: options.cache !== false && options.persist !== false,
             })
             .then((lines) => {
                 if (
@@ -1537,6 +1539,7 @@ function disposedSyntaxState(config: SyntaxConfig): SyntaxState {
 async function initializeSyntaxHighlightingOnce(
     source: SyntaxSource,
     options: SyntaxInitializationOptions,
+    expectedGeneration: number,
 ): Promise<SyntaxState> {
     const { config } = source;
     if (!config.enabled) {
@@ -1553,8 +1556,14 @@ async function initializeSyntaxHighlightingOnce(
     }
 
     try {
+        const isStale = (): boolean => expectedGeneration !== syntaxGeneration;
+        if (isStale()) return disposedSyntaxState(config);
+
         const theme = parseSyntaxTheme(config, source.theme.contents);
-        const preloadSelection = selectSyntaxPreloadLanguages(options);
+        const preloadSelection = await selectSyntaxPreloadLanguages(options, isStale);
+
+        if (isStale()) return disposedSyntaxState(config);
+
         syntaxPreloadDiagnostics = preloadSelection.diagnostics;
 
         const factory = options.createHighlighter ?? createSyntaxHighlighter;
@@ -1589,9 +1598,10 @@ async function initializeSyntaxHighlightingOnce(
     }
 }
 
-function selectSyntaxPreloadLanguages(
+async function selectSyntaxPreloadLanguages(
     options: SyntaxInitializationOptions,
-): SyntaxPreloadSelection {
+    isCancelled: () => boolean,
+): Promise<SyntaxPreloadSelection> {
     const configuredLanguages = [...(options.preloadLanguages ?? PRELOADED_SYNTAX_LANGUAGES)];
     const ignoredConfiguredLanguages: string[] = [];
     const preloadLanguages = new Set<SyntaxLanguage>();
@@ -1610,15 +1620,17 @@ function selectSyntaxPreloadLanguages(
 
     const projectDetectionEnabled = options.projectLanguageDetection?.enabled === true;
     const projectDetectionCwd = options.projectLanguageDetection?.cwd;
-    const projectDetection =
+    let projectDetection: SyntaxProjectLanguageDetectionDiagnostics | undefined;
+    if (
         projectDetectionEnabled &&
         projectDetectionCwd !== undefined &&
         projectDetectionCwd.length > 0
-            ? {
-                  cwd: projectDetectionCwd,
-                  result: detectProjectSyntaxLanguages(projectDetectionCwd),
-              }
-            : undefined;
+    ) {
+        projectDetection = {
+            cwd: projectDetectionCwd,
+            result: await detectProjectSyntaxLanguages(projectDetectionCwd, { isCancelled }),
+        };
+    }
 
     if (projectDetection !== undefined) {
         for (const language of projectDetection.result.languages) {
@@ -1827,6 +1839,31 @@ function highlightedSource(
     return { source: normalizedCodeLines(code).join("\n"), language, themeName, lines };
 }
 
+type HighlightedSourceRows = {
+    readonly plain: readonly string[];
+    readonly verified: boolean;
+    readonly exactRows: readonly boolean[];
+};
+
+const highlightedSourceRows = new WeakMap<HighlightedSource, HighlightedSourceRows>();
+
+function sourceRows(source: HighlightedSource): HighlightedSourceRows {
+    const cached = highlightedSourceRows.get(source);
+    if (cached !== undefined) return cached;
+
+    const stripped = source.lines.map(visibleRowText);
+    const plain = source.source.split("\n");
+    const rows = {
+        plain,
+        verified: stripped.join("\n") === source.source,
+        exactRows: stripped.map((line, index) => line === plain[index]),
+    };
+
+    highlightedSourceRows.set(source, rows);
+
+    return rows;
+}
+
 function pendingHighlightLines(
     code: string,
     language: string,
@@ -1844,9 +1881,10 @@ function pendingHighlightLines(
     for (const entry of owner.previousResults) {
         const result = entry[1];
         if (result.language !== language || result.themeName !== themeName) continue;
-        if (result.lines.map(stripVTControlCharacters).join("\n") !== result.source) continue;
 
-        const previousLines = result.source.split("\n");
+        const { plain: previousLines, verified } = sourceRows(result);
+        if (!verified) continue;
+
         let count = 0;
         let length = 0;
         let suffix = "";
@@ -1877,7 +1915,7 @@ function pendingHighlightLines(
         appended = suffix;
     }
 
-    if (previous === undefined) return retainExactPendingRows(lines, language, themeName, owner);
+    if (previous === undefined) return retainExactPendingRows(lines, 0, language, themeName, owner);
 
     const [key, result] = previous;
     owner.results.set(key, result);
@@ -1885,8 +1923,11 @@ function pendingHighlightLines(
     const retained = result.lines.slice(0, retainedCount);
     const last = retained.at(-1);
     if (last !== undefined) retained[retained.length - 1] = last + appended;
+    if (retainedCount >= lines.length) return retained;
+
     return retainExactPendingRows(
         [...retained, ...lines.slice(retainedCount)],
+        retainedCount,
         language,
         themeName,
         owner,
@@ -1919,20 +1960,52 @@ function pendingRowContext(lines: readonly string[], index: number): string {
     return JSON.stringify(
         context.map((line) => {
             if (line === undefined) return null;
-            return stripVTControlCharacters(line);
+            return visibleRowText(line);
         }),
     );
+}
+
+// stripVTControlCharacters only removes sequences introduced by ESC or 8-bit CSI.
+function visibleRowText(line: string): string {
+    if (!line.includes("\u001B") && !line.includes("\u009B")) return line;
+    return stripVTControlCharacters(line);
+}
+
+type PendingRowSource = {
+    readonly key: string;
+    readonly source: HighlightedSource;
+    readonly rows: HighlightedSourceRows;
+};
+
+function contextualPendingRows(
+    sources: readonly PendingRowSource[],
+): Map<string, PendingRowMatch | null> {
+    const contextualRows = new Map<string, PendingRowMatch | null>();
+    for (const { key, source, rows } of sources) {
+        for (const [index, line] of source.lines.entries()) {
+            if (rows.exactRows[index] !== true) continue;
+
+            const context = pendingRowContext(rows.plain, index);
+            if (context.length > 0)
+                rememberPendingRow(contextualRows, context, { line, key, source });
+        }
+    }
+
+    return contextualRows;
 }
 
 /** Keep exact rows across insertions/deletions without quadratic diffing or stale source text. */
 function retainExactPendingRows(
     lines: string[],
+    startIndex: number,
     language: string,
     themeName: string,
     owner: HighlightOwner,
 ): string[] {
+    if (owner.previousResults.size === 0 || startIndex >= lines.length) return lines;
+
     const rows = new Map<string, PendingRowMatch | null>();
-    const contextualRows = new Map<string, PendingRowMatch | null>();
+    const sources: PendingRowSource[] = [];
     let remainingRows = MAX_PENDING_EXACT_ROW_MATCHES;
     let remainingChars = MAX_PENDING_EXACT_SOURCE_CHARS;
     let inspectedSources = 0;
@@ -1946,22 +2019,26 @@ function retainExactPendingRows(
         remainingChars -= source.source.length;
         remainingRows -= source.lines.length;
 
-        const plain = source.source.split("\n");
+        const sourceRowsForKey = sourceRows(source);
+        sources.push({ key, source, rows: sourceRowsForKey });
+
         for (const [index, line] of source.lines.entries()) {
-            const text = plain[index];
-            if (text === undefined || stripVTControlCharacters(line) !== text) continue;
+            const text = sourceRowsForKey.plain[index];
+            if (text === undefined || sourceRowsForKey.exactRows[index] !== true) continue;
 
-            const match = { line, key, source };
-            rememberPendingRow(rows, text, match);
-
-            const context = pendingRowContext(plain, index);
-            if (context.length > 0) rememberPendingRow(contextualRows, context, match);
+            rememberPendingRow(rows, text, { line, key, source });
         }
     }
 
     const plain = lines.slice(0, MAX_PENDING_EXACT_ROW_MATCHES + 1);
+    let contextualRows: Map<string, PendingRowMatch | null> | undefined;
     let matchedChars = 0;
-    for (let index = 0; index < Math.min(lines.length, MAX_PENDING_EXACT_ROW_MATCHES); index += 1) {
+    const endIndex = Math.min(lines.length, MAX_PENDING_EXACT_ROW_MATCHES);
+    for (let index = 0; index < Math.min(startIndex, endIndex); index += 1) {
+        matchedChars += lines[index]?.length ?? 0;
+    }
+
+    for (let index = startIndex; index < endIndex; index += 1) {
         const line = lines[index];
         if (line === undefined) continue;
         matchedChars += line.length;
@@ -1971,7 +2048,11 @@ function retainExactPendingRows(
 
         // Identical text can be code, a comment, or a multiline string. Use
         // matching neighboring rows to disambiguate, never the first occurrence.
-        if (match === null) match = contextualRows.get(pendingRowContext(plain, index));
+        if (match === null) {
+            contextualRows ??= contextualPendingRows(sources);
+            match = contextualRows.get(pendingRowContext(plain, index));
+        }
+
         if (match === undefined || match === null) continue;
         lines[index] = match.line;
         owner.results.set(match.key, match.source);

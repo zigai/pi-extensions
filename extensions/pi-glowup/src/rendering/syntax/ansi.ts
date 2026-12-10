@@ -87,9 +87,18 @@ function transitionAnsi(previous: AnsiTokenStyle, next: AnsiTokenStyle): string 
     return ansi;
 }
 
+// Keys are normalized theme colors, so the set stays as small as the loaded themes.
+const foregroundEscapes = new Map<string, string>();
+
 function fgAnsi(hex: string): string {
+    const cached = foregroundEscapes.get(hex);
+    if (cached !== undefined) return cached;
+
     const [red, green, blue] = ansiStyles.hexToRgb(hex);
-    return ansiStyles.color.ansi16m(red, green, blue);
+    const escape = ansiStyles.color.ansi16m(red, green, blue);
+    foregroundEscapes.set(hex, escape);
+
+    return escape;
 }
 
 function normalizeHexColor(color: string | undefined): string | undefined {

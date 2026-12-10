@@ -3,10 +3,7 @@ import ansiStyles from "ansi-styles";
 import { omittedLinesLabel, fitToWidth } from "../../rendering/component.ts";
 import { dim, type GlowupRenderTheme } from "../../rendering/theme.ts";
 import { trimEdgeBlankLines } from "../../rendering/output.ts";
-import {
-    highlightCodeOutput,
-    scheduleCodeOutputSyntaxLoad,
-} from "../../rendering/syntax/code-component.ts";
+import { highlightCodeOutput } from "../../rendering/syntax/code-component.ts";
 import {
     observeSyntaxHighlightSource,
     syntaxHighlightingVersion,
@@ -46,7 +43,6 @@ export function previewRenderedRows(
 /** Own one native parser and its bounded/weak caches for one live content component. */
 export function createMarkdownRows(theme: GlowupRenderTheme, invalidate: (() => void) | undefined) {
     let source: string | undefined;
-    let current: (() => boolean) | undefined;
     let version = syntaxHighlightingVersion();
     const markdownTheme: MarkdownTheme = {
         heading: (value) => theme.fg("mdHeading", theme.bold(value)),
@@ -66,7 +62,6 @@ export function createMarkdownRows(theme: GlowupRenderTheme, invalidate: (() => 
         underline: (value) => `${ansiStyles.underline.open}${value}${ansiStyles.underline.close}`,
         highlightCode: (code, language) => {
             const syntax = { ...(language !== undefined && { language }), invalidate };
-            scheduleCodeOutputSyntaxLoad(syntax, invalidate, code, current);
             return highlightCodeOutput(code, syntax);
         },
     };
@@ -107,8 +102,7 @@ export function createMarkdownRows(theme: GlowupRenderTheme, invalidate: (() => 
 
             // Own the *visible* stream, not the raw node: observing both with the
             // same callback would cancel fence jobs on every streaming redraw.
-            if (invalidate !== undefined)
-                current = observeSyntaxHighlightSource(source, invalidate);
+            if (invalidate !== undefined) observeSyntaxHighlightSource(source, invalidate);
 
             if (source.trim().length === 0) return [];
             return trimEdgeBlankLines(markdown.render(Math.max(1, width)));

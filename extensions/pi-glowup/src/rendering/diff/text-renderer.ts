@@ -33,7 +33,7 @@ import {
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { expandTerminalTabs } from "../../text-boundaries.ts";
 import { strongerDiffBackgroundAnsi } from "./ansi-colors.ts";
-import { highlightCodeOutput, scheduleCodeOutputSyntaxLoad } from "../syntax/code-component.ts";
+import { highlightCodeOutput } from "../syntax/code-component.ts";
 import { observeSyntaxHighlightSource, syntaxHighlightingVersion } from "../syntax/highlighter.ts";
 import { createSyntaxComponent } from "../syntax/component-owner.ts";
 import {
@@ -44,7 +44,6 @@ import {
 import { formatMutationStats } from "../tool-header.ts";
 import { collapseHome } from "../path.ts";
 import { RenderedLineCache } from "../rendered-line-cache.ts";
-import { diffContentDigest } from "./identity.ts";
 
 // A mapped sparse input retains holes; consumers treat those like unparsed rows.
 type ParsedDiffLine = ReturnType<typeof parseDiffLine> | undefined;
@@ -194,12 +193,35 @@ type DiffRowRenderOptions = {
     readonly wholeFile?: boolean;
 };
 
+type DiffSpanBackground = { readonly open: string; readonly close: string };
+
+type DiffRowBackgrounds = {
+    readonly paintsRows: boolean;
+    readonly insertSpan: DiffSpanBackground | undefined;
+    readonly deleteSpan: DiffSpanBackground | undefined;
+    readonly insertRow: string | undefined;
+    readonly deleteRow: string | undefined;
+};
+
+function diffRowBackgrounds(theme: GlowupRenderTheme): DiffRowBackgrounds {
+    const style = configuredDiffBackgroundStyle();
+
+    return {
+        paintsRows: style === "full-row" || style === "two-tone",
+        insertSpan: diffSpanBackground("insert", theme),
+        deleteSpan: diffSpanBackground("delete", theme),
+        insertRow: diffRowBackgroundAnsi("insert", theme),
+        deleteRow: diffRowBackgroundAnsi("delete", theme),
+    };
+}
+
 function renderDiffRow(
     line: string,
     parsed: ParsedDiffLine,
     width: number,
     leftPrefix: string,
     theme: GlowupRenderTheme,
+    backgrounds: DiffRowBackgrounds,
     options?: DiffRowRenderOptions,
 ): string[] {
     const rowWidth = Math.max(1, width);
@@ -252,7 +274,10 @@ function renderDiffRow(
         options?.highlightedContent ?? highlightDiffContent(parsed.content, options?.path),
         theme,
     );
-    const background = diffSpanBackground(parsed.kind, theme);
+    let background: DiffSpanBackground | undefined;
+    if (parsed.kind === "insert") background = backgrounds.insertSpan;
+    else if (parsed.kind === "delete") background = backgrounds.deleteSpan;
+
     const styledContent =
         background === undefined || options?.changedRanges === undefined
             ? baseContent
@@ -265,7 +290,7 @@ function renderDiffRow(
     if (parsed.content.length === 0) {
         const styledGutter = styleDiffGutter(parsed.kind, lineNumber, sign, theme);
         const row = fitToWidth(`${leftPrefix}${styledGutter}`, rowWidth, "");
-        return [paintDiffRowBackground(parsed.kind, row, undefined, rowWidth, theme)];
+        return [paintDiffRowBackground(parsed.kind, row, undefined, rowWidth, backgrounds)];
     }
 
     // Tab expansion also measures the whole line, which only matters when it has tabs.
@@ -292,17 +317,17 @@ function renderDiffRow(
             bounded.text,
             bounded.asciiColumns,
             rowWidth,
-            theme,
+            backgrounds,
         );
     });
 }
 
 function diffSpanBackground(
-    kind: "insert" | "delete" | "context",
+    kind: "insert" | "delete",
     theme: GlowupRenderTheme,
-): { readonly open: string; readonly close: string } | undefined {
+): DiffSpanBackground | undefined {
     const style = configuredDiffBackgroundStyle();
-    if (kind === "context" || style === "full-row") {
+    if (style === "full-row") {
         return undefined;
     }
 
@@ -340,19 +365,20 @@ function paintDiffRowBackground(
     row: string,
     rowColumns: number | undefined,
     rowWidth: number,
-    theme: GlowupRenderTheme,
+    backgrounds: DiffRowBackgrounds,
 ): string {
-    const style = configuredDiffBackgroundStyle();
-    if (kind === "context" || (style !== "full-row" && style !== "two-tone")) {
+    if (kind === "context" || !backgrounds.paintsRows) {
         return row;
     }
 
-    const padding = " ".repeat(Math.max(0, rowWidth - (rowColumns ?? visibleWidth(row))));
-    const background = diffRowBackgroundAnsi(kind, theme);
+    let background = backgrounds.deleteRow;
+    if (kind === "insert") background = backgrounds.insertRow;
+
     if (background === undefined) {
         return row;
     }
 
+    const padding = " ".repeat(Math.max(0, rowWidth - (rowColumns ?? visibleWidth(row))));
     return `${background}${row}${padding}${ansiStyles.bgColor.close}`;
 }
 
@@ -419,7 +445,7 @@ function highlightDiffContents(
     lines: ReadonlyArray<ParsedDiffLine>,
     filePath: string | undefined,
     invalidate: () => void,
-    isCurrent: () => boolean,
+    persist: boolean | undefined,
 ): ReadonlyArray<string | undefined> {
     if (filePath === undefined) {
         return [];
@@ -435,9 +461,11 @@ function highlightDiffContents(
         }
 
         const content = run.map((row) => row.content).join("\n");
-        scheduleCodeOutputSyntaxLoad({ path: syntaxPath }, invalidate, content, isCurrent);
-
-        const highlightedLines = highlightCodeOutput(content, { path: syntaxPath, invalidate });
+        const highlightedLines = highlightCodeOutput(content, {
+            path: syntaxPath,
+            persist,
+            invalidate,
+        });
         if (highlightedLines.length === run.length) {
             for (const [rowIndex, row] of run.entries()) {
                 const highlighted = highlightedLines[rowIndex];
@@ -523,6 +551,7 @@ export type GlowupDiffRenderOptions = {
     readonly maxWrappedRows?: number;
     readonly lastComponent?: Component | undefined;
     readonly invalidate?: (() => void) | undefined;
+    readonly syntaxPersist?: boolean | undefined;
 };
 
 export function renderGlowupDiff(
@@ -538,6 +567,94 @@ export function renderGlowupDiff(
     );
 }
 
+type DiffSectionSnapshot = {
+    readonly path: string | undefined;
+    readonly added: number;
+    readonly removed: number;
+    readonly wholeFile: boolean | undefined;
+    readonly lines: readonly string[];
+    readonly coordinates: ReadonlyArray<number | undefined> | undefined;
+};
+
+// Copies every rendered input so in-place producer mutations are detected.
+type DiffRenderSnapshot = {
+    readonly sections: readonly DiffSectionSnapshot[];
+    readonly appearance: ReadonlyArray<string | number | undefined>;
+};
+
+const DIFF_STYLE_PROBE = "__PI_GLOWUP_STYLE__";
+
+function diffRenderSnapshot(
+    sections: ReadonlyArray<DiffSection>,
+    theme: GlowupRenderTheme,
+): DiffRenderSnapshot {
+    return {
+        sections: sections.map((section) => ({
+            path: section.path,
+            added: section.added,
+            removed: section.removed,
+            wholeFile: section.wholeFile,
+            lines: [...section.lines],
+            coordinates: section.lineCoordinates?.flatMap((coordinate) => [
+                coordinate?.oldLine,
+                coordinate?.newLine,
+            ]),
+        })),
+        appearance: [
+            configuredRenderingAppearanceVersion(),
+            process.env.HOME,
+            process.env.USERPROFILE,
+            theme.fg("dim", DIFF_STYLE_PROBE),
+            theme.fg("muted", DIFF_STYLE_PROBE),
+            theme.fg("accent", DIFF_STYLE_PROBE),
+            theme.fg("toolOutput", DIFF_STYLE_PROBE),
+            theme.fg("toolDiffAdded", DIFF_STYLE_PROBE),
+            theme.fg("toolDiffRemoved", DIFF_STYLE_PROBE),
+            theme.getFgAnsi?.("toolDiffAdded"),
+            theme.getFgAnsi?.("toolDiffRemoved"),
+            theme.getBgAnsi?.("toolSuccessBg"),
+            theme.getBgAnsi?.("toolErrorBg"),
+            theme.bg?.("toolSuccessBg", DIFF_STYLE_PROBE),
+            theme.bg?.("toolErrorBg", DIFF_STYLE_PROBE),
+        ],
+    };
+}
+
+function sameValues<Value>(
+    left: readonly Value[] | undefined,
+    right: readonly Value[] | undefined,
+): boolean {
+    if (left === undefined || right === undefined) return left === right;
+    if (left.length !== right.length) return false;
+
+    for (let index = 0; index < left.length; index += 1) {
+        if (!Object.is(left[index], right[index])) return false;
+    }
+
+    return true;
+}
+
+function sameDiffRenderSnapshot(left: DiffRenderSnapshot, right: DiffRenderSnapshot): boolean {
+    if (!sameValues(left.appearance, right.appearance)) return false;
+    if (left.sections.length !== right.sections.length) return false;
+
+    for (const [index, section] of left.sections.entries()) {
+        const other = right.sections[index];
+        if (
+            other === undefined ||
+            section.path !== other.path ||
+            !Object.is(section.added, other.added) ||
+            !Object.is(section.removed, other.removed) ||
+            section.wholeFile !== other.wholeFile ||
+            !sameValues(section.lines, other.lines) ||
+            !sameValues(section.coordinates, other.coordinates)
+        )
+            return false;
+    }
+
+    return true;
+}
+
 function createDiffComponent(
     theme: GlowupRenderTheme,
     sections: ReadonlyArray<DiffSection>,
@@ -545,47 +662,12 @@ function createDiffComponent(
     options: Omit<GlowupDiffRenderOptions, "lastComponent" | "invalidate">,
     invalidate: () => void,
 ): Component {
-    let isCurrent = (): boolean => false;
     let syntaxVersion: number | undefined;
-    let renderIdentity: string | undefined;
+    let renderSnapshot: DiffRenderSnapshot | undefined;
     const sharedCache = new RenderedLineCache();
-    const identity = () =>
-        diffContentDigest(
-            JSON.stringify([
-                sections.map((section) => [
-                    section.path,
-                    section.added,
-                    section.removed,
-                    section.lines,
-                    section.wholeFile,
-                    section.lineCoordinates?.map((coordinate) => [
-                        coordinate?.oldLine,
-                        coordinate?.newLine,
-                    ]),
-                ]),
-                configuredRenderingAppearanceVersion(),
-                process.env.HOME,
-                process.env.USERPROFILE,
-                (
-                    [
-                        "dim",
-                        "muted",
-                        "accent",
-                        "toolOutput",
-                        "toolDiffAdded",
-                        "toolDiffRemoved",
-                    ] as const
-                ).map((token) => theme.fg(token, "__PI_GLOWUP_STYLE__")),
-                theme.getFgAnsi?.("toolDiffAdded"),
-                theme.getFgAnsi?.("toolDiffRemoved"),
-                theme.getBgAnsi?.("toolSuccessBg"),
-                theme.getBgAnsi?.("toolErrorBg"),
-                theme.bg?.("toolSuccessBg", "__PI_GLOWUP_STYLE__"),
-                theme.bg?.("toolErrorBg", "__PI_GLOWUP_STYLE__"),
-            ]),
-        );
 
     const component = makeComponent((width) => {
+        const backgrounds = diffRowBackgrounds(theme);
         const allDiffLineCount = sections.reduce(
             (count, section) => count + section.lines.length,
             0,
@@ -611,7 +693,6 @@ function createDiffComponent(
 
         const renderOmission = (): void => {
             const omitted = allDiffLineCount - collapsedIndices.length;
-
             rendered.push(
                 fitToWidth(
                     `${dim(theme, omissionMargin)} ${muted(theme, omittedLinesLabel(omitted))}`,
@@ -666,7 +747,7 @@ function createDiffComponent(
                 parsedLines,
                 section.path,
                 invalidate,
-                isCurrent,
+                options.syntaxPersist,
             );
             let selected: ReadonlySet<number> | undefined;
             if (shouldCollapse) selected = new Set(visibleLines.map((line) => line.index));
@@ -712,7 +793,15 @@ function createDiffComponent(
                     }
 
                     rendered.push(
-                        ...renderDiffRow(line, parsed, width, rowMargin, theme, rowOptions),
+                        ...renderDiffRow(
+                            line,
+                            parsed,
+                            width,
+                            rowMargin,
+                            theme,
+                            backgrounds,
+                            rowOptions,
+                        ),
                     );
                 }
             };
@@ -729,30 +818,34 @@ function createDiffComponent(
 
     return {
         render(width) {
-            let currentIdentity: string | undefined;
+            let currentSnapshot: DiffRenderSnapshot | undefined;
             if (sharedCache.has(Math.max(1, Math.floor(width)))) {
-                currentIdentity = identity();
-                if (renderIdentity !== currentIdentity) component.invalidate();
+                currentSnapshot = diffRenderSnapshot(sections, theme);
+                if (
+                    renderSnapshot === undefined ||
+                    !sameDiffRenderSnapshot(renderSnapshot, currentSnapshot)
+                )
+                    component.invalidate();
             }
 
             const version = syntaxHighlightingVersion();
             if (syntaxVersion !== version) {
                 syntaxVersion = version;
-                isCurrent = observeSyntaxHighlightSource(sections, invalidate);
+                observeSyntaxHighlightSource(sections, invalidate);
                 component.invalidate();
             }
 
             const lines = component.render(width);
 
             if (sharedCache.has(Math.max(1, Math.floor(width))))
-                renderIdentity = currentIdentity ?? identity();
-            else renderIdentity = undefined;
+                renderSnapshot = currentSnapshot ?? diffRenderSnapshot(sections, theme);
+            else renderSnapshot = undefined;
 
             return lines;
         },
         invalidate() {
             component.invalidate();
-            renderIdentity = undefined;
+            renderSnapshot = undefined;
         },
     };
 }

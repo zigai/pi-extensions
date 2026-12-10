@@ -100,6 +100,10 @@ type TokenizeCancellation = {
     readonly onState?: ((state: "queued" | "running") => void) | undefined;
 };
 
+type TokenizeOptions = TokenizeCancellation & {
+    readonly persist?: boolean | undefined;
+};
+
 type CleanupResult = "complete" | "timeout" | "failed";
 
 type RestingWorker =
@@ -801,9 +805,11 @@ export function createSyntaxTokenizer(
     async function run(
         request: SyntaxWorkerRequest,
         cancellation: TokenizeCancellation,
+        persist = true,
     ): Promise<WorkResult | undefined> {
         const store = options.store;
-        if (store === undefined || isUnavailable()) return enqueue(request, cancellation);
+        if (store === undefined || !persist || isUnavailable())
+            return enqueue(request, cancellation);
 
         let key: SyntaxHighlightKey;
         try {
@@ -834,7 +840,7 @@ export function createSyntaxTokenizer(
         code: string,
         language: SyntaxLanguage,
         brackets: boolean,
-        cancellation: TokenizeCancellation = {},
+        cancellation: TokenizeOptions = {},
     ): Promise<string[] | undefined> {
         if (theme === undefined) {
             cancellation.onUnavailable?.("failed", "syntax theme unavailable");
@@ -844,6 +850,7 @@ export function createSyntaxTokenizer(
         const result = await run(
             { operation: "highlight", id: nextId++, code, language, theme, brackets },
             cancellation,
+            cancellation.persist !== false,
         );
         if (result === undefined || !("lines" in result)) return undefined;
 
