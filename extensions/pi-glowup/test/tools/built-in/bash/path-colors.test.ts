@@ -83,6 +83,7 @@ describe("Bash path rendering", () => {
             previousHome = process.env.HOME;
             process.env.HOME = home;
         });
+
         afterEach(() => {
             process.env.HOME = previousHome;
         });
@@ -96,6 +97,7 @@ describe("Bash path rendering", () => {
             expect(rendered).toContain(
                 "~/bin/tool ~/notes.txt --out ~/out.log > ~/run.log; OUT=~/x cd ~",
             );
+
             expect(rendered).not.toContain(home);
         });
 

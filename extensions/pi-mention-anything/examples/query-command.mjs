@@ -74,6 +74,7 @@ if (request.method === "resolve") {
 
     /** @type {Array<ReturnType<typeof ticket>>} */
     const items = [];
+
     let nextCursor;
     for (const [start, end] of ranges) {
         for (let id = Math.max(start, cursor); id <= end; id += 1) {

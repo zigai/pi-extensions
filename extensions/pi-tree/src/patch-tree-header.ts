@@ -136,20 +136,24 @@ function renderTreeHelpLines(width: number, theme?: TreeHelpTheme): string[] {
     const indent = "  ";
     const lines: string[] = [];
     let current = "";
+
     for (const [key, action] of treeHelpHints()) {
         const segment = formatHintSegment(key, action, theme);
         if (current.length === 0) {
             current = `${indent}${segment}`;
             continue;
         }
+
         const candidate = `${current}${sep}${segment}`;
         if (visibleWidth(candidate) <= safeWidth) {
             current = candidate;
             continue;
         }
+
         lines.push(truncateToWidth(current, safeWidth, ""));
         current = `${indent}${segment}`;
     }
+
     if (current.length > 0) lines.push(truncateToWidth(current, safeWidth, ""));
     return lines;
 }
@@ -189,11 +193,13 @@ function updateTreeHelp(
         ) {
             return;
         }
+
         component.text = `  ${getTreeHelpText(getTheme?.())}`;
         return;
     }
 
     if (!isTreeHelpComponent(component)) return;
+
     component.render = (width: number) => renderTreeHelpLines(width, getTheme?.());
 }
 

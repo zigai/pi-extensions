@@ -185,7 +185,6 @@ test.each([
     );
     assert.match(result.stdout, /Results: 0 failure\(s\)/);
     const providerChecks = result.calls.filter((call) => call.args[0] === "doctor");
-
     assert.deepEqual(
       providerChecks.map((call) => call.args[call.args.indexOf("--provider") + 1]),
       [provider],

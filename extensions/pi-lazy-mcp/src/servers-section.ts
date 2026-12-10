@@ -1,6 +1,7 @@
 import { configuredExposures, isEnabled, mcpNamespace, type McpServerEntry } from "./config.ts";
 
 export const MCP_SERVERS_SECTION = "mcp_servers";
+
 const MAX_SERVER_DESCRIPTION_CHARS = 250;
 const MAX_SERVERS_SECTION_CHARS = 4096;
 

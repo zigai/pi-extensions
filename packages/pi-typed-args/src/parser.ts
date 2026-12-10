@@ -36,10 +36,8 @@ export { quoteSerializedValue };
 export type Token = {
     readonly value: string;
     readonly raw: string;
-
     readonly startUtf16Offset: number;
     readonly endUtf16Offset: number;
-
     readonly quote?: "'" | '"';
     readonly escaped: boolean;
 };

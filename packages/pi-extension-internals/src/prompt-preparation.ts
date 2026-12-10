@@ -1,6 +1,7 @@
 import type { BuildSystemPromptOptions, EventBus } from "@earendil-works/pi-coding-agent";
 
 export type SystemPromptPreparation = (options: BuildSystemPromptOptions) => Promise<void>;
+
 type PreparationQuery = { version: 1; accept(prepare: SystemPromptPreparation): void };
 
 const PREPARATION_EVENT = "pi:system-prompt-preparation";

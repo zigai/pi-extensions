@@ -453,7 +453,6 @@ export function createCommandScriptFormatter(
 
         if (command.kind === "awk" || command.kind === "jq") {
             const [executable, ...baseArgs] = filterFormatterCommand(command);
-
             if (executable === undefined)
                 return { output: undefined, outcome: "missing-executable", ...described };
 

@@ -333,7 +333,6 @@ export function loadFooterSettings(cwd: string, projectTrusted: boolean): Loaded
     }
 
     const loaded = resolveFooterConfig(settingsSources);
-
     return {
         config: loaded.config,
         errors: [...settings.diagnostics.map((diagnostic) => diagnostic.message), ...loaded.errors],

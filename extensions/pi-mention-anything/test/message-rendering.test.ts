@@ -183,10 +183,12 @@ test("colors persisted Markdown mentions when a transformer uses message metadat
     onTestFinished,
 }) => {
     const { UserMessageComponent, initTheme } = await import("@earendil-works/pi-coding-agent");
+
     const keys = [
         Symbol.for("@earendil-works/pi-coding-agent:theme"),
         Symbol.for("@mariozechner/pi-coding-agent:theme"),
     ];
+
     const previous = keys.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
     initTheme(undefined, false);
     onTestFinished(() => {

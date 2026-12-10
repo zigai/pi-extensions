@@ -28,7 +28,6 @@ function createFenceAnalyses(): (key: string, source: string) => FenceAnalysis {
 
     function analyze(source: string): FenceAnalysis {
         const fences = markdownFences(source);
-
         return { source, fences, displays: Array.from(fences, () => undefined) };
     }
 

@@ -26,7 +26,6 @@ type AssistantContent = {
 
 type AssistantMessageLike = Pick<AssistantMessage, "content">;
 type AssistantContentKind = "text" | "thinking";
-
 type AssistantAddChildCall = AssistantContentKind | "answer-spacer" | "other";
 
 type AssistantRenderInstance = {

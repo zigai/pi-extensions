@@ -250,6 +250,5 @@ function lineSimilarity(before: string, after: string): number {
 
 function tokenizeLine(line: string): readonly string[] {
     tokenPattern.lastIndex = 0;
-
     return Array.from(line.trim().matchAll(tokenPattern), (match) => match[0]);
 }

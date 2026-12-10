@@ -355,12 +355,15 @@ function onClientFrames(socket: Socket, onFrame: (opcode: number, payload: Buffe
             const lengthMarker = (pending[1] ?? 0) & 0x7f;
             let offset = 2;
             let length = lengthMarker;
+
             if (lengthMarker === 126) {
                 if (pending.length < 4) return;
+
                 length = pending.readUInt16BE(2);
                 offset = 4;
             } else if (lengthMarker === 127) {
                 if (pending.length < 10) return;
+
                 length = Number(pending.readBigUInt64BE(2));
                 offset = 10;
             }

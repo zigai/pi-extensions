@@ -10,6 +10,7 @@ export type GlowupStreaming = {
 
     /** Stable logical identity within this tool call, independent of node position. */
     readonly key?: string;
+
     readonly mode?: "inherit" | "immediate";
 };
 

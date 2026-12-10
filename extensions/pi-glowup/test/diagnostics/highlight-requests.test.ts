@@ -397,6 +397,7 @@ it("deduplicates within a sink and clears deduplication on sink replacement, res
             () => ({ count: 1 }),
             () => "same",
         );
+
     const recorded = () => events.filter(({ event }) => event === "repeated-example");
     repeated();
     repeated();

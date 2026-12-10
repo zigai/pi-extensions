@@ -98,9 +98,11 @@ const GlowupTextResultSchema = Type.Object({
 export type GetGoalArgs = Static<typeof GetGoalArgsSchema>;
 export type CreateGoalArgs = Static<typeof CreateGoalArgsSchema>;
 export type UpdateGoalArgs = Static<typeof UpdateGoalArgsSchema>;
+
 type GoalRenderingResult = TypeBoxStatic<typeof GoalRenderingResultSchema>;
 
 const getGoalArgsValidator = compile(GetGoalArgsSchema, { coerce: true });
+
 export const createGoalArgsValidator = compile(CreateGoalArgsSchema, { coerce: true });
 export const updateGoalArgsValidator = compile(UpdateGoalArgsSchema, { coerce: true });
 
@@ -144,7 +146,6 @@ function parseGoalResponse(value: unknown): GoalRenderingResult | undefined {
 function resultText(result: GlowupToolResult): string | undefined {
   try {
     const parsed = Value.Parse(GlowupTextResultSchema, result);
-
     return parsed.content?.find((item) => item.type === "text")?.text;
   } catch {
     return undefined;

@@ -231,6 +231,7 @@ describe("assistant separator patch", () => {
         configureAssistantSeparatorPatch(true);
         const chat = new Container();
         const terminal = new VirtualTerminal(20, 10);
+
         const content: AssistantMessage["content"] = [
             { type: "thinking", thinking: "weighing options" },
             { type: "text", text: "final answer" },
@@ -258,6 +259,7 @@ describe("assistant separator patch", () => {
                 .map((line) => stripVTControlCharacters(line).trimEnd())
                 .map((line) => (line === "─".repeat(20) ? "RULE" : line));
             expect(lines.slice(-expected.length)).toEqual(expected);
+
             if (!precededByTool) expect(lines).toEqual(expected);
         } finally {
             configureAssistantSeparatorPatch(false);

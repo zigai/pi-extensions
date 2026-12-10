@@ -103,7 +103,6 @@ export class HistoryIndex {
 
         this.previousTerms = terms;
         this.previousMatches = matches;
-
         return matches.map((row) => row.row);
     }
 }

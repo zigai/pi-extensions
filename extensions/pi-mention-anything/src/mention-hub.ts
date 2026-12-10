@@ -134,7 +134,6 @@ function createHub(ctx: ExtensionContext): MentionHub {
                 throw new Error("Mention registration ID must be lowercase kebab-case.");
 
             const configuration = registration.configuration(ctx);
-
             if (
                 runtimes.has(registration.id) ||
                 sources.some((source) => source.trigger === configuration.trigger)

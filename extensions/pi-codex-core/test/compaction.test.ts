@@ -439,6 +439,7 @@ test.each([
         assert.equal(input.filter((item) => item.type === "custom_tool_call_output").length, 1);
         const transcript = JSON.stringify(input);
         assert.doesNotMatch(transcript, /base instructions|base project rules/);
+
         if (!afterCheckpoint && supportsMidConvoSystemMessages) {
             assert.match(transcript, /updated project rules/);
         } else {

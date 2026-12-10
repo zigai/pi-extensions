@@ -14,6 +14,7 @@ import { identicalSkillBundles, skillComparisonBudget } from "./identical-skill-
 const PATCH = Symbol.for("zigai.pi-ui-tweaks.identical-skill-warnings-patch");
 
 export type IdenticalSkillWarningsConfig = { readonly hideIdenticalSkillWarnings: boolean };
+
 type Handle = { update(config: IdenticalSkillWarningsConfig): void; dispose(): void };
 type SkillPresentationMode = { session: { resourceLoader: Pick<ResourceLoader, "getSkills"> } };
 

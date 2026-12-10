@@ -36,6 +36,7 @@ const EXTENSION_ID = "pi-model-modes";
 const BUNDLED_SETTINGS_SCHEMA_URL = new URL("../config.schema.json", import.meta.url);
 
 export type ModeShortcuts = Static<typeof modeShortcutsSchema>;
+
 type SettingsObject = ExtensionSettingsLayer<typeof extensionSettingsInput.schema>;
 type ModelModesSettings = ResolvedSettings<typeof modelModesSettingsDefinition>;
 

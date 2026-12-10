@@ -266,7 +266,6 @@ export class ExplorationGroupStore {
             const action = group.actionsByToolCallId.get(orderedToolCallId);
             return action === undefined ? [] : [action];
         });
-
         return {
             kind: "owner",
             actions,

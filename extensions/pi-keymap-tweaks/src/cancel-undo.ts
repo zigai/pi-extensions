@@ -237,7 +237,6 @@ function submittedText(
 
 function writeEntries(file: string, entries: readonly (SessionHeader | SessionEntry)[]): void {
     const temporary = `${file}.${process.pid}.tmp`;
-
     writeFileSync(temporary, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
     renameSync(temporary, file);
 }

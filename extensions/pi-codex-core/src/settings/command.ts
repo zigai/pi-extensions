@@ -49,7 +49,6 @@ export function registerCodexCommand(pi: ExtensionAPI, options: CodexCommandOpti
                 ...tabs.flatMap((tab) => tab.aliases ?? [tab.id]),
                 ...getCodexCommandContributions().flatMap((contribution) => contribution.commands),
             ];
-
             notify(
                 ctx,
                 actions.length === 0

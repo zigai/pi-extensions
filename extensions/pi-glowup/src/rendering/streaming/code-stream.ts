@@ -43,6 +43,7 @@ export type CodeStreamStore = {
 
     /** True while the display covers the whole complete source, even during a relayout. */
     showsCompleteSource(key: string): boolean;
+
     clear(): void;
     dispose(): Promise<void>;
     settled(): Promise<void>;

@@ -173,6 +173,7 @@ export function createViewImageTool(options: ViewImageToolOptions): ToolDefiniti
             let path = result.details.path;
             if (!path) path = ViewImageArgumentsSchema.decode(context.args)?.path ?? "";
             if (!path) path = "image";
+
             const displayedImage = firstImageContent(result.content);
             const capabilities = (
                 options.capabilities ?? defaultCapabilitiesProvider

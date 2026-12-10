@@ -33,7 +33,6 @@ function children(
     return items
         .filter((item) => {
             const parent = item.parentPath ?? [];
-
             return parent.length === ids.length && parent.every((id, index) => id === ids[index]);
         })
         .map(candidateOf);

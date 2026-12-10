@@ -20,6 +20,7 @@ import { detailsOutput, previewArgsForContext, textOutput } from "./previews.ts"
 import { renderExpandableSection } from "./section-expansion.ts";
 
 export const DEFAULT_TOOL_CALL_PREVIEW_LINES = 6;
+
 const MAX_EXPANDED_RESULT_CHARACTERS = 200_000;
 const MAX_EXPANDED_RESULT_LINES = 400;
 
@@ -103,6 +104,7 @@ export function renderThirdPartyCall(
         statusText: options.statusText,
     };
     if (options.body !== undefined) callOptions = { ...callOptions, body: options.body };
+
     if (maxRenderedLines !== undefined) {
         callOptions = { ...callOptions, maxRenderedLines };
         if (options.expandable === false)

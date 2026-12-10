@@ -88,7 +88,6 @@ function setNestedValue(
     value: JsonValue | undefined,
 ): JsonObject {
     const [key, ...remainingPath] = path;
-
     if (key === undefined) return document;
 
     if (remainingPath.length === 0) {

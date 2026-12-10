@@ -42,7 +42,6 @@ export function isInstructionFilePath(path: string | undefined): boolean {
 export function isPartialInstructionFilePath(path: string | undefined): boolean {
     const normalized = (path ?? "").replace(/\\/g, "/");
     const basename = normalized.split("/").at(-1) ?? "";
-
     if (["AGENTS", "SKILL"].some((name) => basename === name || basename.startsWith(`${name}.`))) {
         return true;
     }

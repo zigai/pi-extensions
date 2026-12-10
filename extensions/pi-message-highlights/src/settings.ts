@@ -212,7 +212,6 @@ export function loadMessageHighlightsSettings(
     }
 
     const loaded = resolveMessageHighlightsConfig(settingsSources);
-
     return {
         config: loaded.config,
         errors: [...settings.diagnostics.map((diagnostic) => diagnostic.message), ...loaded.errors],

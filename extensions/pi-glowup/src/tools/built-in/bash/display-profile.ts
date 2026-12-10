@@ -30,14 +30,12 @@ export async function prepareFormatterCommand(
 
     if (profile.kind === "awk" || profile.kind === "jq") {
         const [executable, ...filterArgs] = filterFormatterCommand(profile);
-
         if (executable === undefined) throw new Error("Display formatter command is empty");
 
         return { executable, args: filterArgs };
     }
 
     const [command, ...args] = profile.command;
-
     if (command === undefined) throw new Error("Display formatter command is empty");
     if (profile.kind === "command") return { executable: command, args };
 
@@ -55,6 +53,7 @@ export async function prepareFormatterCommand(
             case "python": {
                 const layout = profile.collections ?? "ruff-default";
                 const config = join(directory, "tuff.toml");
+
                 await writeFile(
                     config,
                     [

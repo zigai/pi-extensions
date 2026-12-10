@@ -17,6 +17,7 @@ import {
 
 export const README_GENERATED_START = "<!-- pi-extension-settings:start -->";
 export const README_GENERATED_END = "<!-- pi-extension-settings:end -->";
+
 const MAX_INLINE_DEFAULT_CHARACTERS = 48;
 const MAX_INLINE_TYPE_CHARACTERS = 120;
 const TYPE_NAME_PATTERN = /^[A-Z][A-Za-z0-9]{0,39}$/;

@@ -678,6 +678,7 @@ function outputLanguage(redirects: readonly Redirect[]): string | undefined {
 }
 
 export type SourceSpan = { from: number; to: number; start: number; end: number };
+
 type SourceCharacter = { readonly start: number; readonly end: number };
 
 function appendMapping(spans: SourceSpan[], range: SourceCharacter, length: number): void {

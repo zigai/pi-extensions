@@ -51,7 +51,6 @@ function fieldRows(
 ): ReadonlyArray<{ readonly label: string; readonly value: string }> {
     if (isJsonArray(value)) {
         const items = jsonObjectParser.parse(schema.items) ?? {};
-
         return value.flatMap((item, index) => fieldRows(items, item, `${label}[${index + 1}]`));
     }
 
