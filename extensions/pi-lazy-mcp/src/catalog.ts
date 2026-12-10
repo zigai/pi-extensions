@@ -3,9 +3,8 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 
 import type { Tool } from "@earendil-works/pi-mcp";
-import { Type, type StaticDecode, type TSchema } from "typebox";
+import { Type, type StaticDecode } from "typebox";
 import { Compile } from "typebox/compile";
-import { Value } from "typebox/value";
 
 import type { McpServerConfig } from "./config.ts";
 import { parsedJsonObjectSchema, parsedJsonValueSchema, type JsonValue } from "./json.ts";
@@ -28,7 +27,11 @@ export const catalogSchema = Type.Object({
 export type Catalog = StaticDecode<typeof catalogSchema>;
 export type CatalogTool = Catalog["tools"][number];
 
-const catalogsFileSchema = Type.Record(Type.String(), parsedJsonValueSchema);
+const compiledToolSchema = Compile(toolSchema);
+const toolFieldValidators = new Map(
+    Object.entries(toolSchema.properties).map(([field, schema]) => [field, Compile(schema)]),
+);
+const catalogsFileValidator = Compile(Type.Record(Type.String(), parsedJsonValueSchema));
 const compiledCatalogSchema = Compile(catalogSchema);
 const CATALOGS_FILE = "lazy-mcp-catalogs.json";
 
@@ -50,13 +53,12 @@ function hasUniqueNames(tools: readonly CatalogTool[]): boolean {
 }
 
 function toCatalogTool(tool: Tool): CatalogTool {
-    const fields = new Map<string, TSchema>(Object.entries(toolSchema.properties));
     const kept = Object.entries(tool).filter(([field, value]) => {
-        const schema = fields.get(field);
-        return schema !== undefined && Value.Check(schema, value);
+        const validator = toolFieldValidators.get(field);
+        return validator?.Check(value) === true;
     });
     const parsed = Object.fromEntries(kept);
-    if (!Value.Check(toolSchema, parsed))
+    if (!compiledToolSchema.Check(parsed))
         throw new Error(`MCP tool "${tool.name}" has an invalid definition`);
 
     return parsed;
@@ -76,7 +78,7 @@ function isCatalog(value: JsonValue): value is Catalog {
     return compiledCatalogSchema.Check(value) && hasUniqueNames(value.tools);
 }
 
-export function readCatalogs(path: string, keys?: ReadonlySet<string>): Map<string, Catalog> {
+function readCatalogEntries(path: string): Map<string, JsonValue> {
     let parsed: unknown;
     try {
         parsed = JSON.parse(readFileSync(path, "utf8"));
@@ -84,10 +86,14 @@ export function readCatalogs(path: string, keys?: ReadonlySet<string>): Map<stri
         return new Map();
     }
 
-    if (!Value.Check(catalogsFileSchema, parsed)) return new Map();
+    if (!catalogsFileValidator.Check(parsed)) return new Map();
 
+    return new Map(Object.entries(parsed));
+}
+
+export function readCatalogs(path: string, keys?: ReadonlySet<string>): Map<string, Catalog> {
     const catalogs = new Map<string, Catalog>();
-    for (const [key, entry] of Object.entries(parsed)) {
+    for (const [key, entry] of readCatalogEntries(path)) {
         if (keys !== undefined && !keys.has(key)) continue;
 
         if (isCatalog(entry)) catalogs.set(key, entry);
@@ -98,8 +104,9 @@ export function readCatalogs(path: string, keys?: ReadonlySet<string>): Map<stri
 
 export function saveCatalog(path: string, key: string, catalog: Catalog): void {
     // Other sessions write this file too. Synchronous steps keep the window small; an update lost to a
-    // simultaneous writer only means that server is discovered again.
-    const merged = new Map(readCatalogs(path));
+    // simultaneous writer only means that server is discovered again. Other entries are kept as
+    // read; readCatalogs validates each one when it is used.
+    const merged = new Map<string, JsonValue | Catalog>(readCatalogEntries(path));
     merged.set(key, catalog);
 
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;

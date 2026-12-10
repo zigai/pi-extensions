@@ -9,7 +9,6 @@ import { call, output, stack, text, type GlowupRenderer } from "@zigai/pi-glowup
 import { type Static } from "@earendil-works/pi-schema";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
-import { Value } from "typebox/value";
 import {
     commandSchema,
     jobArgsSchema,
@@ -83,7 +82,7 @@ const parseJob: GlowupRenderer<JobArgs>["parseArgs"] = (value) => {
 function parseResult(value: unknown): Result {
     try {
         const parsed = resultValidator.Parse(value);
-        if (Value.Check(outputSchema, parsed.details)) {
+        if (outputValidator.Check(parsed.details)) {
             return { kind: "available", ...parsed.details };
         }
 
@@ -176,6 +175,7 @@ export const renderStartResult = ((result, options, theme: RenderTheme, context)
     jobOutcomes.watch(id, context.invalidate);
 
     const branch = theme.fg("dim", "  └ ");
+    let cache: { width: number; outcome: CommandOutput; lines: string[] } | undefined;
 
     return {
         render(width) {
@@ -186,14 +186,19 @@ export const renderStartResult = ((result, options, theme: RenderTheme, context)
                 return [`${branch}${theme.fg("dim", "ended without a recorded result")}`];
             }
 
+            if (cache?.width === width && cache.outcome === outcome) return cache.lines;
+
             const lines = [`${branch}${jobLabel(outcome.job, theme)}`];
             for (const row of outputRows(outcome, options.expanded, theme))
                 for (const wrapped of wrapTextWithAnsi(row, Math.max(1, width - 4)))
                     lines.push(`    ${theme.fg("muted", wrapped)}`);
 
+            cache = { width, outcome, lines };
             return lines;
         },
-        invalidate() {},
+        invalidate() {
+            cache = undefined;
+        },
     };
 }) satisfies NonNullable<ToolDefinition["renderResult"]>;
 

@@ -13,19 +13,10 @@ type PageRequest = { readonly target: LogPageTarget; readonly bottom: boolean };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function wrapLogText(text: string, width: number): string[] {
-    // Log pages retain boundary whitespace that the SDK's word wrapping trims.
-    const lines: string[] = [];
+function wrapGraphemes(text: string, width: number, lines: string[]): void {
     let line = "";
     let columns = 0;
-    for (const { segment } of graphemes.segment(text.replace(/\t/gu, "    "))) {
-        if (segment === "\n") {
-            lines.push(line);
-            line = "";
-            columns = 0;
-            continue;
-        }
-
+    for (const { segment } of graphemes.segment(text)) {
         const size = visibleWidth(segment);
         if (columns + size > width && line.length > 0) {
             lines.push(line);
@@ -38,6 +29,26 @@ function wrapLogText(text: string, width: number): string[] {
     }
 
     lines.push(line);
+}
+
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/u;
+
+function wrapLogText(text: string, width: number): string[] {
+    // Log pages retain boundary whitespace that the SDK's word wrapping trims.
+    // They also replace carriage returns, so splitting on newlines keeps grapheme boundaries.
+    const lines: string[] = [];
+    const step = Math.max(1, width);
+    for (const source of text.replace(/\t/gu, "    ").split("\n")) {
+        if (!PRINTABLE_ASCII.test(source)) {
+            wrapGraphemes(source, width, lines);
+            continue;
+        }
+
+        if (source.length === 0) lines.push("");
+
+        for (let start = 0; start < source.length; start += step)
+            lines.push(source.slice(start, start + step));
+    }
 
     return lines;
 }

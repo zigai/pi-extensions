@@ -404,21 +404,42 @@ export class LazyServer {
         return this.opening;
     }
 
-    private createTransport(): StdioTransport | StreamableHttpTransport {
-        const { name, config } = this.options.entry;
-        if ("url" in config) {
-            const headers: Record<string, string> = {};
-            for (const [key, value] of Object.entries(config.headers ?? {}))
-                headers[key] = resolveConfigValue(value, `MCP server "${name}" header "${key}"`);
+    // Resolves entries concurrently but reports the first failure in config order.
+    private async resolveEntries(
+        entries: Record<string, string> | undefined,
+        kind: "header" | "env",
+    ): Promise<Record<string, string>> {
+        const pairs = Object.entries(entries ?? {});
+        const settled = await Promise.allSettled(
+            pairs.map(async ([key, value]) =>
+                resolveConfigValue(
+                    value,
+                    `MCP server "${this.name}" ${kind} "${key}"`,
+                    this.shutdown.signal,
+                ),
+            ),
+        );
 
+        const resolved: Record<string, string> = {};
+        for (const [index, outcome] of settled.entries()) {
+            if (outcome.status === "rejected") throw outcome.reason;
+
+            const key = pairs[index]?.[0];
+            if (key !== undefined) resolved[key] = outcome.value;
+        }
+
+        return resolved;
+    }
+
+    private async createTransport(): Promise<StdioTransport | StreamableHttpTransport> {
+        const { config } = this.options.entry;
+        if ("url" in config) {
+            const headers = await this.resolveEntries(config.headers, "header");
             this.secrets = secretsOf(Object.values(headers));
             return new StreamableHttpTransport({ url: config.url, headers });
         }
 
-        const env: Record<string, string> = {};
-        for (const [key, value] of Object.entries(config.env ?? {}))
-            env[key] = resolveConfigValue(value, `MCP server "${name}" env "${key}"`);
-
+        const env = await this.resolveEntries(config.env, "env");
         this.secrets = secretsOf(Object.values(env));
 
         return new StdioTransport({
@@ -473,7 +494,8 @@ export class LazyServer {
         this.client = client;
 
         try {
-            const transport = this.createTransport();
+            const transport = await this.createTransport();
+            this.shutdown.signal.throwIfAborted();
             let stdio: StdioTransport | undefined;
             if (transport instanceof StdioTransport) stdio = transport;
 

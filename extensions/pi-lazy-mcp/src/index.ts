@@ -9,7 +9,6 @@ import {
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { McpAbortError, type McpRequestOptions } from "@earendil-works/pi-mcp";
-import { Compile } from "typebox/compile";
 
 import { catalogKey, catalogsPath, readCatalogs, saveCatalog, type Catalog } from "./catalog.ts";
 import {
@@ -21,7 +20,7 @@ import {
     usesAuthentication,
     type McpServerEntry,
 } from "./config.ts";
-import { jsonObjectSchema } from "./json.ts";
+import { isParsedJsonObject } from "./json.ts";
 import { toolResult } from "./result.ts";
 import { LazyServer } from "./server.ts";
 import { MCP_SERVERS_SECTION, renderServersSection } from "./servers-section.ts";
@@ -31,7 +30,6 @@ import { assignToolNames, createToolDefinition, reachesServer, toolNamespace } f
 const CODEMODE_TOOL = "codemode";
 const TOOL_SEARCH_TOOL = "tool_search";
 const DIRECT_DISCOVERY_WAIT_MS = 10_000;
-const toolArguments = Compile(jsonObjectSchema);
 
 type ManagedServer = {
     entry: McpServerEntry;
@@ -104,7 +102,7 @@ export default function extension(pi: ExtensionAPI): void {
             }
         }
 
-        for (const { server } of previous.values()) await server?.dispose();
+        await Promise.all([...previous.values()].map(async ({ server }) => server?.dispose()));
     };
 
     const register = (managed: ManagedServer, server: LazyServer, catalog: Catalog): void => {
@@ -117,12 +115,12 @@ export default function extension(pi: ExtensionAPI): void {
         );
         const current = new Set(names.values());
         const namespace = toolNamespace(entry, catalog);
+        const activeTools = new Set(pi.getActiveTools());
 
         for (const name of previous) {
             const definition = definitions.get(name);
             if (definition !== undefined && !current.has(name)) {
-                if (!withdrawnActive.has(name))
-                    withdrawnActive.set(name, pi.getActiveTools().includes(name));
+                if (!withdrawnActive.has(name)) withdrawnActive.set(name, activeTools.has(name));
 
                 pi.registerTool({ ...definition, exposure: "hidden" });
             }
@@ -137,7 +135,8 @@ export default function extension(pi: ExtensionAPI): void {
                 exposure: toolExposureOf(entry.config, tool.name),
                 namespace,
                 async execute(_id, input, signal, onUpdate, ctx) {
-                    const args = toolArguments.Parse(input);
+                    if (!isParsedJsonObject(input)) throw new Error("Expected a JSON object");
+
                     const version = generation;
                     await assertOwnership(ctx, version);
 
@@ -161,7 +160,7 @@ export default function extension(pi: ExtensionAPI): void {
                     };
                     if (signal !== undefined) options.signal = signal;
 
-                    const result = await server.call(catalog, tool.name, args, options);
+                    const result = await server.call(catalog, tool.name, input, options);
 
                     await assertOwnership(ctx, version);
 
@@ -170,8 +169,7 @@ export default function extension(pi: ExtensionAPI): void {
             });
 
             if (registered.has(name))
-                definition.defaultActive =
-                    withdrawnActive.get(name) ?? pi.getActiveTools().includes(name);
+                definition.defaultActive = withdrawnActive.get(name) ?? activeTools.has(name);
 
             registered.add(name);
             definitions.set(name, definition);

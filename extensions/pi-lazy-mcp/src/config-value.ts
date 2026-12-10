@@ -1,10 +1,11 @@
-import { execSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 type TemplatePart = { type: "literal"; value: string } | { type: "env"; name: string };
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_NAME_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*/;
 const COMMAND_TIMEOUT_MS = 10_000;
+const MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024;
 
 function parseTemplate(value: string): TemplatePart[] {
     const parts: TemplatePart[] = [];
@@ -59,19 +60,62 @@ function parseTemplate(value: string): TemplatePart[] {
     return parts;
 }
 
-function runCommand(command: string): string | undefined {
-    try {
-        const output = execSync(command, {
-            encoding: "utf8",
-            timeout: COMMAND_TIMEOUT_MS,
-            stdio: ["ignore", "pipe", "ignore"],
-        }).trim();
-        if (output !== "") return output;
+async function runCommand(command: string, signal?: AbortSignal): Promise<string | undefined> {
+    if (signal?.aborted === true) return undefined;
 
-        return undefined;
-    } catch {
-        return undefined;
-    }
+    return new Promise((resolve) => {
+        const child = spawn(command, { shell: true, stdio: ["ignore", "pipe", "ignore"] });
+        const chunks: Buffer[] = [];
+        let size = 0;
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const listeners = new AbortController();
+
+        // Settle without waiting for "close": a descendant may keep stdout open indefinitely.
+        const finish = (output: string | undefined): void => {
+            if (settled) return;
+
+            settled = true;
+            clearTimeout(timer);
+            listeners.abort();
+            child.stdout.destroy();
+
+            if (child.exitCode === null && child.signalCode === null) child.kill();
+
+            resolve(output);
+        };
+
+        timer = setTimeout(() => {
+            finish(undefined);
+        }, COMMAND_TIMEOUT_MS);
+        signal?.addEventListener(
+            "abort",
+            () => {
+                finish(undefined);
+            },
+            { once: true, signal: listeners.signal },
+        );
+
+        child.stdout.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > MAX_COMMAND_OUTPUT_BYTES) {
+                finish(undefined);
+                return;
+            }
+
+            chunks.push(chunk);
+        });
+
+        child.on("error", () => {
+            finish(undefined);
+        });
+
+        child.on("close", (code) => {
+            const output = Buffer.concat(chunks).toString("utf8").trim();
+            if (code !== 0 || output === "") finish(undefined);
+            else finish(output);
+        });
+    });
 }
 
 function environmentValue(name: string): string | undefined {
@@ -81,9 +125,13 @@ function environmentValue(name: string): string | undefined {
     return value;
 }
 
-export function resolveConfigValue(value: string, description: string): string {
+export async function resolveConfigValue(
+    value: string,
+    description: string,
+    signal?: AbortSignal,
+): Promise<string> {
     if (value.startsWith("!")) {
-        const output = runCommand(value.slice(1));
+        const output = await runCommand(value.slice(1), signal);
         if (output === undefined)
             throw new Error(`Failed to resolve ${description} from its shell command`);
 

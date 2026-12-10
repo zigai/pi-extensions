@@ -39,7 +39,12 @@ export function assignToolNames(
     owners: Map<string, string>,
 ): Map<string, string> {
     // All tools whose names sanitize alike get the hash suffix, so the result ignores list order.
-    const plain = tools.map((tool) => createToolName(server, tool, () => false));
+    const plainCounts = new Map<string, number>();
+    for (const tool of tools) {
+        const plain = createToolName(server, tool, () => false);
+        plainCounts.set(plain, (plainCounts.get(plain) ?? 0) + 1);
+    }
+
     const current = new Set<string>();
     const names = new Map<string, string>();
     for (const tool of tools) {
@@ -49,7 +54,7 @@ export function assignToolNames(
             return (
                 (existing !== undefined && existing !== owner) ||
                 current.has(candidate) ||
-                plain.indexOf(candidate) !== plain.lastIndexOf(candidate)
+                (plainCounts.get(candidate) ?? 0) > 1
             );
         });
 
@@ -65,7 +70,6 @@ export function reachesServer(reach: "all" | readonly string[], server: string):
     if (reach === "all") return true;
 
     const namespace = mcpNamespace(server);
-
     return reach.some((word) => word.includes(namespace));
 }
 

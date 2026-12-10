@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { arr, compile, int, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import { Type, type StaticDecode } from "typebox";
 import { EventStream } from "./event-stream.ts";
+import { OutputLog } from "./output-log.ts";
 
 export const DEFAULT_TIMEOUT_SECONDS = 300;
 export const MAX_TIMEOUT_SECONDS = 1800;
@@ -137,6 +138,7 @@ type Monitor = {
     readonly description: string;
     readonly source: MonitorSource;
     readonly outputPath: string;
+    readonly output: OutputLog;
     readonly startedAt: number;
     readonly timeoutSeconds: number;
     readonly events: EventStream;
@@ -268,8 +270,7 @@ export class Monitors {
         mkdirSync(this.directory, { recursive: true, mode: 0o700 });
 
         const outputPath = join(this.directory, `${id}.log`);
-        closeSync(openSync(outputPath, "wx", 0o600));
-
+        const output = new OutputLog(outputPath);
         let current: Monitor | undefined;
         const events = new EventStream({
             onEvent: (text) => {
@@ -284,6 +285,7 @@ export class Monitors {
             description,
             source,
             outputPath,
+            output,
             startedAt: Date.now(),
             timeoutSeconds,
             events,
@@ -310,9 +312,14 @@ export class Monitors {
         if (source.kind === "command") run = this.runCommand(monitor, source);
         else run = this.runWebSocket(monitor, source);
 
-        monitor.completion = run.finally(() => {
-            clearTimeout(deadline);
-        });
+        monitor.completion = (async () => {
+            try {
+                await run;
+            } finally {
+                clearTimeout(deadline);
+                await output.close();
+            }
+        })();
         this.onChange();
 
         return snapshot(monitor);
@@ -329,22 +336,24 @@ export class Monitors {
     /** Stops a monitor and returns undelivered lines. The agent hears of it only with `notify`. */
     async stop(id: string, options: { notify?: boolean } = {}): Promise<StopResult> {
         const monitor = this.lookup(id);
+        const stopping = monitor.state === "running";
         let pending = "";
-        if (monitor.state === "running") {
+        if (stopping) {
             pending = monitor.events.drain();
             this.finish(monitor, "stopped");
-
-            if (options.notify === true) {
-                this.emit(monitor, {
-                    kind: "end",
-                    summary: `Monitor "${monitor.description}" was stopped by the user`,
-                    text: pending,
-                    triggerTurn: false,
-                });
-            }
-
             monitor.controller.abort();
-            await monitor.completion;
+        }
+
+        // A monitor that already ended may still be flushing its output file.
+        await monitor.completion;
+
+        if (stopping && options.notify === true) {
+            this.emit(monitor, {
+                kind: "end",
+                summary: `Monitor "${monitor.description}" was stopped by the user`,
+                text: pending,
+                triggerTurn: false,
+            });
         }
 
         return { monitor: snapshot(monitor), pending };
@@ -362,21 +371,13 @@ export class Monitors {
             monitor.controller.abort();
         }
 
-        await Promise.all(running.map(async (monitor) => monitor.completion));
+        await Promise.all([...this.monitors.values()].map(async (monitor) => monitor.completion));
     }
 
     private lookup(id: string): Monitor {
         const monitor = this.monitors.get(id);
         if (monitor === undefined) throw new Error(`Unknown monitor: ${id}`);
         return monitor;
-    }
-
-    private append(monitor: Monitor, text: string): void {
-        try {
-            appendFileSync(monitor.outputPath, text);
-        } catch {
-            // The output file is a convenience copy; events still reach the agent.
-        }
     }
 
     private notifyEvent(monitor: Monitor, text: string): void {
@@ -405,7 +406,7 @@ export class Monitors {
 
         let trailer = `\n[${state}]\n`;
         if (monitor.exitCode !== null) trailer = `\n[exited with code ${monitor.exitCode}]\n`;
-        this.append(monitor, trailer);
+        monitor.output.write(trailer);
 
         if (!this.closed) this.onChange();
     }
@@ -416,22 +417,27 @@ export class Monitors {
         const pending = monitor.events.drain();
 
         this.finish(monitor, state);
-        this.emit(monitor, {
-            kind: "end",
-            summary: notice,
-            text: pending,
-            triggerTurn: true,
-        });
-
         monitor.controller.abort();
+
+        const announce = (): void => {
+            this.emit(monitor, { kind: "end", summary: notice, text: pending, triggerTurn: true });
+        };
+
+        void monitor.completion.then(announce, announce);
     }
 
-    private settle(monitor: Monitor, state: "ended" | "failed", summary: string): void {
+    // The end notice may send the agent to the output file, so it waits for the flush.
+    private async settle(
+        monitor: Monitor,
+        state: "ended" | "failed",
+        summary: string,
+    ): Promise<void> {
         if (monitor.state !== "running") return;
 
         const pending = monitor.events.drain();
 
         this.finish(monitor, state);
+        await monitor.output.close();
         this.emit(monitor, { kind: "end", summary, text: pending, triggerTurn: true });
     }
 
@@ -441,15 +447,6 @@ export class Monitors {
     ): Promise<void> {
         const decoder = new StringDecoder("utf8");
         const wrapped = `{\n${source.command}\n} 2>>${shellQuote(monitor.outputPath)}`;
-        let descriptor: number | undefined;
-        let writable = true;
-
-        try {
-            descriptor = openSync(monitor.outputPath, "a");
-        } catch {
-            writable = false;
-        }
-
         let exitCode: number | null = null;
         let error: string | undefined;
 
@@ -457,13 +454,7 @@ export class Monitors {
             const result = await this.operations.exec(wrapped, source.cwd, {
                 signal: monitor.controller.signal,
                 onData: (data) => {
-                    if (writable && descriptor !== undefined) {
-                        try {
-                            writeSync(descriptor, data);
-                        } catch {
-                            writable = false;
-                        }
-                    }
+                    monitor.output.write(data);
 
                     const text = decoder.write(data);
                     monitor.events.push(text);
@@ -476,8 +467,6 @@ export class Monitors {
                 error = "the command could not be started";
                 if (cause instanceof Error) error = cause.message;
             }
-        } finally {
-            if (descriptor !== undefined) closeSync(descriptor);
         }
 
         if (monitor.state !== "running") return;
@@ -487,15 +476,15 @@ export class Monitors {
 
         const name = `Monitor "${monitor.description}"`;
         if (error !== undefined) {
-            this.settle(monitor, "failed", `${name} failed: ${error}`);
+            await this.settle(monitor, "failed", `${name} failed: ${error}`);
         } else if (exitCode === 0 && monitor.events.lineCount > 0) {
-            this.settle(monitor, "ended", `${name} stream ended (exit 0)`);
+            await this.settle(monitor, "ended", `${name} stream ended (exit 0)`);
         } else if (exitCode === 0) {
-            this.settle(monitor, "ended", `${name} ended without producing output (exit 0)`);
+            await this.settle(monitor, "ended", `${name} ended without producing output (exit 0)`);
         } else if (exitCode === null) {
-            this.settle(monitor, "failed", `${name} script ended without an exit code`);
+            await this.settle(monitor, "failed", `${name} script ended without an exit code`);
         } else {
-            this.settle(
+            await this.settle(
                 monitor,
                 "failed",
                 `${name} script failed (exit ${exitCode}). Stderr is in ${monitor.outputPath}`,
@@ -514,7 +503,7 @@ export class Monitors {
         } catch (cause) {
             let message = "the socket could not be opened";
             if (cause instanceof Error) message = cause.message;
-            this.settle(monitor, "failed", `${name} failed: ${message}`);
+            await this.settle(monitor, "failed", `${name} failed: ${message}`);
 
             return;
         }
@@ -535,7 +524,7 @@ export class Monitors {
                 const data = event.data;
                 if (data instanceof ArrayBuffer) {
                     const line = `[binary frame, ${data.byteLength} bytes]`;
-                    this.append(monitor, `${line}\n`);
+                    monitor.output.write(`${line}\n`);
                     monitor.events.pushMessage(line);
                     return;
                 }
@@ -543,7 +532,7 @@ export class Monitors {
                 const size = Buffer.byteLength(data);
                 if (size > MAX_FRAME_BYTES) {
                     const line = `[Dropped ${size}-byte frame (exceeds ${MAX_FRAME_BYTES}); closing]`;
-                    this.append(monitor, `${line}\n`);
+                    monitor.output.write(`${line}\n`);
                     monitor.events.pushMessage(line);
 
                     // WebSocket clients may only send 1000 or 3000-4999; 4009 mirrors 1009.
@@ -551,14 +540,14 @@ export class Monitors {
                     return;
                 }
 
-                this.append(monitor, `${data}\n`);
+                monitor.output.write(`${data}\n`);
                 monitor.events.pushMessage(data);
             });
 
             socket.addEventListener("error", (event: Event) => {
                 error = "connection error";
                 if (event instanceof ErrorEvent && event.message !== "") error = event.message;
-                this.append(monitor, `[WebSocket error: ${error}]\n`);
+                monitor.output.write(`[WebSocket error: ${error}]\n`);
             });
 
             socket.addEventListener("close", (event: CloseEvent) => {
@@ -566,17 +555,17 @@ export class Monitors {
 
                 let detail = `code ${event.code}`;
                 if (event.reason !== "") detail += ` ${event.reason}`;
-                this.append(monitor, `[WebSocket closed: ${detail}]\n`);
+                monitor.output.write(`[WebSocket closed: ${detail}]\n`);
 
+                let state: "ended" | "failed" = "failed";
+                let summary = `${name} connection closed (${detail})`;
                 if (error !== undefined && event.code !== 1000) {
-                    this.settle(monitor, "failed", `${name} failed: ${error} (${detail})`);
+                    summary = `${name} failed: ${error} (${detail})`;
                 } else if (event.code === 1000 || event.code === 1005) {
-                    this.settle(monitor, "ended", `${name} connection closed (${detail})`);
-                } else {
-                    this.settle(monitor, "failed", `${name} connection closed (${detail})`);
+                    state = "ended";
                 }
 
-                resolve();
+                void this.settle(monitor, state, summary).then(resolve);
             });
         });
     }

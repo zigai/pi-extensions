@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
     createLocalBashOperations,
@@ -47,6 +47,25 @@ import {
 
 const NOTIFICATION_MESSAGE_TYPE = "pi-monitor.notification";
 const OUTPUT_PREVIEW_BYTES = 64 * 1024;
+
+// Room for a UTF-8 sequence cut at the window start, so the kept tail decodes intact.
+const OUTPUT_WINDOW_BYTES = OUTPUT_PREVIEW_BYTES + 4;
+
+async function readOutputPreview(path: string): Promise<string> {
+    const file = await open(path, "r");
+
+    try {
+        const { size } = await file.stat();
+        const length = Math.min(size, OUTPUT_WINDOW_BYTES);
+        const buffer = Buffer.alloc(length);
+        const { bytesRead } = await file.read(buffer, 0, length, size - length);
+        return truncateTail(buffer.subarray(0, bytesRead).toString("utf8"), {
+            maxBytes: OUTPUT_PREVIEW_BYTES,
+        }).content;
+    } finally {
+        await file.close();
+    }
+}
 
 const MONITOR_DESCRIPTION = `Start a background monitor that streams events from a long-running script. Each stdout line is an event: you keep working, and events arrive as messages. An idle session wakes up for each event. Events are not replies from the user, even when one arrives while you wait for an answer.
 
@@ -207,13 +226,13 @@ export default function monitorExtension(pi: ExtensionAPI): void {
                 let log = "(no output)";
 
                 try {
-                    const preview = truncateTail(readFileSync(monitor.outputPath, "utf8"), {
-                        maxBytes: OUTPUT_PREVIEW_BYTES,
-                    });
-                    if (preview.content.length > 0) log = preview.content;
+                    const preview = await readOutputPreview(monitor.outputPath);
+                    if (preview.length > 0) log = preview;
                 } catch {
                     log = `(could not read ${monitor.outputPath})`;
                 }
+
+                if (active !== state) return;
 
                 await ctx.ui.editor(
                     "Monitor output (changes are not saved)",

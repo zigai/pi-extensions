@@ -27,6 +27,11 @@ export type JsonValue = JsonObject[string];
 export const parsedJsonObjectSchema = Type.Unsafe<JsonObject>({ type: "object" });
 export const parsedJsonValueSchema = Type.Unsafe<JsonValue>({});
 
+// Tool arguments arrive JSON-parsed, so only their top-level shape needs checking.
+export function isParsedJsonObject(value: unknown): value is JsonObject {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function isJsonObject(value: JsonValue): value is JsonObject {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }

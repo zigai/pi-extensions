@@ -48,6 +48,7 @@ export class EventStream {
     private readonly onFlood: (notice: string) => void;
     private partial = "";
     private pending: string[] = [];
+    private pendingLength = 0;
     private timer: ReturnType<typeof setTimeout> | undefined;
     private tokens = EVENT_BURST;
     private refilledAt: number;
@@ -107,16 +108,25 @@ export class EventStream {
 
         const lines = this.pending;
         this.pending = [];
+        this.pendingLength = 0;
 
         if (lines.length === 0) return "";
         return joinLines(lines);
     }
 
     private add(line: string): void {
+        // Past the event limit the batch is already truncated; later lines only count.
+        if (this.pendingLength > MAX_EVENT_LENGTH) {
+            if (line.trim().length > 0) this.lines += 1;
+            return;
+        }
+
         const normalized = normalizeLine(line);
         if (normalized === undefined) return;
 
         this.lines += 1;
+        if (this.pending.length > 0) this.pendingLength += 1;
+        this.pendingLength += normalized.length;
         this.pending.push(normalized);
 
         if (this.timer !== undefined) return;
@@ -133,6 +143,7 @@ export class EventStream {
         const text = joinLines(this.pending);
 
         this.pending = [];
+        this.pendingLength = 0;
 
         const now = Date.now();
         this.refill(now);

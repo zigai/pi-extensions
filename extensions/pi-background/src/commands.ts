@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
 import {
     DEFAULT_MAX_BYTES,
     truncateTail,
@@ -125,6 +126,7 @@ type Command = {
     lastOutputAt: number | null;
     deadlineReached: boolean;
     outcome: Outcome;
+    resultPreview: CommandOutput | undefined;
 };
 
 type CommandEntry = {
@@ -169,6 +171,7 @@ type PreviewLimits = { readonly maxLines?: number; readonly maxBytes: number };
 
 const STATUS_PREVIEW: PreviewLimits = { maxBytes: DEFAULT_MAX_BYTES };
 const RESULT_PREVIEW: PreviewLimits = { maxLines: 80, maxBytes: 8 * 1024 };
+const MAX_BUFFERED_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 export class BackgroundCommands {
     private readonly jobs = new Map<string, CommandEntry>();
@@ -236,6 +239,7 @@ export class BackgroundCommands {
             lastOutputAt: null,
             deadlineReached: false,
             outcome: { state: "running" },
+            resultPreview: undefined,
         };
         const completion = Promise.resolve().then(async () => this.run(job, descriptor));
         this.jobs.set(id, { job, completion, collected: false, waiters: 0 });
@@ -261,7 +265,7 @@ export class BackgroundCommands {
 
     /** Reads a job's output without collecting its result. */
     peek(id: string): CommandOutput {
-        return this.readOutput(this.lookup(id).job, RESULT_PREVIEW);
+        return this.readResultPreview(this.lookup(id).job);
     }
 
     async wait(
@@ -331,6 +335,15 @@ export class BackgroundCommands {
         }
     }
 
+    // A finished job's log no longer changes, so its result preview is read once.
+    private readResultPreview(command: Command): CommandOutput {
+        if (command.resultPreview !== undefined) return command.resultPreview;
+
+        const result = this.readOutput(command, RESULT_PREVIEW);
+        if (command.outcome.state !== "running") command.resultPreview = result;
+        return result;
+    }
+
     private readOutput(command: Command, limits: PreviewLimits): CommandOutput {
         const job = snapshot(command);
         const descriptor = openSync(job.outputPath, "r");
@@ -383,6 +396,15 @@ export class BackgroundCommands {
     private async run(job: Command, descriptor: number): Promise<void> {
         let acceptingOutput = true;
         let outputFailed = false;
+        const output = createWriteStream("", { fd: descriptor });
+
+        output.on("error", () => {
+            if (outputFailed) return;
+
+            outputFailed = true;
+            job.controller.abort();
+        });
+
         let deadline: ReturnType<typeof setTimeout> | undefined;
         if (job.timeoutSeconds !== null) {
             deadline = setTimeout(() => {
@@ -391,49 +413,57 @@ export class BackgroundCommands {
             }, job.timeoutSeconds * 1_000);
         }
 
+        let outcome: Outcome;
+
         try {
             const result = await this.operations.exec(job.command, job.cwd, {
                 signal: job.controller.signal,
                 onData: (data) => {
                     if (!acceptingOutput || outputFailed) return;
-                    try {
-                        writeFileSync(descriptor, data);
-                        job.lastOutputAt = this.now();
-                    } catch {
+
+                    output.write(data);
+                    job.lastOutputAt = this.now();
+
+                    // The producer may outpace the disk; stop it rather than buffer without bound.
+                    if (output.writableLength > MAX_BUFFERED_OUTPUT_BYTES) {
                         outputFailed = true;
+                        output.destroy();
                         job.controller.abort();
                     }
                 },
             });
             if (job.deadlineReached) {
-                job.outcome = { state: "timed_out" };
+                outcome = { state: "timed_out" };
             } else if (result.exitCode === null) {
-                job.outcome = { state: "failed", error: "The command ended without an exit code." };
+                outcome = { state: "failed", error: "The command ended without an exit code." };
             } else {
-                job.outcome = { state: "completed", exitCode: result.exitCode };
+                outcome = { state: "completed", exitCode: result.exitCode };
             }
         } catch {
-            if (job.deadlineReached) job.outcome = { state: "timed_out" };
-            else if (job.controller.signal.aborted) job.outcome = { state: "stopped" };
+            if (job.deadlineReached) outcome = { state: "timed_out" };
+            else if (job.controller.signal.aborted) outcome = { state: "stopped" };
             else
-                job.outcome = {
+                outcome = {
                     state: "failed",
                     error: "Could not execute the background command.",
                 };
         } finally {
             clearTimeout(deadline);
-            job.endedAt = this.now();
             acceptingOutput = false;
 
             try {
-                closeSync(descriptor);
+                await finished(output.end());
             } catch {
                 outputFailed = true;
             }
+        }
 
-            if (outputFailed) {
-                job.outcome = { state: "failed", error: "Could not save the command output." };
-            }
+        // Publish the outcome only once the log is complete, so readers never cache partial output.
+        job.endedAt = this.now();
+        if (outputFailed) {
+            job.outcome = { state: "failed", error: "Could not save the command output." };
+        } else {
+            job.outcome = outcome;
         }
 
         if (this.closed) return;
@@ -470,7 +500,7 @@ export class BackgroundCommands {
 
         let result: CommandOutput;
         try {
-            result = this.readOutput(entry.job, RESULT_PREVIEW);
+            result = this.readResultPreview(entry.job);
         } catch {
             result = {
                 job: snapshot(entry.job),

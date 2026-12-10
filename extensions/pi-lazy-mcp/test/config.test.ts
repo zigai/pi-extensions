@@ -301,44 +301,51 @@ describe("config value expansion", () => {
         ["${not-a-name}", "${not-a-name}"],
         ["${unterminated", "${unterminated"],
         ["mid!dle", "mid!dle"],
-    ])("expands %s", (value, expected) => {
+    ])("expands %s", async (value, expected) => {
         vi.stubEnv("SAMPLE_TOKEN", "sample-value");
-        expect(resolveConfigValue(value, "value")).toBe(expected);
+        await expect(resolveConfigValue(value, "value")).resolves.toBe(expected);
     });
 
-    it("names a missing variable", () => {
+    it("names a missing variable", async () => {
         vi.stubEnv("SAMPLE_MISSING", undefined);
-        expect(() => resolveConfigValue("Bearer ${SAMPLE_MISSING}", 'env "TOKEN"')).toThrow(
+        await expect(resolveConfigValue("Bearer ${SAMPLE_MISSING}", 'env "TOKEN"')).rejects.toThrow(
             'Failed to resolve env "TOKEN" from environment variable: SAMPLE_MISSING',
         );
     });
 
-    it("treats an empty variable as missing", () => {
+    it("treats an empty variable as missing", async () => {
         vi.stubEnv("SAMPLE_EMPTY", "");
-        expect(() => resolveConfigValue("$SAMPLE_EMPTY", "value")).toThrow("SAMPLE_EMPTY");
+        await expect(resolveConfigValue("$SAMPLE_EMPTY", "value")).rejects.toThrow("SAMPLE_EMPTY");
     });
 
-    it("names every missing variable without revealing the ones it found", () => {
+    it("names every missing variable without revealing the ones it found", async () => {
         vi.stubEnv("SAMPLE_PRESENT", "sample-value");
         vi.stubEnv("SAMPLE_A", undefined);
         vi.stubEnv("SAMPLE_B", undefined);
-        const resolve = () => resolveConfigValue("$SAMPLE_PRESENT$SAMPLE_A:$SAMPLE_B", "value");
-        expect(resolve).toThrow("environment variables: SAMPLE_A, SAMPLE_B");
-        expect(resolve).not.toThrow("sample-value");
+        const resolve = async () =>
+            resolveConfigValue("$SAMPLE_PRESENT$SAMPLE_A:$SAMPLE_B", "value");
+        await expect(resolve()).rejects.toThrow("environment variables: SAMPLE_A, SAMPLE_B");
+        await expect(resolve()).rejects.not.toThrow("sample-value");
     });
 
-    it("uses the trimmed output of a whole-value command", () => {
-        expect(resolveConfigValue("!printf ' from-command\\n'", "value")).toBe("from-command");
+    it("uses the trimmed output of a whole-value command", async () => {
+        await expect(resolveConfigValue("!printf ' from-command\\n'", "value")).resolves.toBe(
+            "from-command",
+        );
     });
 
-    it("sees the environment inside a command", () => {
+    it("sees the environment inside a command", async () => {
         vi.stubEnv("SAMPLE_TOKEN", "sample-value");
-        expect(resolveConfigValue('!printf "%s" "$SAMPLE_TOKEN"', "value")).toBe("sample-value");
+        await expect(resolveConfigValue('!printf "%s" "$SAMPLE_TOKEN"', "value")).resolves.toBe(
+            "sample-value",
+        );
     });
 
-    it.each(["!exit 3", "!true"])("fails %s without echoing the command", (value) => {
-        const resolve = () => resolveConfigValue(value, 'header "Authorization"');
-        expect(resolve).toThrow('Failed to resolve header "Authorization" from its shell command');
-        expect(resolve).not.toThrow(value.slice(1));
+    it.each(["!exit 3", "!true"])("fails %s without echoing the command", async (value) => {
+        const resolve = async () => resolveConfigValue(value, 'header "Authorization"');
+        await expect(resolve()).rejects.toThrow(
+            'Failed to resolve header "Authorization" from its shell command',
+        );
+        await expect(resolve()).rejects.not.toThrow(value.slice(1));
     });
 });

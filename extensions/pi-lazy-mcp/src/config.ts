@@ -93,12 +93,20 @@ export function mcpNamespace(server: string): string {
     return `mcp__${server.replace(/-/g, "_")}`;
 }
 
+const toolPatterns = new Map<string, RegExp>();
+
 function toolPattern(pattern: string): RegExp {
+    const cached = toolPatterns.get(pattern);
+    if (cached !== undefined) return cached;
+
     const source = pattern
         .split("*")
         .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
         .join(".*");
-    return new RegExp(`^${source}$`);
+    const compiled = new RegExp(`^${source}$`);
+    toolPatterns.set(pattern, compiled);
+
+    return compiled;
 }
 
 export function exposureOf(config: McpServerConfig): McpExposure {
