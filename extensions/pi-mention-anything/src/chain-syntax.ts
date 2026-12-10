@@ -231,6 +231,8 @@ function parseMentionsWithSpans(
 ): readonly ParsedChainWithSpans[] {
     assertDefinitions(definitions);
 
+    if (!definitions.some((definition) => text.includes(definition.trigger))) return [];
+
     const ordered = [...definitions].sort(
         (left, right) => right.trigger.length - left.trigger.length,
     );

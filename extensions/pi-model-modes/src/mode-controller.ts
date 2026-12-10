@@ -225,6 +225,12 @@ export class ModeController {
         if (generation !== this.sessionGeneration || initialRevision !== this.selectionRevision)
             return false;
 
+        return this.applyEnsuredMode(ctx, mode);
+    }
+
+    private async applyEnsuredMode(ctx: ExtensionContext, mode: string): Promise<boolean> {
+        const generation = this.sessionGeneration;
+
         if (mode === CUSTOM_MODE_NAME) {
             this.selectionRevision += 1;
             this.runtime.currentMode = CUSTOM_MODE_NAME;
@@ -434,7 +440,7 @@ export class ModeController {
         if (fallbackMode === undefined) return;
 
         const index = Math.max(0, names.indexOf(baseMode));
-        await this.applyMode(
+        await this.applyEnsuredMode(
             ctx,
             names[(index + direction + names.length) % names.length] ?? fallbackMode,
         );
@@ -453,7 +459,7 @@ export class ModeController {
             this.runtime.data.hasConfiguredModes !== false &&
             first !== undefined
         ) {
-            await this.applyMode(ctx, first);
+            await this.applyEnsuredMode(ctx, first);
             return;
         }
 

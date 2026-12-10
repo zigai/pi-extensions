@@ -8,6 +8,7 @@ import { getAliasForModel, type ModelAliasSettings, type ModelLike } from "./mod
 import { getProviderAlias } from "./provider-aliasing.ts";
 import {
     formatProviderRows,
+    measureModelWidth,
     setSearchCounter,
     visibleRows,
     type ListContainer,
@@ -167,10 +168,8 @@ function presentModels(items: readonly ScopedModelsSelectorItem[]): ModelLike[] 
 
 function getDisplayItems(
     items: readonly ScopedModelsSelectorItem[],
-    state: SelectorPolicy,
+    settings: ModelAliasSettings,
 ): ScopedModelsSelectorItem[] {
-    const settings = getSettingsForModels(state, presentModels(items));
-
     return items.map((item) => {
         if (item.model === undefined) return item;
 
@@ -201,27 +200,52 @@ function getSearchText(item: ScopedModelsSelectorItem, settings: ModelAliasSetti
     return `${ids} ${provider} ${provider}/${ids} ${provider} ${ids} ${names}`;
 }
 
-function formatList(target: ScopedModelsSelectorPatchTarget, state: SelectorPolicy): void {
+type ModelWidthCache = { readonly settings: ModelAliasSettings; readonly width: number };
+
+const modelWidthBySourceItems = new WeakMap<readonly ScopedModelsSelectorItem[], ModelWidthCache>();
+
+function toProviderRows(
+    items: readonly ScopedModelsSelectorItem[],
+    settings: ModelAliasSettings,
+): ProviderRow[] {
+    return items.map((item) => {
+        if (item.model === undefined)
+            return { modelText: item.fullId, providerText: "unavailable" };
+
+        return {
+            modelText: getModelDisplayId(item.model, settings),
+            providerText:
+                getProviderAlias(item.model.provider, settings)?.name ?? item.model.provider,
+        };
+    });
+}
+
+function formatList(
+    target: ScopedModelsSelectorPatchTarget,
+    sourceItems: readonly ScopedModelsSelectorItem[],
+    settings: ModelAliasSettings,
+): void {
     const container = target.listContainer;
     const selectedIndex = target.selectedIndex;
     if (container === undefined || selectedIndex === undefined) return;
 
-    const settings = getSettingsForModels(state, presentModels(target.filteredItems));
-    const toRows = (items: readonly ScopedModelsSelectorItem[]): ProviderRow[] =>
-        items.map((item) => {
-            if (item.model === undefined)
-                return { modelText: item.fullId, providerText: "unavailable" };
+    const items = target.filteredItems;
+    const rows = toProviderRows(
+        visibleRows(items, selectedIndex, target.maxVisible ?? 8),
+        settings,
+    );
+    let modelWidth = measureModelWidth(rows);
+    if (settings.stableProviderColumn && items.length > 0) {
+        const cached = modelWidthBySourceItems.get(sourceItems);
+        if (cached?.settings === settings) {
+            modelWidth = cached.width;
+        } else {
+            modelWidth = measureModelWidth(toProviderRows(items, settings));
+            modelWidthBySourceItems.set(sourceItems, { settings, width: modelWidth });
+        }
+    }
 
-            return {
-                modelText: getModelDisplayId(item.model, settings),
-                providerText:
-                    getProviderAlias(item.model.provider, settings)?.name ?? item.model.provider,
-            };
-        });
-    const rows = toRows(visibleRows(target.filteredItems, selectedIndex, target.maxVisible ?? 8));
-    let widthRows = rows;
-    if (settings.stableProviderColumn) widthRows = toRows(target.filteredItems);
-    setSearchCounter(target.searchInput, formatProviderRows(container, rows, widthRows));
+    setSearchCounter(target.searchInput, formatProviderRows(container, rows, modelWidth));
 }
 
 export function installScopedModelsProviderPatch(
@@ -248,11 +272,15 @@ export function installScopedModelsProviderPatch(
     installLinkedMethodPatch(prototype, "updateList", (predecessor) => {
         return function updateListWithProviderAliases(this: ScopedModelsSelectorPatchTarget): void {
             const originalFilteredItems = this.filteredItems;
-            this.filteredItems = getDisplayItems(originalFilteredItems, patchState.state);
+            const settings = getSettingsForModels(
+                patchState.state,
+                presentModels(originalFilteredItems),
+            );
+            this.filteredItems = getDisplayItems(originalFilteredItems, settings);
 
             try {
                 predecessor.call(this);
-                formatList(this, patchState.state);
+                formatList(this, originalFilteredItems, settings);
             } finally {
                 this.filteredItems = originalFilteredItems;
             }

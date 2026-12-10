@@ -5,12 +5,25 @@ import {
 } from "./model-aliasing.ts";
 import type { LoadedModelAliasSettings } from "./settings.ts";
 
+function sameModels(left: readonly ModelLike[], right: readonly ModelLike[]): boolean {
+    if (left === right) return true;
+    if (left.length !== right.length) return false;
+
+    return left.every((model, index) => model === right[index]);
+}
+
 /** Settings identity caches registry validation; explicit refresh rechecks native models.
  * Selector snapshots validate independently and never replace the registry cache. */
 export class AliasPolicy {
     private validatedConfig?: {
         source: LoadedModelAliasSettings;
         loaded: LoadedModelAliasSettings;
+    };
+
+    private selectorSettings?: {
+        loaded: LoadedModelAliasSettings;
+        models: readonly ModelLike[];
+        settings: ModelAliasSettings;
     };
 
     constructor(private readonly source: { loadSettings(): LoadedModelAliasSettings }) {}
@@ -48,12 +61,18 @@ export class AliasPolicy {
 
     forModels(models: readonly ModelLike[]): ModelAliasSettings {
         const loaded = this.source.loadSettings();
-        if (
-            loaded.diagnostic !== undefined ||
-            getAliasModelIdCollision(loaded.settings, models) === undefined
-        )
-            return loaded.settings;
+        const cached = this.selectorSettings;
+        if (cached?.loaded === loaded && sameModels(cached.models, models)) return cached.settings;
 
-        return { ...loaded.settings, aliases: [], providerAliases: [] };
+        let settings = loaded.settings;
+        if (
+            loaded.diagnostic === undefined &&
+            getAliasModelIdCollision(loaded.settings, models) !== undefined
+        ) {
+            settings = { ...loaded.settings, aliases: [], providerAliases: [] };
+        }
+
+        this.selectorSettings = { loaded, models: [...models], settings };
+        return settings;
     }
 }

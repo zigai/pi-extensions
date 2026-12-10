@@ -17,6 +17,25 @@ export type SourceRuntime = {
     readonly history: SelectionHistory;
 };
 
+const compareLabels = new Intl.Collator().compare;
+
+function candidatesByIdOrSegment(candidates: readonly Candidate[]): Map<string, Candidate[]> {
+    const byName = new Map<string, Candidate[]>();
+    const add = (name: string, candidate: Candidate): void => {
+        const matches = byName.get(name);
+        if (matches === undefined) byName.set(name, [candidate]);
+        else matches.push(candidate);
+    };
+
+    for (const candidate of candidates) {
+        add(candidate.id, candidate);
+
+        if (candidate.segment !== candidate.id) add(candidate.segment, candidate);
+    }
+
+    return byName;
+}
+
 export function createSourceRuntime(
     ctx: ExtensionContext,
     registration: MentionRegistration,
@@ -65,19 +84,24 @@ export function createSourceRuntime(
                 strategy: "frecency",
                 pinned: [],
             };
+            const parentIds = request.path.map((parent) => parent.id);
             const identityOf = (candidate: Candidate): string =>
-                JSON.stringify([...request.path.map((parent) => parent.id), candidate.id]);
+                JSON.stringify([...parentIds, candidate.id]);
 
-            const pinned = initial.pinned.flatMap((name) =>
-                response.items
-                    .filter((candidate) => candidate.id === name || candidate.segment === name)
-                    .map(identityOf),
-            );
+            let pinned: string[] = [];
+            if (initial.pinned.length > 0) {
+                const candidatesByName = candidatesByIdOrSegment(response.items);
+
+                pinned = initial.pinned.flatMap((name) =>
+                    (candidatesByName.get(name) ?? []).map(identityOf),
+                );
+            }
+
             let ordered = response.items;
             let strategy = initial.strategy;
             if (initial.strategy === "alphabetical") {
                 ordered = [...response.items].sort((left, right) =>
-                    left.label.localeCompare(right.label),
+                    compareLabels(left.label, right.label),
                 );
                 strategy = "sourceOrder";
             }

@@ -65,7 +65,8 @@ export default function (pi: ExtensionAPI) {
 
     // The store deliberately refreshes model settings when either settings layer changes.
     // Do not give it the session-cached display-settings loader.
-    const controller = new ModeController(pi, new ModesStore(), publishMode);
+    const store = new ModesStore();
+    const controller = new ModeController(pi, store, publishMode);
     const unsubscribeContext = pi.events.on("pi-toggles:context-ready", () => {
         if (currentContext !== undefined) publishMode(controller.currentMode);
     });
@@ -128,6 +129,8 @@ export default function (pi: ExtensionAPI) {
 
         const settingsContext = controller.getSettingsContext(ctx);
         const loaded = resolveSessionSettings(settingsContext);
+        store.seedConfigPaths(settingsContext, loaded);
+
         if (ctx.hasUI) {
             for (const diagnostic of loaded.diagnostics) {
                 ctx.ui.notify(formatModelModesSettingsDiagnostic(diagnostic), diagnostic.severity);

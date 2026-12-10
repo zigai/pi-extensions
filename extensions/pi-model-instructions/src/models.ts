@@ -29,6 +29,7 @@ type ManifestCache = {
 };
 
 let cache: ManifestCache | undefined;
+const compiledMatchers = new WeakMap<ModelOverlay, readonly RegExp[]>();
 
 export function resolveModelsManifestPath(env: NodeJS.ProcessEnv = process.env): string {
     const xdgDataHome = env.XDG_DATA_HOME;
@@ -42,26 +43,39 @@ export function resolveModelsManifestPath(env: NodeJS.ProcessEnv = process.env):
     return path.join(dataHome, "skills", "instructions", "models.json");
 }
 
-export function matchGlob(pattern: string, value: string): boolean {
+function compileGlob(pattern: string): RegExp {
     const escaped = pattern.toLowerCase().replaceAll(/[.+^${}()|[\]\\]/g, "\\$&");
-    const regexSource = `^${escaped.replaceAll("*", ".*").replaceAll("?", ".")}$`;
-    return new RegExp(regexSource).test(value.toLowerCase());
+    return new RegExp(`^${escaped.replaceAll("*", ".*").replaceAll("?", ".")}$`);
+}
+
+function overlayMatchers(overlay: ModelOverlay): readonly RegExp[] {
+    let matchers = compiledMatchers.get(overlay);
+    if (matchers === undefined) {
+        matchers = overlay.match.map(compileGlob);
+        compiledMatchers.set(overlay, matchers);
+    }
+
+    return matchers;
+}
+
+export function matchGlob(pattern: string, value: string): boolean {
+    return compileGlob(pattern).test(value.toLowerCase());
 }
 
 export function resolveOverlaysForModel(
     overlays: readonly ModelOverlay[],
     model: ModelRef,
 ): string | undefined {
-    const candidates: string[] = [model.id];
+    const candidates: string[] = [model.id.toLowerCase()];
     if (model.provider !== undefined && model.provider !== "") {
-        candidates.push(`${model.provider}/${model.id}`);
+        candidates.push(`${model.provider}/${model.id}`.toLowerCase());
     }
 
     const matched: string[] = [];
 
     for (const overlay of overlays) {
-        const hits = overlay.match.some((pattern) =>
-            candidates.some((candidate) => matchGlob(pattern, candidate)),
+        const hits = overlayMatchers(overlay).some((matcher) =>
+            candidates.some((candidate) => matcher.test(candidate)),
         );
         if (hits && overlay.content.trim() !== "") {
             matched.push(overlay.content.trim());
@@ -78,10 +92,14 @@ export function resolveOverlaysForModel(
 export function loadModelOverlays(
     manifestPath: string = resolveModelsManifestPath(),
 ): readonly ModelOverlay[] {
-    let mtimeMs: number;
+    let mtimeMs: number | undefined;
     try {
-        mtimeMs = statSync(manifestPath).mtimeMs;
+        mtimeMs = statSync(manifestPath, { throwIfNoEntry: false })?.mtimeMs;
     } catch {
+        mtimeMs = undefined;
+    }
+
+    if (mtimeMs === undefined) {
         cache = undefined;
         return [];
     }
@@ -95,6 +113,7 @@ export function loadModelOverlays(
             ModelsManifestSchema,
             JSON.parse(readFileSync(manifestPath, "utf8")),
         );
+        for (const overlay of parsed.models) overlayMatchers(overlay);
         cache = { path: manifestPath, mtimeMs, overlays: parsed.models };
         return parsed.models;
     } catch {

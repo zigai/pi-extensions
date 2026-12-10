@@ -140,11 +140,13 @@ function enhanceEditor(editor: EditorLike, options: MentionEditorOptions): Edito
             if (inputCharacters.length !== 1 || /[\p{C}\s]/u.test(inputCharacters[0] ?? "")) return;
         }
 
-        let currentLine = text.split("\n").at(-1) ?? "";
+        let currentLine: string;
         if (hasCursorAccess(editor)) {
             const cursor = editor.getCursor();
             currentLine = editor.getLines()[cursor.line] ?? "";
             currentLine = currentLine.slice(0, cursor.col);
+        } else {
+            currentLine = text.slice(text.lastIndexOf("\n") + 1);
         }
 
         if (!options.isMentionContext(currentLine)) return;

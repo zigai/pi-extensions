@@ -1,25 +1,4 @@
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { Type, type StaticDecode } from "typebox";
-import { Value } from "typebox/value";
-import { Compile } from "typebox/compile";
-
-const storedValueSchema = Type.Cyclic(
-    {
-        Value: Type.Union([
-            Type.Null(),
-            Type.Boolean(),
-            Type.Number(),
-            Type.String(),
-            Type.Array(Type.Ref("Value")),
-            Type.Record(Type.String(), Type.Ref("Value")),
-        ]),
-    },
-    "Value",
-);
-const storedValues = Compile(storedValueSchema);
-const stringValue = Type.String();
-const numberValue = Type.Number();
-const booleanValue = Type.Boolean();
 
 export type HistoryScope = "branch" | "all";
 
@@ -31,27 +10,66 @@ export type StoredEntry = {
     readonly onCurrentBranch: boolean;
 };
 
-type StoredValue = StaticDecode<typeof storedValueSchema>;
-
 type IndexedEntry = {
     readonly entry: StoredEntry;
     readonly searchable: string;
 };
 
-function storedContent(entry: SessionEntry): string {
-    const stored = storedValues.Decode(JSON.parse(JSON.stringify(entry)));
-    const content: string[] = [];
+type StoredList = readonly StoredNode[];
+type StoredRecord = { readonly [key: string]: StoredNode | undefined };
+type StoredNode = string | number | boolean | null | StoredList | StoredRecord;
 
-    JSON.stringify(stored, (key: string, value: StoredValue): StoredValue => {
-        if (key.length > 0) content.push(key);
-        if (Value.Check(stringValue, value)) content.push(value);
+function isStoredNode(value: unknown): value is StoredNode {
+    return (
+        value === null ||
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean" ||
+        typeof value === "object"
+    );
+}
 
-        if (Value.Check(numberValue, value) || Value.Check(booleanValue, value)) {
-            content.push(String(value));
+function isStoredText(node: StoredNode): node is string | number | boolean {
+    return (
+        typeof node === "string" ||
+        (typeof node === "number" && Number.isFinite(node)) ||
+        typeof node === "boolean"
+    );
+}
+
+function isStoredList(node: StoredNode): node is StoredList {
+    return Array.isArray(node);
+}
+
+function appendStoredContent(node: StoredNode, content: string[]): void {
+    if (isStoredText(node)) {
+        content.push(String(node));
+        return;
+    }
+
+    if (isStoredList(node)) {
+        for (const [index, item] of node.entries()) {
+            content.push(String(index));
+
+            if (isStoredNode(item)) appendStoredContent(item, content);
         }
 
-        return value;
-    });
+        return;
+    }
+
+    if (node === null) return;
+
+    for (const [key, item] of Object.entries(node)) {
+        if (!isStoredNode(item)) continue;
+
+        content.push(key);
+        appendStoredContent(item, content);
+    }
+}
+
+function storedContent(entry: SessionEntry): string {
+    const content: string[] = [];
+    if (isStoredNode(entry)) appendStoredContent(entry, content);
 
     return content.join("\n");
 }
@@ -85,7 +103,6 @@ export class StoredHistory {
         if (query.length === 0) return [];
 
         const literal = query.toLowerCase();
-
         return this.scopedEntries(scope)
             .filter((record) => record.searchable.includes(literal))
             .map((record) => record.entry);

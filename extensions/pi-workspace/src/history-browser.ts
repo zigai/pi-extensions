@@ -10,12 +10,19 @@ import {
 } from "@earendil-works/pi-tui";
 import { StoredHistory, type HistoryScope, type StoredEntry } from "./stored-history.ts";
 
+type WrappedBody = {
+    readonly entry: StoredEntry;
+    readonly width: number;
+    readonly lines: readonly string[];
+};
+
 class HistoryBrowser implements Component {
     private readonly query = new Input({ prompt: "Search: " });
     private scope: HistoryScope = "branch";
     private results: readonly StoredEntry[] = [];
     private selectedId: string | undefined;
     private detailOffset = 0;
+    private wrappedBody: WrappedBody | undefined;
 
     constructor(
         private readonly history: StoredHistory,
@@ -100,7 +107,7 @@ class HistoryBrowser implements Component {
         if (!selected.onCurrentBranch)
             lines.push(truncateToWidth("Other branch · active leaf unchanged", width));
 
-        const body = new Text(selected.text, 0, 0).render(width);
+        const body = this.wrapBody(selected, width);
         const available = Math.max(1, this.tui.terminal.rows - lines.length - 2);
         this.detailOffset = Math.min(this.detailOffset, Math.max(0, body.length - available));
         lines.push(...body.slice(this.detailOffset, this.detailOffset + available));
@@ -111,6 +118,15 @@ class HistoryBrowser implements Component {
             ),
         );
 
+        return lines;
+    }
+
+    private wrapBody(entry: StoredEntry, width: number): readonly string[] {
+        const cached = this.wrappedBody;
+        if (cached?.entry === entry && cached.width === width) return cached.lines;
+
+        const lines = new Text(entry.text, 0, 0).render(width);
+        this.wrappedBody = { entry, width, lines };
         return lines;
     }
 

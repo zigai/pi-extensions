@@ -45,6 +45,26 @@ function frecencyScore(selection: Selection | undefined, now: number): number {
     return selection.count / (1 + ageDays / FRECENCY_HALF_LIFE_DAYS);
 }
 
+function primaryHistoryScore(
+    strategy: InitialSuggestionStrategy,
+    selection: Selection | undefined,
+    now: number,
+): number {
+    switch (strategy) {
+        case "recent":
+            return selection?.lastSelectedAt ?? -1;
+        case "frequent":
+            return selection?.count ?? 0;
+        case "frecency":
+            return frecencyScore(selection, now);
+        case "alphabetical":
+        case "sourceOrder":
+            return 0;
+    }
+
+    return 0;
+}
+
 export function rankInitialSuggestions<T>(
     items: readonly T[],
     nameOf: (item: T) => string,
@@ -58,12 +78,23 @@ export function rankInitialSuggestions<T>(
         let priority = 0;
         if (priorityOf !== undefined) priority = priorityOf(item);
 
-        return { item, name: nameOf(item), priority, sourceIndex };
+        const name = nameOf(item);
+        const selection = selections.get(name);
+
+        return {
+            item,
+            name,
+            priority,
+            sourceIndex,
+            pinIndex: pinnedIndexes.get(name),
+            primaryScore: primaryHistoryScore(settings.strategy, selection, now),
+            lastSelectedAt: selection?.lastSelectedAt ?? -1,
+        };
     });
 
     ranked.sort((left, right) => {
-        const leftPin = pinnedIndexes.get(left.name);
-        const rightPin = pinnedIndexes.get(right.name);
+        const leftPin = left.pinIndex;
+        const rightPin = right.pinIndex;
         if (leftPin !== undefined || rightPin !== undefined) {
             if (leftPin === undefined) return 1;
             if (rightPin === undefined) return -1;
@@ -73,8 +104,6 @@ export function rankInitialSuggestions<T>(
         const priorityComparison = left.priority - right.priority;
         if (priorityComparison !== 0) return priorityComparison;
 
-        const leftSelection = selections.get(left.name);
-        const rightSelection = selections.get(right.name);
         switch (settings.strategy) {
             case "alphabetical": {
                 const comparison = compareNames(left.name, right.name);
@@ -82,27 +111,16 @@ export function rankInitialSuggestions<T>(
                 break;
             }
             case "recent": {
-                const comparison =
-                    (rightSelection?.lastSelectedAt ?? -1) - (leftSelection?.lastSelectedAt ?? -1);
+                const comparison = right.primaryScore - left.primaryScore;
                 if (comparison !== 0) return comparison;
                 break;
             }
-            case "frequent": {
-                const comparison = (rightSelection?.count ?? 0) - (leftSelection?.count ?? 0);
-                if (comparison !== 0) return comparison;
-
-                const recencyComparison =
-                    (rightSelection?.lastSelectedAt ?? -1) - (leftSelection?.lastSelectedAt ?? -1);
-                if (recencyComparison !== 0) return recencyComparison;
-                break;
-            }
+            case "frequent":
             case "frecency": {
-                const comparison =
-                    frecencyScore(rightSelection, now) - frecencyScore(leftSelection, now);
+                const comparison = right.primaryScore - left.primaryScore;
                 if (comparison !== 0) return comparison;
 
-                const recencyComparison =
-                    (rightSelection?.lastSelectedAt ?? -1) - (leftSelection?.lastSelectedAt ?? -1);
+                const recencyComparison = right.lastSelectedAt - left.lastSelectedAt;
                 if (recencyComparison !== 0) return recencyComparison;
                 break;
             }

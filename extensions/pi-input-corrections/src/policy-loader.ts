@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { Value } from "typebox/value";
+import { Compile } from "typebox/compile";
 import { createCorrectionEngine, type CorrectionEngine } from "./correction-engine.ts";
 import { policySchema } from "./policy-input.ts";
 
@@ -14,6 +14,12 @@ export type LoadedCorrectionPolicy = {
     engine: CorrectionEngine;
     diagnostics: CorrectionPolicyDiagnostic[];
 };
+
+function compilePolicyValidator() {
+    return Compile(policySchema);
+}
+
+let policyValidator: ReturnType<typeof compilePolicyValidator> | undefined;
 
 function disabledPolicy(message?: string): LoadedCorrectionPolicy {
     const diagnostics: CorrectionPolicyDiagnostic[] = [];
@@ -64,7 +70,8 @@ export function loadCorrectionPolicy(
         );
     }
 
-    if (!Value.Check(policySchema, value))
+    policyValidator ??= compilePolicyValidator();
+    if (!policyValidator.Check(value))
         return disabledPolicy(
             "Correction policy has an invalid structure. Validate it against policy.schema.json; corrections disabled.",
         );
@@ -74,7 +81,6 @@ export function loadCorrectionPolicy(
         trailingQuestionMark: value.trailingQuestionMark ?? true,
         rules: value.rules,
     });
-
     return {
         engine,
         diagnostics: engine.diagnostics.map((message) => ({ message, severity: "warning" })),

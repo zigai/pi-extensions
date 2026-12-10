@@ -34,6 +34,7 @@ export class HistoryPicker implements Component, Focusable {
     private previewOffset = 0;
     private closed = false;
     private pageSize = 5;
+    private preview: { text: string; width: number; lines: string[] } | undefined;
 
     constructor(
         private scope: Scope,
@@ -156,6 +157,16 @@ export class HistoryPicker implements Component, Focusable {
         this.repaint();
     }
 
+    private previewLines(text: string, width: number): string[] {
+        if (this.preview?.text === text && this.preview.width === width) return this.preview.lines;
+
+        const lines = safeText(text)
+            .split("\n")
+            .flatMap((line) => wrapTextWithAnsi(line.replace(/\t/gu, "    "), Math.max(1, width)));
+        this.preview = { text, width, lines };
+        return lines;
+    }
+
     render(width: number): string[] {
         const height = Math.max(1, Math.min(this.height() - 2, Math.floor(this.height() * 0.95)));
         let status = `${this.results.length} matches`;
@@ -192,12 +203,7 @@ export class HistoryPicker implements Component, Focusable {
         const selected = this.results.at(this.selected);
         const room = Math.max(0, height - lines.length - 2);
         if (selected !== undefined && room > 0) {
-            const preview = safeText(selected.text)
-                .split("\n")
-                .flatMap((line) =>
-                    wrapTextWithAnsi(line.replace(/\t/gu, "    "), Math.max(1, width)),
-                );
-
+            const preview = this.previewLines(selected.text, width);
             this.previewOffset = Math.min(
                 this.previewOffset,
                 Math.max(0, preview.length - Math.max(1, room - 1)),

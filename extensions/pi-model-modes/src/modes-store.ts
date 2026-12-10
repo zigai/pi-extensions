@@ -203,7 +203,7 @@ function modesFromSettings(
     loaded: ReturnType<LoadModelModesSettings>,
     fallbackMode: ModeSpec,
 ): ModesFile {
-    const merged = modesFileJsonDecoder.parse(loaded.settings);
+    const merged: ModesFileJson = { ...loaded.settings, modes: { ...loaded.settings.modes } };
     let project: ModesFileJson | undefined;
     if (loaded.projectSettingsLayer !== undefined) {
         project = modesFileJsonDecoder.parse(loaded.projectSettingsLayer);
@@ -228,35 +228,61 @@ function modesFromSettings(
     return file;
 }
 
-type ResolvedModesContext = {
-    readonly context: ModesStoreContext;
+type ModesConfigPaths = {
     readonly globalConfigPath: string;
     readonly projectConfigPath: string | undefined;
 };
 
+type ResolvedModesContext = ModesConfigPaths & {
+    readonly context: ModesStoreContext;
+};
+
+function configPathsKey(context: ModesStoreContext): string {
+    return `${getAgentDir()}\0${String(context.projectTrusted)}\0${context.cwd}`;
+}
+
 export class ModesStore {
     private readonly contexts = new Map<string, ResolvedModesContext>();
+    private readonly configPaths = new Map<string, ModesConfigPaths>();
 
     constructor(private readonly loadSettings: LoadModelModesSettings = loadModelModesSettings) {}
 
     async resolvePath(context: ModesStoreContext): Promise<string> {
-        const loaded = this.loadSettings(context);
-        let path = loaded.globalConfigPath;
+        const { globalConfigPath, projectConfigPath } = this.resolveConfigPaths(context);
+        let path = globalConfigPath;
         if (
             context.projectTrusted &&
-            loaded.projectConfigPath !== undefined &&
-            (await fileExists(loaded.projectConfigPath))
+            projectConfigPath !== undefined &&
+            (await fileExists(projectConfigPath))
         ) {
-            path = loaded.projectConfigPath;
+            path = projectConfigPath;
         }
 
-        this.contexts.set(path, {
-            context,
-            globalConfigPath: loaded.globalConfigPath,
-            projectConfigPath: loaded.projectConfigPath,
-        });
+        this.contexts.set(path, { context, globalConfigPath, projectConfigPath });
 
         return path;
+    }
+
+    seedConfigPaths(context: ModesStoreContext, paths: ModesConfigPaths): void {
+        this.configPaths.set(configPathsKey(context), {
+            globalConfigPath: paths.globalConfigPath,
+            projectConfigPath: paths.projectConfigPath,
+        });
+    }
+
+    private resolveConfigPaths(context: ModesStoreContext): ModesConfigPaths {
+        const key = configPathsKey(context);
+        const cached = this.configPaths.get(key);
+        if (cached !== undefined) return cached;
+
+        const loaded = this.loadSettings(context);
+        const paths = {
+            globalConfigPath: loaded.globalConfigPath,
+            projectConfigPath: loaded.projectConfigPath,
+        };
+        this.configPaths.set(key, paths);
+
+        return paths;
     }
 
     /** Cache token for all settings sources, including a trusted project file not created yet. */

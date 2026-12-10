@@ -91,10 +91,12 @@ const hostSchema = Type.Object({
 export type WorkspaceHost = StaticDecode<typeof hostSchema>;
 export type HostPrototype = StaticDecode<typeof prototypeSchema>;
 
-const hosts = Compile(hostSchema);
+const compileHosts = () => Compile(hostSchema);
+let hosts: ReturnType<typeof compileHosts> | undefined;
 
 export const hostRuntime = {
     parse(value: unknown): WorkspaceHost {
+        hosts ??= compileHosts();
         if (!hosts.Check(value)) throw new Error("Pi workspace host shape is unsupported");
 
         return value;

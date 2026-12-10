@@ -255,11 +255,66 @@ export type MentionExpansion = {
     clear(): void;
 };
 
+type Submission = {
+    readonly timestamp: number;
+    readonly block: number;
+    readonly text: string;
+    value: string;
+};
+
+function mayContainMention(text: string, sources: readonly ExpansionSource[]): boolean {
+    return sources.some((source) => text.includes(source.trigger));
+}
+
 export function createMentionExpansion(): MentionExpansion {
-    const submissions = new Map<string, string>();
+    // Keyed by the original text strings so repeated passes reuse their cached hashes instead of
+    // serializing every prompt; `order` keeps insertion order for bounded eviction.
+    const submissions = new Map<number, Map<number, Map<string, Submission>>>();
+    const order = new Set<Submission>();
     const processed = new WeakSet<ContextEvent["messages"]>();
-    const remember = (key: string, value: string): void => {
-        submissions.set(key, value);
+    const find = (timestamp: number, block: number, text: string): Submission | undefined =>
+        submissions.get(timestamp)?.get(block)?.get(text);
+
+    const remember = (
+        timestamp: number,
+        block: number,
+        text: string,
+        value: string,
+    ): Submission => {
+        const existing = find(timestamp, block, text);
+        if (existing !== undefined) {
+            existing.value = value;
+            return existing;
+        }
+
+        let blocks = submissions.get(timestamp);
+        if (blocks === undefined) {
+            blocks = new Map();
+            submissions.set(timestamp, blocks);
+        }
+
+        let texts = blocks.get(block);
+        if (texts === undefined) {
+            texts = new Map();
+            blocks.set(block, texts);
+        }
+
+        const submission: Submission = { timestamp, block, text, value };
+        texts.set(text, submission);
+        order.add(submission);
+
+        return submission;
+    };
+
+    const forget = (submission: Submission): void => {
+        order.delete(submission);
+
+        const blocks = submissions.get(submission.timestamp);
+        const texts = blocks?.get(submission.block);
+        texts?.delete(submission.text);
+
+        if (texts?.size === 0) blocks?.delete(submission.block);
+        if (blocks?.size === 0) submissions.delete(submission.timestamp);
     };
 
     return {
@@ -275,7 +330,7 @@ export function createMentionExpansion(): MentionExpansion {
             if (processed.has(messages)) return messages;
 
             let changed = false;
-            const activeKeys = new Set<string>();
+            const active = new Set<Submission>();
             const expanded: ContextEvent["messages"] = [];
             let latestUser = -1;
             for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -296,13 +351,13 @@ export function createMentionExpansion(): MentionExpansion {
                 }
 
                 const expandBlock = async (text: string, block: number): Promise<string> => {
-                    const key = JSON.stringify([message.timestamp, block, text]);
-                    activeKeys.add(key);
-
-                    const cached = submissions.get(key);
+                    const cached = find(message.timestamp, block, text);
                     if (cached !== undefined) {
-                        activeKeys.add(JSON.stringify([message.timestamp, block, cached]));
-                        return cached;
+                        active.add(cached);
+
+                        const generated = find(message.timestamp, block, cached.value);
+                        if (generated !== undefined) active.add(generated);
+                        return cached.value;
                     }
 
                     let snapshots: readonly MentionSnapshot[] | undefined;
@@ -310,16 +365,18 @@ export function createMentionExpansion(): MentionExpansion {
                         snapshots = options.snapshots;
                     }
 
-                    const value = await expandMentionText(text, sources, {
-                        ...options,
-                        snapshots,
-                    });
-                    remember(key, value);
+                    let value = text;
+                    if (snapshots !== undefined || mayContainMention(text, sources)) {
+                        value = await expandMentionText(text, sources, {
+                            ...options,
+                            snapshots,
+                        });
+                    }
+
+                    active.add(remember(message.timestamp, block, text, value));
 
                     // A subsequent context handler must not reinterpret generated text.
-                    const generatedKey = JSON.stringify([message.timestamp, block, value]);
-                    remember(generatedKey, value);
-                    activeKeys.add(generatedKey);
+                    active.add(remember(message.timestamp, block, value, value));
 
                     return value;
                 };
@@ -353,11 +410,11 @@ export function createMentionExpansion(): MentionExpansion {
             }
 
             // Keep all active-context resolutions; only the historical tail is bounded.
-            let historical = submissions.size - activeKeys.size;
-            for (const key of submissions.keys()) {
+            let historical = order.size - active.size;
+            for (const submission of order) {
                 if (historical <= 512) break;
-                if (activeKeys.has(key)) continue;
-                submissions.delete(key);
+                if (active.has(submission)) continue;
+                forget(submission);
                 historical -= 1;
             }
 
@@ -369,6 +426,7 @@ export function createMentionExpansion(): MentionExpansion {
         },
         clear(): void {
             submissions.clear();
+            order.clear();
         },
     };
 }

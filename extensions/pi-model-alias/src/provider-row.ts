@@ -197,10 +197,17 @@ export function visibleRows<Item>(
     return items.slice(startIndex, Math.min(startIndex + maxVisible, items.length));
 }
 
+export function measureModelWidth(rows: readonly ProviderRow[]): number {
+    let width = -Infinity;
+    for (const row of rows) width = Math.max(width, visibleWidth(row.modelText));
+
+    return width;
+}
+
 export function formatProviderRows(
     container: ListContainer,
     rows: readonly ProviderRow[],
-    widthRows: readonly ProviderRow[] = rows,
+    modelWidth: number = measureModelWidth(rows),
 ): string | undefined {
     if (rows.length === 0) {
         const counter = takeScrollCounter(container);
@@ -209,11 +216,6 @@ export function formatProviderRows(
         removeModelCatalogStatusSpacer(container);
 
         return counter;
-    }
-
-    let modelWidth = Math.max(...rows.map((row) => visibleWidth(row.modelText)));
-    if (widthRows.length > 0) {
-        modelWidth = Math.max(...widthRows.map((row) => visibleWidth(row.modelText)));
     }
 
     rows.forEach((row, index) => {

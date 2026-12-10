@@ -19,6 +19,7 @@ import {
     editorSchema,
     getHostPrototype,
     hostRuntime,
+    type HostPrototype,
     type WorkspaceHost,
 } from "./host-runtime.ts";
 import {
@@ -39,25 +40,73 @@ const viewportSchema = Type.Object({
     terminal: Type.Object({ columns: Type.Number() }),
 });
 
-const toolIdentitySchema = Type.Object({
-    toolCallId: Type.String(),
-    toolName: Type.String(),
-    args: Type.Unknown(),
-});
 const messageSchema = Type.Object({ role: Type.String(), timestamp: Type.Number() });
-const messages = Compile(messageSchema);
+const compileMessages = () => Compile(messageSchema);
+let messages: ReturnType<typeof compileMessages> | undefined;
 const liveMessageSchema = Type.Object({
     type: Type.Union([Type.Literal("message_start"), Type.Literal("message_end")]),
     message: messageSchema,
 });
-const timeoutSchema = Type.Object({ timeout: Type.Number() });
-const timeoutSecondsSchema = Type.Object({ timeoutSeconds: Type.Number() });
+
 const compactionEndSchema = Type.Object({
     type: Type.Literal("compaction_end"),
     aborted: Type.Literal(false),
     result: Type.Object({ summary: Type.String() }),
 });
 const marker = Symbol.for("zigai.pi-workspace.host-patches");
+
+type EntryFacts = { readonly id: string; readonly timestamp: string };
+
+type BranchIndex = {
+    readonly leafId: string | null;
+    readonly messages: ReadonlyMap<unknown, EntryFacts>;
+    readonly toolResults: ReadonlyMap<string, EntryFacts>;
+};
+
+type ToolIdentity = {
+    readonly toolCallId: string;
+    readonly toolName: string;
+    readonly args: unknown;
+};
+
+function messageValidator(): ReturnType<typeof compileMessages> {
+    messages ??= compileMessages();
+    return messages;
+}
+
+function isToolIdentity(component: Component): component is Component & ToolIdentity {
+    return (
+        "toolCallId" in component &&
+        typeof component.toolCallId === "string" &&
+        "toolName" in component &&
+        typeof component.toolName === "string" &&
+        "args" in component
+    );
+}
+
+function isTimeoutArgs(args: unknown): args is { readonly timeout: number } {
+    return (
+        typeof args === "object" &&
+        args !== null &&
+        "timeout" in args &&
+        typeof args.timeout === "number" &&
+        Number.isFinite(args.timeout)
+    );
+}
+
+function isTimeoutSecondsArgs(args: unknown): args is { readonly timeoutSeconds: number } {
+    return (
+        typeof args === "object" &&
+        args !== null &&
+        "timeoutSeconds" in args &&
+        typeof args.timeoutSeconds === "number" &&
+        Number.isFinite(args.timeoutSeconds)
+    );
+}
+
+function isEventType(event: unknown, type: string): event is { readonly type: string } {
+    return typeof event === "object" && event !== null && "type" in event && event.type === type;
+}
 
 type ViewportMount = {
     readonly base: Component;
@@ -105,6 +154,7 @@ export class Workspace {
     private readonly messageFacts = new Map<unknown, TranscriptMetadata>();
     private readonly startedTools = new Map<string, number>();
     private readonly durations = new Map<string, number>();
+    private branchIndex: BranchIndex | undefined;
     private fullHistoryDepth = 0;
     private disposed = false;
     private readonly prototype = getHostPrototype();
@@ -194,6 +244,14 @@ export class Workspace {
         this.startedTools.clear();
         this.durations.clear();
         this.messageFacts.clear();
+        this.branchIndex = undefined;
+    }
+
+    private resolveHost(instance: HostPrototype): WorkspaceHost {
+        const host = this.host;
+        if (host !== undefined && Object.is(instance, host)) return host;
+
+        return hostRuntime.parse(instance);
     }
 
     private static installPatches(workspace: Workspace): void {
@@ -444,7 +502,7 @@ export class Workspace {
                 "handleEvent",
                 (predecessor) =>
                     async function (event): Promise<void> {
-                        const host = hostRuntime.parse(this);
+                        const host = workspace.resolveHost(this);
                         const streaming = host.streamingComponent;
                         await predecessor.call(this, event);
 
@@ -456,6 +514,8 @@ export class Workspace {
                             return;
 
                         if (
+                            (isEventType(event, "message_start") ||
+                                isEventType(event, "message_end")) &&
                             Value.Check(liveMessageSchema, event) &&
                             event.message.role === "assistant"
                         ) {
@@ -469,7 +529,11 @@ export class Workspace {
                             }
                         }
 
-                        if (Value.Check(compactionEndSchema, event)) workspace.rebuild();
+                        if (
+                            isEventType(event, "compaction_end") &&
+                            Value.Check(compactionEndSchema, event)
+                        )
+                            workspace.rebuild();
                     },
             ),
         );
@@ -610,7 +674,7 @@ export class Workspace {
     }
 
     private recordMessage(component: Component, message: unknown): void {
-        const parsed = messages.Parse(message);
+        const parsed = messageValidator().Parse(message);
         const metadata: TranscriptMetadata = {
             ...this.messageFacts.get(parsed),
             role: parsed.role,
@@ -630,37 +694,47 @@ export class Workspace {
         let recorded = this.facts.get(component) ?? {};
         const message = this.rowMessages.get(component);
         if (message !== undefined && recorded.id === undefined) {
-            const entry = this.ctx.sessionManager
-                .getBranch()
-                .find((entry) => entry.type === "message" && entry.message === message);
+            const entry = this.indexedBranch().messages.get(message);
             if (entry !== undefined) {
                 recorded = { ...recorded, id: entry.id, timestamp: entry.timestamp };
                 this.facts.set(component, recorded);
             }
         }
 
-        if (!Value.Check(toolIdentitySchema, component)) return recorded;
+        if (!isToolIdentity(component)) return recorded;
 
-        const result = this.ctx.sessionManager
-            .getBranch()
-            .find(
-                (entry) =>
-                    entry.type === "message" &&
-                    entry.message.role === "toolResult" &&
-                    entry.message.toolCallId === component.toolCallId,
-            );
+        const result = this.indexedBranch().toolResults.get(component.toolCallId);
         const metadata: TranscriptMetadata = {
             id: result?.id,
             timestamp: result?.timestamp,
             role: component.toolName,
             durationMs: this.durations.get(component.toolCallId),
         };
-        if (component.toolName === "bash" && Value.Check(timeoutSchema, component.args))
+        if (component.toolName === "bash" && isTimeoutArgs(component.args))
             Object.assign(metadata, { timeoutSeconds: component.args.timeout });
-        else if (Value.Check(timeoutSecondsSchema, component.args))
+        else if (isTimeoutSecondsArgs(component.args))
             Object.assign(metadata, { timeoutSeconds: component.args.timeoutSeconds });
 
         return metadata;
+    }
+
+    private indexedBranch(): BranchIndex {
+        const leafId = this.ctx.sessionManager.getLeafId();
+        if (this.branchIndex?.leafId === leafId) return this.branchIndex;
+
+        const messages = new Map<unknown, EntryFacts>();
+        const toolResults = new Map<string, EntryFacts>();
+        for (const entry of this.ctx.sessionManager.getBranch()) {
+            if (entry.type !== "message") continue;
+
+            const facts = { id: entry.id, timestamp: entry.timestamp };
+            if (!messages.has(entry.message)) messages.set(entry.message, facts);
+            if (entry.message.role === "toolResult" && !toolResults.has(entry.message.toolCallId))
+                toolResults.set(entry.message.toolCallId, facts);
+        }
+
+        this.branchIndex = { leafId, messages, toolResults };
+        return this.branchIndex;
     }
 
     private createTranscript(host: WorkspaceHost): TranscriptView {

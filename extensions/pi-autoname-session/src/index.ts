@@ -31,6 +31,7 @@ import {
     buildRepositoryContext,
     createSessionNamingState,
     getNamingRequest,
+    getPendingNamingPhase,
     hasReachedTrigger,
     isOpaqueNamingPrompt,
     markSessionNamingComplete,
@@ -581,7 +582,46 @@ export default function extension(pi: NamingExtensionAPI): void {
             return;
         }
 
+        const pending = getPendingNamingPhase(settings, namingState);
+        if (
+            pending === undefined ||
+            (checkpoint.type === "prompt" &&
+                (pending.phase !== "initial" || settings.initialNaming.timing !== "prompt"))
+        ) {
+            return;
+        }
+
         const nowMs = Date.now();
+        if (pending.trigger === "minutes") {
+            const { baseline, baselineAtMs } = namingState;
+            if (
+                !hasReachedTrigger(
+                    "minutes",
+                    pending.threshold,
+                    baseline,
+                    baseline,
+                    baselineAtMs,
+                    nowMs,
+                )
+            ) {
+                return;
+            }
+
+            if (
+                lastFailedAttempt !== undefined &&
+                !hasReachedTrigger(
+                    "minutes",
+                    pending.threshold,
+                    baseline,
+                    lastFailedAttempt.metrics,
+                    lastFailedAttempt.atMs,
+                    nowMs,
+                )
+            ) {
+                return;
+            }
+        }
+
         const measuredMetrics = measureSession(ctx.sessionManager.getBranch());
         const currentMetrics =
             checkpoint.type === "prompt"

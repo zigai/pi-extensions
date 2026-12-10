@@ -1,6 +1,6 @@
 import { reportExtensionDiagnostic } from "@zigai/pi-extension-internals";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import { registerSystemPromptPreparation } from "@zigai/pi-extension-internals/prompt-preparation";
@@ -214,11 +214,41 @@ type TextBlockLike = {
     readonly text: string;
 };
 
+type SkillFile = {
+    readonly content: string;
+    readonly frontmatterDisableModelInvocation: boolean;
+    readonly userInvocable: boolean;
+    readonly shell: DynamicShell;
+};
+
+type VersionedFileCache<TValue> = Map<string, { readonly version: string; readonly value: TValue }>;
+
+type SkillCommandIndex = {
+    readonly byName: ReadonlyMap<string, SlashCommandInfo>;
+    readonly byResolvedPath: ReadonlyMap<string, SlashCommandInfo>;
+};
+
+type SkillTargetEntry = {
+    readonly command: SlashCommandInfo;
+    readonly skillPath: string;
+    readonly skillBaseDir: string;
+};
+
+type SkillTargetIndex = {
+    readonly cwd: string;
+    readonly skillCommands: readonly SlashCommandInfo[];
+    readonly entries: readonly SkillTargetEntry[];
+};
+
+const skillFileCache: VersionedFileCache<SkillFile> = new Map();
+const openAiPolicyCache: VersionedFileCache<boolean | undefined> = new Map();
+
 export default function extension(pi: SkillExtensionAPI, options?: ExtensionOptions): void {
     const skillUsageStore =
         options?.skillUsageStore ?? createJsonlSkillUsageStore(defaultSkillUsageLogPath());
     const referencedSkillFiles = new Map<string, Promise<ReadonlySet<string>>>();
     const seenMentionExpansionKeys = new Set<string>();
+    let skillTargetIndex: SkillTargetIndex | undefined;
 
     let generation = 0;
     let active = true;
@@ -250,16 +280,19 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         if (pending !== undefined) return pending;
         const operation = (async () => {
             const skills = input.skills ?? [];
+            const results = await Promise.allSettled(
+                skills.map((skill) => loadSkillMetadata(skill.filePath, skill)),
+            );
             const filtered: Skill[] = [];
             const metadataErrors: unknown[] = [];
-            for (const skill of skills) {
-                try {
-                    const metadata = await loadSkillMetadata(skill.filePath, skill);
-                    if (metadata !== undefined && !metadata.disableModelInvocation) {
-                        filtered.push(skill);
-                    }
-                } catch (cause: unknown) {
+            for (const [index, result] of results.entries()) {
+                const skill = skills[index];
+                if (skill === undefined) continue;
+                if (result.status === "rejected") {
+                    const cause: unknown = result.reason;
                     metadataErrors.push(cause);
+                } else if (result.value !== undefined && !result.value.disableModelInvocation) {
+                    filtered.push(skill);
                 }
             }
 
@@ -309,33 +342,26 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
             return;
         }
 
-        const metadata = await loadSkillMetadata(command.sourceInfo.path);
-        if (metadata === undefined) {
+        const skillFile = await loadSkillFile(command.sourceInfo.path);
+        if (skillFile === undefined) {
             if (ctx.hasUI) {
                 ctx.ui.notify(`Skill "${invocation.name}" is no longer available.`, "warning");
             }
             return { action: "handled" };
         }
 
-        if (!metadata.userInvocable) {
+        if (!skillFile.userInvocable) {
             if (ctx.hasUI) {
                 ctx.ui.notify(`Skill "${invocation.name}" is not user-invocable.`, "warning");
             }
             return { action: "handled" };
         }
 
-        const rawContent = await readSkillFile(command.sourceInfo.path);
-        if (rawContent === undefined) {
-            if (ctx.hasUI) {
-                ctx.ui.notify(`Skill "${invocation.name}" is no longer available.`, "warning");
-            }
-            return { action: "handled" };
-        }
-
         const renderedContent = await renderSkillContent(
-            rawContent,
+            skillFile.content,
             dirname(command.sourceInfo.path),
             createPiCommandExecutor(pi),
+            skillFile.shell,
         );
         const text = appendSkillArguments(renderedContent, invocation.args);
 
@@ -373,7 +399,12 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         }
 
         const inputPath = resolveReadInputPath(readInput.path, ctx.cwd);
-        const target = await findSkillFileTarget(pi.getCommands(), inputPath, referencedSkillFiles);
+        skillTargetIndex = resolveSkillTargetIndex(pi.getCommands(), skillTargetIndex);
+        const target = await findSkillFileTarget(
+            skillTargetIndex.entries,
+            inputPath,
+            referencedSkillFiles,
+        );
         if (!target) {
             return;
         }
@@ -433,7 +464,7 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
 
     pi.on("context", async (event, ctx) => {
         await recordMentionSkillUsageFromTexts(ownedSkillUsageStore(ctx), {
-            commands: pi.getCommands(),
+            getCommands: () => pi.getCommands(),
             ctx,
             seenMentionExpansionKeys,
             source: "context",
@@ -443,7 +474,7 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
 
     pi.on("before_provider_request", async (event, ctx) => {
         await recordMentionSkillUsageFromTexts(ownedSkillUsageStore(ctx), {
-            commands: pi.getCommands(),
+            getCommands: () => pi.getCommands(),
             ctx,
             seenMentionExpansionKeys,
             source: "provider_payload",
@@ -456,6 +487,7 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         generation += 1;
         active = true;
         preparations = new WeakMap();
+        skillTargetIndex = undefined;
         unregisterPreparation = registerPreparation();
         if (!ctx.hasUI) {
             return;
@@ -554,18 +586,24 @@ function makeSkillUsageRecord(input: {
 async function recordMentionSkillUsageFromTexts(
     store: SkillUsageStore,
     input: {
-        readonly commands: readonly SlashCommandInfo[];
+        readonly getCommands: () => readonly SlashCommandInfo[];
         readonly ctx: SkillExtensionContext;
         readonly seenMentionExpansionKeys: Set<string>;
         readonly source: SkillUsageMention["source"];
         readonly texts: readonly string[];
     },
 ): Promise<void> {
+    let commandIndex: SkillCommandIndex | undefined;
     for (const text of input.texts) {
-        const fingerprint = hashSkillUsageSource(text);
         const blocks = extractMentionSkillBlocks(text);
+        if (blocks.length === 0) {
+            continue;
+        }
+
+        const fingerprint = hashSkillUsageSource(text);
+        commandIndex ??= indexSkillCommands(input.getCommands());
         for (const block of blocks) {
-            for (const target of findMentionSkillTargets(input.commands, block)) {
+            for (const target of findMentionSkillTargets(commandIndex, block)) {
                 const key = `${input.ctx.sessionManager.getSessionId()}:${fingerprint}:${target.skillPath}`;
                 if (input.seenMentionExpansionKeys.has(key)) {
                     continue;
@@ -635,8 +673,10 @@ function collectUnknownSkillBlockTextsInto(value: unknown, texts: string[], dept
         return;
     }
 
-    for (const item of Object.values(value)) {
-        collectUnknownSkillBlockTextsInto(item, texts, depth + 1);
+    for (const key in value) {
+        if (Object.hasOwn(value, key)) {
+            collectUnknownSkillBlockTextsInto(value[key], texts, depth + 1);
+        }
     }
 }
 
@@ -677,15 +717,34 @@ function extractMentionSkillBlocks(text: string): MentionSkillBlock[] {
     return blocks;
 }
 
+function indexSkillCommands(commands: readonly SlashCommandInfo[]): SkillCommandIndex {
+    const byName = new Map<string, SlashCommandInfo>();
+    const byResolvedPath = new Map<string, SlashCommandInfo>();
+    for (const command of commands) {
+        if (command.source !== "skill") {
+            continue;
+        }
+
+        if (!byName.has(command.name)) {
+            byName.set(command.name, command);
+        }
+        const resolvedPath = resolve(command.sourceInfo.path);
+        if (!byResolvedPath.has(resolvedPath)) {
+            byResolvedPath.set(resolvedPath, command);
+        }
+    }
+    return { byName, byResolvedPath };
+}
+
 function findMentionSkillTargets(
-    commands: readonly SlashCommandInfo[],
+    commandIndex: SkillCommandIndex,
     block: MentionSkillBlock,
 ): SkillFileTarget[] {
     const targets: SkillFileTarget[] = [];
     const seenPaths = new Set<string>();
 
     for (const name of block.names) {
-        const command = findSkillCommand(commands, name);
+        const command = commandIndex.byName.get(`skill:${name}`);
         if (!command) {
             continue;
         }
@@ -704,10 +763,7 @@ function findMentionSkillTargets(
         return targets;
     }
 
-    const command = commands.find(
-        (candidate) =>
-            candidate.source === "skill" && resolve(candidate.sourceInfo.path) === locationPath,
-    );
+    const command = commandIndex.byResolvedPath.get(locationPath);
     if (!command) {
         return targets;
     }
@@ -758,20 +814,60 @@ function resolveReadInputPath(path: string, cwd: string): string {
     return resolve(cwd, normalizedPath);
 }
 
-async function findSkillFileTarget(
+function resolveSkillTargetIndex(
     commands: readonly SlashCommandInfo[],
-    filePath: string,
-    referencedSkillFiles: ReferencedSkillFileCache,
-): Promise<SkillFileTarget | undefined> {
-    const skills = commands
-        .filter((command) => command.source === "skill")
+    previous: SkillTargetIndex | undefined,
+): SkillTargetIndex {
+    const cwd = process.cwd();
+    const skillCommands = commands.filter((command) => command.source === "skill");
+    if (
+        previous !== undefined &&
+        previous.cwd === cwd &&
+        haveSameSkillSources(previous.skillCommands, skillCommands)
+    ) {
+        return previous;
+    }
+
+    const entries = skillCommands
         .map((command) => ({
             command,
             skillPath: resolve(command.sourceInfo.path),
             skillBaseDir: resolve(command.sourceInfo.baseDir ?? dirname(command.sourceInfo.path)),
         }))
         .sort((left, right) => right.skillBaseDir.length - left.skillBaseDir.length);
+    return { cwd, skillCommands, entries };
+}
 
+function haveSameSkillSources(
+    previous: readonly SlashCommandInfo[],
+    current: readonly SlashCommandInfo[],
+): boolean {
+    if (previous.length !== current.length) {
+        return false;
+    }
+
+    for (const [index, left] of previous.entries()) {
+        const right = current[index];
+        if (
+            right === undefined ||
+            left.name !== right.name ||
+            left.sourceInfo.path !== right.sourceInfo.path ||
+            left.sourceInfo.baseDir !== right.sourceInfo.baseDir ||
+            left.sourceInfo.source !== right.sourceInfo.source ||
+            left.sourceInfo.scope !== right.sourceInfo.scope ||
+            left.sourceInfo.origin !== right.sourceInfo.origin
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+async function findSkillFileTarget(
+    skills: readonly SkillTargetEntry[],
+    filePath: string,
+    referencedSkillFiles: ReferencedSkillFileCache,
+): Promise<SkillFileTarget | undefined> {
     for (const skill of skills) {
         if (filePath === skill.skillPath) {
             return makeSkillFileTarget(skill.command, skill.skillPath, skill.skillBaseDir, "main");
@@ -919,25 +1015,93 @@ async function loadSkillMetadata(
     filePath: string,
     loadedSkill?: Skill,
 ): Promise<SkillMetadata | undefined> {
-    const rawContent = await readSkillFile(filePath);
-    if (rawContent === undefined) {
+    const [skillFileResult, allowImplicitInvocationResult] = await Promise.allSettled([
+        loadSkillFile(filePath),
+        loadOpenAiAllowImplicitInvocation(dirname(filePath)),
+    ]);
+    if (skillFileResult.status === "rejected") {
+        const cause: unknown = skillFileResult.reason;
+        throw cause;
+    }
+    const skillFile = skillFileResult.value;
+    if (skillFile === undefined) {
         return undefined;
     }
+    if (allowImplicitInvocationResult.status === "rejected") {
+        const cause: unknown = allowImplicitInvocationResult.reason;
+        throw cause;
+    }
 
-    const { frontmatter } = parseFrontmatter(rawContent);
-    const allowImplicitInvocation = await loadOpenAiAllowImplicitInvocation(dirname(filePath));
     const frontmatterDisableModelInvocation =
-        loadedSkill?.disableModelInvocation ?? frontmatter["disable-model-invocation"] === true;
-
+        loadedSkill?.disableModelInvocation ?? skillFile.frontmatterDisableModelInvocation;
     return {
         disableModelInvocation:
-            frontmatterDisableModelInvocation || allowImplicitInvocation === false,
-        userInvocable: frontmatter["user-invocable"] !== false,
-        shell: parseDynamicShell(frontmatter.shell),
+            frontmatterDisableModelInvocation || allowImplicitInvocationResult.value === false,
+        userInvocable: skillFile.userInvocable,
+        shell: skillFile.shell,
     };
 }
 
-async function readSkillFile(filePath: string): Promise<string | undefined> {
+function loadSkillFile(filePath: string): Promise<SkillFile | undefined> {
+    return loadVersionedFile(skillFileCache, filePath, (content) => {
+        const { frontmatter } = parseFrontmatter(content);
+        return {
+            content,
+            frontmatterDisableModelInvocation: frontmatter["disable-model-invocation"] === true,
+            userInvocable: frontmatter["user-invocable"] !== false,
+            shell: parseDynamicShell(frontmatter.shell),
+        };
+    });
+}
+
+function loadOpenAiAllowImplicitInvocation(skillDir: string): Promise<boolean | undefined> {
+    return loadVersionedFile(
+        openAiPolicyCache,
+        join(skillDir, "agents", "openai.yaml"),
+        parseOpenAiAllowImplicitInvocation,
+    );
+}
+
+async function loadVersionedFile<TValue>(
+    cache: VersionedFileCache<TValue>,
+    filePath: string,
+    parse: (content: string) => TValue,
+): Promise<TValue | undefined> {
+    const version = await readFileVersion(filePath);
+    if (version === undefined) {
+        cache.delete(filePath);
+        return undefined;
+    }
+
+    const cached = cache.get(filePath);
+    if (cached !== undefined && cached.version === version) {
+        return cached.value;
+    }
+
+    const content = await readOptionalFile(filePath);
+    if (content === undefined) {
+        cache.delete(filePath);
+        return undefined;
+    }
+
+    const value = parse(content);
+    cache.set(filePath, { version, value });
+    return value;
+}
+
+async function readFileVersion(filePath: string): Promise<string | undefined> {
+    try {
+        const stats = await stat(filePath, { bigint: true });
+        return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+    } catch (cause: unknown) {
+        if (isNodeError(cause) && cause.code === "ENOENT") {
+            return undefined;
+        }
+        throw cause;
+    }
+}
+
+async function readOptionalFile(filePath: string): Promise<string | undefined> {
     try {
         return await readFile(filePath, "utf-8");
     } catch (cause: unknown) {
@@ -946,21 +1110,6 @@ async function readSkillFile(filePath: string): Promise<string | undefined> {
         }
         throw cause;
     }
-}
-
-async function loadOpenAiAllowImplicitInvocation(skillDir: string): Promise<boolean | undefined> {
-    const sidecarPath = join(skillDir, "agents", "openai.yaml");
-    let rawContent: string;
-    try {
-        rawContent = await readFile(sidecarPath, "utf-8");
-    } catch (cause: unknown) {
-        if (isNodeError(cause) && cause.code === "ENOENT") {
-            return undefined;
-        }
-        throw cause;
-    }
-
-    return parseOpenAiAllowImplicitInvocation(rawContent);
 }
 
 export function parseOpenAiAllowImplicitInvocation(rawContent: string): boolean | undefined {
@@ -1162,13 +1311,14 @@ async function filterUserInvocableSuggestions(
     suggestions: CompletionSuggestions,
     commands: readonly SlashCommandInfo[],
 ): Promise<CompletionSuggestions> {
+    const suggestedNames = new Set(suggestions.items.map(normalizeSuggestionCommandName));
     const hiddenNames = new Set<string>();
     await Promise.all(
         commands
-            .filter((command) => command.source === "skill")
+            .filter((command) => command.source === "skill" && suggestedNames.has(command.name))
             .map(async (command) => {
-                const metadata = await loadSkillMetadata(command.sourceInfo.path);
-                if (metadata === undefined || !metadata.userInvocable) {
+                const skillFile = await loadSkillFile(command.sourceInfo.path);
+                if (skillFile === undefined || !skillFile.userInvocable) {
                     hiddenNames.add(command.name);
                 }
             }),

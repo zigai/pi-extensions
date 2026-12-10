@@ -4,13 +4,13 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { Type } from "typebox";
-import { Value } from "typebox/value";
 
 import {
     candidateSchema,
     discoveryResponseSchema,
-    parseDiscoveryResponse,
-    parseResolution,
+    checkProviderDiscoveryResponse,
+    checkProviderResolution,
+    lazyValidator,
     type Candidate,
     type DiscoveryRequest,
     type DiscoveryResponse,
@@ -199,6 +199,8 @@ const persistedDocumentSchema = Type.Object(
     { additionalProperties: false },
 );
 
+const persistedDocumentValidator = lazyValidator(persistedDocumentSchema);
+
 const ERROR_MESSAGE_BY_CODE = {
     "discovery-failed": "Mention source discovery failed.",
     "persistence-failed": "Mention source persistence failed.",
@@ -239,7 +241,7 @@ function resolveWatchFilePath(file: string, cwd: string): string {
 }
 
 function validateDiscoveryResponse(response: DiscoveryResponse, limit: number): DiscoveryResponse {
-    const parsed = parseDiscoveryResponse(response);
+    const parsed = checkProviderDiscoveryResponse(response);
     if (parsed.items.length > limit)
         throw new Error("provider exceeded the discovery result limit");
 
@@ -584,7 +586,7 @@ export function createSourceController<const Options extends SourceControllerOpt
 
             if (isDisposed() || expectedGeneration !== generation) return;
 
-            const value = Value.Parse(persistedDocumentSchema, JSON.parse(text));
+            const value = persistedDocumentValidator().Parse(JSON.parse(text));
             if (value.scope !== scope) throw new Error("invalid persistent cache scope");
 
             for (const entry of value.entries.slice(-maxEntries)) {
@@ -723,7 +725,7 @@ export function createSourceController<const Options extends SourceControllerOpt
         if (isDisposed() || expectedResolutionGeneration !== resolutionGeneration)
             throw abortCause(lifetime.signal);
 
-        const parsed = parseResolution(resolution);
+        const parsed = checkProviderResolution(resolution);
 
         clearError("resolution-failed");
 

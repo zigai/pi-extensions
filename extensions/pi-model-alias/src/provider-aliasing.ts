@@ -6,11 +6,36 @@ export type ModelSelectorItem = {
     model: ModelLike;
 };
 
+type ProviderAliasIndex = {
+    readonly size: number;
+    readonly byProvider: ReadonlyMap<string, ProviderAliasConfig>;
+};
+
+const providerAliasIndexes = new WeakMap<readonly ProviderAliasConfig[], ProviderAliasIndex>();
+
+function getProviderAliasIndex(
+    providerAliases: readonly ProviderAliasConfig[],
+): ProviderAliasIndex {
+    const cached = providerAliasIndexes.get(providerAliases);
+    if (cached?.size === providerAliases.length) return cached;
+
+    const byProvider = new Map<string, ProviderAliasConfig>();
+    for (const alias of providerAliases) {
+        if (!byProvider.has(alias.provider)) byProvider.set(alias.provider, alias);
+    }
+
+    const index = { size: providerAliases.length, byProvider };
+    providerAliasIndexes.set(providerAliases, index);
+
+    return index;
+}
+
 export function getProviderAlias(
     provider: string,
     settings: ModelAliasSettings,
 ): ProviderAliasConfig | undefined {
-    return settings.providerAliases.find((alias) => alias.provider === provider);
+    if (settings.providerAliases.length === 0) return undefined;
+    return getProviderAliasIndex(settings.providerAliases).byProvider.get(provider);
 }
 
 export function getProviderDisplayName(

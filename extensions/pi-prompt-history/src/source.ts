@@ -1,13 +1,47 @@
 import type { Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { open, readdir, readFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import {
     extract,
     parseTranscript,
     ProjectIdentity,
+    parseSessionHeader,
     type Occurrence,
     type Scope,
+    type SessionHeader,
 } from "./search.ts";
+
+const headerChunkBytes = 4096;
+
+async function readFirstLine(handle: FileHandle): Promise<string> {
+    let buffered = Buffer.alloc(0);
+    let start = 0;
+    for (;;) {
+        const newline = buffered.indexOf(0x0a, start);
+        if (newline >= 0) {
+            const line = buffered.toString("utf8", start, newline);
+            if (line.trim()) return line;
+
+            start = newline + 1;
+            continue;
+        }
+
+        const chunk = Buffer.allocUnsafe(Math.max(headerChunkBytes, buffered.length));
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, buffered.length);
+        if (bytesRead === 0) return buffered.toString("utf8", start);
+
+        buffered = Buffer.concat([buffered, chunk.subarray(0, bytesRead)]);
+    }
+}
+
+async function readHeader(path: string): Promise<SessionHeader> {
+    const handle = await open(path, "r");
+    try {
+        return parseSessionHeader(await readFirstLine(handle));
+    } finally {
+        await handle.close();
+    }
+}
 
 export interface SearchSnapshot {
     rows: Occurrence[];
@@ -132,22 +166,25 @@ export class HistorySource {
 
                     if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
                     try {
-                        const rows = parseTranscript(
-                            await readFile(path, { encoding: "utf8", signal: abort.signal }),
-                        );
+                        // A transcript has one header/cwd: check its project before reading the body.
+                        let included = true;
+                        if (scope === "project") {
+                            const header = await readHeader(path);
 
-                        if (!active()) return;
+                            if (!active()) return;
 
-                        // A transcript has one header/cwd: resolve its project once, not per prompt.
-                        const first = rows.at(0);
-                        const included =
-                            scope === "global" ||
-                            (first !== undefined &&
-                                (await this.projects.resolve(first.cwd)) === project);
+                            included = (await this.projects.resolve(header.cwd)) === project;
 
-                        if (!active()) return;
+                            if (!active()) return;
+                        }
 
                         if (included) {
+                            const rows = parseTranscript(
+                                await readFile(path, { encoding: "utf8", signal: abort.signal }),
+                            );
+
+                            if (!active()) return;
+
                             for (const row of rows) {
                                 // live getEntries includes all saved branches
                                 if (row.session !== session) state.rows.push(row);

@@ -12,6 +12,7 @@ export type ProjectDirectory = {
 };
 
 const compareProjectNames = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
+const ENTRY_CHECK_CONCURRENCY = 16;
 
 export type ProjectDirectoryLoadOptions = {
     readonly signal?: AbortSignal;
@@ -98,6 +99,27 @@ async function directoryEntryMatchesSettings(
     return isGitRepository(path.join(root, entry.name), options);
 }
 
+async function mapConcurrently<Item, Result>(
+    items: readonly Item[],
+    concurrency: number,
+    map: (item: Item) => Promise<Result>,
+): Promise<Result[]> {
+    const results: Result[] = [];
+    let next = 0;
+    const worker = async (): Promise<void> => {
+        while (next < items.length) {
+            const index = next;
+            next += 1;
+            const item = items[index];
+            if (item !== undefined) results[index] = await map(item);
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+
+    return results;
+}
+
 async function listRootProjectDirectories(
     root: string,
     settings: MentionProjectSettings,
@@ -114,13 +136,14 @@ async function listRootProjectDirectories(
 
     if (isAborted(options)) return [];
 
+    const matches = await mapConcurrently(entries, ENTRY_CHECK_CONCURRENCY, async (entry) =>
+        directoryEntryMatchesSettings(root, entry, settings, options),
+    );
     const projects: ProjectDirectory[] = [];
-    for (const entry of entries) {
-        if (isAborted(options)) break;
-        if (!(await directoryEntryMatchesSettings(root, entry, settings, options))) continue;
+    for (const [index, entry] of entries.entries()) {
+        if (!(matches[index] ?? false)) continue;
 
-        const projectPath = path.join(root, entry.name);
-        projects.push({ name: entry.name, path: projectPath, root });
+        projects.push({ name: entry.name, path: path.join(root, entry.name), root });
     }
 
     projects.sort((left, right) => compareProjectNames(left.name, right.name));
@@ -148,12 +171,10 @@ export async function listProjectDirectories(
 ): Promise<ProjectDirectory[]> {
     if (isAborted(options)) return [];
 
-    const projects: ProjectDirectory[] = [];
-    for (const root of uniqueResolvedRoots(settings.roots, cwd)) {
-        if (isAborted(options)) break;
-
-        projects.push(...(await listRootProjectDirectories(root, settings, options)));
-    }
-
-    return uniqueProjectsByName(projects);
+    const projectsByRoot = await Promise.all(
+        uniqueResolvedRoots(settings.roots, cwd).map(async (root) =>
+            listRootProjectDirectories(root, settings, options),
+        ),
+    );
+    return uniqueProjectsByName(projectsByRoot.flat());
 }

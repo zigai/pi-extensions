@@ -17,11 +17,12 @@ import {
 const KEYMAP_EDITOR_ENHANCER = Symbol.for("zigai.pi-keymap-tweaks.editor-enhancer");
 
 export type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+
 type EditorFactoryArgs = Parameters<EditorFactory>;
 type EditorComponent = ReturnType<EditorFactory>;
 
 type EditorState = {
-    lines: string[];
+    lines: unknown[];
     cursorLine: number;
     cursorCol: number;
 };
@@ -80,12 +81,18 @@ function isEditorState(value: unknown): value is EditorState {
     return (
         "lines" in value &&
         Array.isArray(value.lines) &&
-        value.lines.every(isString) &&
         "cursorLine" in value &&
         typeof value.cursorLine === "number" &&
         "cursorCol" in value &&
         typeof value.cursorCol === "number"
     );
+}
+
+function isPrintableAscii(data: string): boolean {
+    if (data.length !== 1) return false;
+
+    const code = data.charCodeAt(0);
+    return code >= 32 && code <= 126;
 }
 
 function isEditorAction(value: unknown): value is EditorAction {
@@ -145,6 +152,15 @@ function isEditorLike(value: ReturnType<EditorFactory>): value is EditorLike {
     );
 }
 
+// Only the lines an action reads are validated; checking the whole buffer per key is linear.
+function lineText(lines: readonly unknown[], index: number): string | undefined {
+    const line = lines[index];
+    if (line === undefined) return "";
+    if (isString(line)) return line;
+
+    return undefined;
+}
+
 function moveToCodexLineStart(editor: EditorLike): void {
     if (!hasEditorInternals(editor)) return;
 
@@ -163,13 +179,13 @@ function moveToCodexLineEnd(editor: EditorLike): void {
     if (!hasEditorInternals(editor)) return;
 
     const state = editor.state;
-    const currentLine = state.lines[state.cursorLine] || "";
+    const currentLine = lineText(state.lines, state.cursorLine);
+    const nextLine = lineText(state.lines, state.cursorLine + 1);
+    if (currentLine === undefined || nextLine === undefined) return;
 
     editor.lastAction = null;
     if (state.cursorCol >= currentLine.length && state.cursorLine < state.lines.length - 1) {
         state.cursorLine += 1;
-
-        const nextLine = state.lines[state.cursorLine] || "";
         editor.setCursorCol(nextLine.length);
         editor.requestRenderNow?.();
         return;
@@ -187,11 +203,11 @@ function isBrowsingPromptHistory(editor: EditorLike): boolean {
 
 function shouldBlockPromptHistoryUp(editor: EditorLike): boolean {
     if (editor.isShowingAutocomplete()) return false;
-    if (editor.getText().length === 0) return false;
-    if (isBrowsingPromptHistory(editor)) return false;
 
     const cursor = editor.getCursor();
-    return cursor.line === 0 && cursor.col === 0;
+    if (cursor.line !== 0 || cursor.col !== 0) return false;
+
+    return editor.getText().length > 0 && !isBrowsingPromptHistory(editor);
 }
 
 function deleteCurrentLine(
@@ -201,7 +217,8 @@ function deleteCurrentLine(
 ): void {
     if (!hasEditorInternals(editor)) return;
 
-    const currentLine = editor.state.lines[editor.state.cursorLine] ?? "";
+    const currentLine = lineText(editor.state.lines, editor.state.cursorLine);
+    if (currentLine === undefined) return;
 
     if (editor.pushUndoSnapshot === undefined) return;
 
@@ -247,12 +264,16 @@ function enhanceEditor(
             configuredThinkingKey = options.getSettings().cycleThinkingBackwardKey;
         }
 
+        // Built-in chords never match a printable character, but configured keys such as
+        // "space" or "a" can, so user bindings are still consulted for typed text.
+        const printable = isPrintableAscii(data);
         const userBindings = keybindings.getUserBindings();
         const userKeybinding = userBindings["app.thinking.cycleBackward"];
         const thinkingBackward =
-            matchesKeyChord(data, "ctrl+alt+left") ||
+            (!printable && matchesKeyChord(data, "ctrl+alt+left")) ||
             isThinkingBackwardKeyMatch(data, configuredThinkingKey, userKeybinding);
-        const thinkingForward = matchesKeyChord(data, "ctrl+alt+right");
+        const thinkingForward =
+            !thinkingBackward && !printable && matchesKeyChord(data, "ctrl+alt+right");
         if (thinkingBackward || thinkingForward) {
             if (
                 options.getModel !== undefined &&

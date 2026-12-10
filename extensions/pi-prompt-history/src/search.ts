@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { Compile } from "typebox/compile";
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -42,7 +43,6 @@ export function matching(rows: readonly Occurrence[], query: string): Occurrence
         )
         .filter((row) => {
             const copy = row.text.toLowerCase().replace(/\s+/gu, " ");
-
             if (!terms.every((term) => copy.includes(term)) || seen.has(row.text)) return false;
 
             seen.add(row.text);
@@ -101,6 +101,23 @@ export class ProjectIdentity {
     }
 }
 
+const headerSchema = Type.Object({
+    type: Type.Literal("session"),
+    id: Type.String(),
+    cwd: Type.String({ minLength: 1 }),
+});
+
+export interface SessionHeader {
+    id: string;
+    cwd: string;
+}
+
+export function parseSessionHeader(line: string): SessionHeader {
+    const header: unknown = JSON.parse(line);
+    if (!Value.Check(headerSchema, header)) throw new Error("Invalid session header");
+    return header;
+}
+
 const textBlock = Type.Object({ type: Type.Literal("text"), text: Type.String() });
 const userEntry = Type.Object({
     type: Type.Literal("message"),
@@ -112,26 +129,30 @@ const userEntry = Type.Object({
     }),
 });
 
-const headerSchema = Type.Object({
-    type: Type.Literal("session"),
-    id: Type.String(),
-    cwd: Type.String({ minLength: 1 }),
-});
+function compileValidators() {
+    return { userEntry: Compile(userEntry), textBlock: Compile(textBlock) };
+}
+
+let validators: ReturnType<typeof compileValidators> | undefined;
 
 /** Validate unknown persisted data at the boundary; never search assistant/tool payloads. */
 export function extract(entries: readonly unknown[], session: string, cwd: string): Occurrence[] {
+    validators ??= compileValidators();
+
+    const validate = validators;
     const rows: Occurrence[] = [];
+
     for (const [index, entry] of entries.entries()) {
-        if (!Value.Check(userEntry, entry)) continue;
+        if (!validate.userEntry.Check(entry)) continue;
 
         const content = entry.message.content;
         let text = "";
-        if (Value.Check(Type.String(), content)) text = content;
-        else
+        if (Array.isArray(content))
             text = content
-                .filter((block) => Value.Check(textBlock, block))
+                .filter((block) => validate.textBlock.Check(block))
                 .map((block) => block.text)
                 .join("");
+        else text = content;
 
         if (!text.trim()) continue;
 
@@ -147,14 +168,27 @@ export function extract(entries: readonly unknown[], session: string, cwd: strin
 
 export function parseTranscript(content: string): Occurrence[] {
     const entries: unknown[] = [];
+    let header: SessionHeader | undefined;
     for (const line of content.split(/\r?\n/u)) {
         if (!line.trim()) continue;
+
+        if (header === undefined) {
+            header = parseSessionHeader(line);
+            entries.push(header);
+            continue;
+        }
+
+        // JSON.stringify never escapes `"user"`, so only lines containing it can be user messages.
+        // Skipped lines keep their slot so id-less entries retain their positional fallback id.
+        if (!line.includes('"user"')) {
+            entries.push(undefined);
+            continue;
+        }
 
         const parsed: unknown = JSON.parse(line);
         entries.push(parsed);
     }
 
-    const header = entries[0];
-    if (!Value.Check(headerSchema, header)) throw new Error("Invalid session header");
+    if (header === undefined) throw new Error("Invalid session header");
     return extract(entries, header.id, header.cwd);
 }

@@ -1,5 +1,5 @@
-import { Type, type TSchema } from "typebox";
-import { Value } from "typebox/value";
+import { Type, type TProperties, type TSchema } from "typebox";
+import { Compile, type Validator } from "typebox/compile";
 
 export type JsonValue =
     | null
@@ -31,30 +31,41 @@ const MAX_JSON_DEPTH = 8;
 const MAX_JSON_COLLECTION_ITEMS = 256;
 const MAX_JSON_OBJECT_PROPERTIES = 256;
 
-function createJsonValueSchema(depth: number): TSchema {
-    const variants: TSchema[] = [
-        Type.Null(),
-        Type.Boolean(),
-        Type.Number(),
-        Type.String({ maxLength: MAX_TEXT_LENGTH }),
-    ];
-    if (depth > 0) {
-        const nested = createJsonValueSchema(depth - 1);
+function jsonValueDefinitionName(depth: number): string {
+    return `JsonValueDepth${depth}`;
+}
 
-        variants.push(
-            Type.Array(nested, { maxItems: MAX_JSON_COLLECTION_ITEMS }),
-            Type.Object(
-                {},
-                {
-                    additionalProperties: nested,
-                    maxProperties: MAX_JSON_OBJECT_PROPERTIES,
-                    propertyNames: Type.String({ maxLength: MAX_ID_LENGTH }),
-                },
-            ),
-        );
+// One definition per depth keeps compiled validators linear in depth; inlining the nested
+// schema would duplicate it for arrays and objects at every level.
+function createJsonValueSchema(maxDepth: number): TSchema {
+    const definitions: Record<string, TSchema> = {};
+    for (let depth = 0; depth <= maxDepth; depth += 1) {
+        const variants: TSchema[] = [
+            Type.Null(),
+            Type.Boolean(),
+            Type.Number(),
+            Type.String({ maxLength: MAX_TEXT_LENGTH }),
+        ];
+        if (depth > 0) {
+            const nested = Type.Ref(jsonValueDefinitionName(depth - 1));
+
+            variants.push(
+                Type.Array(nested, { maxItems: MAX_JSON_COLLECTION_ITEMS }),
+                Type.Object(
+                    {},
+                    {
+                        additionalProperties: nested,
+                        maxProperties: MAX_JSON_OBJECT_PROPERTIES,
+                        propertyNames: Type.String({ maxLength: MAX_ID_LENGTH }),
+                    },
+                ),
+            );
+        }
+
+        definitions[jsonValueDefinitionName(depth)] = Type.Union(variants);
     }
 
-    return Type.Union(variants);
+    return Type.Cyclic(definitions, jsonValueDefinitionName(maxDepth));
 }
 
 const jsonValueSchema = Type.Unsafe<JsonValue>(createJsonValueSchema(MAX_JSON_DEPTH));
@@ -88,8 +99,20 @@ export const candidateSchema = Type.Union([
     ),
 ]);
 
+export function lazyValidator<Schema extends TSchema>(
+    schema: Schema,
+): () => Validator<TProperties, Schema> {
+    let validator: Validator<TProperties, Schema> | undefined;
+    return () => {
+        validator ??= Compile(schema);
+        return validator;
+    };
+}
+
+const candidateValidator = lazyValidator(candidateSchema);
+
 export function parseCandidate(value: unknown): Candidate {
-    return Value.Parse(candidateSchema, value);
+    return candidateValidator().Parse(value);
 }
 
 export type DiscoveryRequest = {
@@ -116,8 +139,24 @@ export const discoveryResponseSchema = Type.Object(
     { additionalProperties: false },
 );
 
+const discoveryResponseValidator = lazyValidator(discoveryResponseSchema);
+const ownedDiscoveryResponses = new WeakSet<DiscoveryResponse>();
+
 export function parseDiscoveryResponse(value: unknown): DiscoveryResponse {
-    return Value.Parse(discoveryResponseSchema, value);
+    return discoveryResponseValidator().Parse(value);
+}
+
+/** Validates a response the caller created and never mutates, so the source controller can trust it. */
+export function parseOwnedDiscoveryResponse(value: unknown): DiscoveryResponse {
+    const response = discoveryResponseValidator().Parse(value);
+    ownedDiscoveryResponses.add(response);
+    return response;
+}
+
+export function checkProviderDiscoveryResponse(response: DiscoveryResponse): DiscoveryResponse {
+    if (ownedDiscoveryResponses.has(response)) return response;
+
+    return parseDiscoveryResponse(response);
 }
 
 export type ResolveRequest = {
@@ -154,8 +193,10 @@ export const resolutionSchema = Type.Union([
     ),
 ]);
 
-export function parseResolution(value: unknown): Resolution {
-    const resolution = Value.Parse(resolutionSchema, value);
+const resolutionValidator = lazyValidator(resolutionSchema);
+const ownedResolutions = new WeakSet<Resolution>();
+
+function assertNavigableAncestors(resolution: Resolution): Resolution {
     if (resolution.status === "resolved") {
         for (const [index, candidate] of resolution.path.slice(0, -1).entries()) {
             if (!candidate.navigable)
@@ -164,6 +205,23 @@ export function parseResolution(value: unknown): Resolution {
     }
 
     return resolution;
+}
+
+export function parseResolution(value: unknown): Resolution {
+    return assertNavigableAncestors(resolutionValidator().Parse(value));
+}
+
+/** Validates the schema of a resolution the caller created and never mutates. */
+export function parseOwnedResolution(value: unknown): Resolution {
+    const resolution = resolutionValidator().Parse(value);
+    ownedResolutions.add(resolution);
+    return resolution;
+}
+
+export function checkProviderResolution(resolution: Resolution): Resolution {
+    if (ownedResolutions.has(resolution)) return assertNavigableAncestors(resolution);
+
+    return parseResolution(resolution);
 }
 
 export type Provider = {

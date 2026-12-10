@@ -102,7 +102,7 @@ export function continueList(state: EditorLines): EditorLines | undefined {
 }
 
 type NewLineEditor = {
-    state: { lines: string[]; cursorLine: number; cursorCol: number };
+    state: { lines: unknown[]; cursorLine: number; cursorCol: number };
     lastAction: unknown;
     onChange?: (text: string) => void;
     cancelAutocomplete(): void;
@@ -140,7 +140,6 @@ function isNewLineEditor(value: unknown): value is NewLineEditor {
 
     return (
         Array.isArray(state.lines) &&
-        state.lines.every((line): line is string => typeof line === "string") &&
         typeof state.cursorLine === "number" &&
         typeof state.cursorCol === "number" &&
         (editor.onChange === undefined || typeof editor.onChange === "function") &&
@@ -152,8 +151,19 @@ function isNewLineEditor(value: unknown): value is NewLineEditor {
     );
 }
 
+function isString(value: unknown): value is string {
+    return typeof value === "string";
+}
+
 function addListNewLine(editor: NewLineEditor): boolean {
-    const next = continueList(editor.state);
+    const { lines, cursorLine, cursorCol } = editor.state;
+    const line = lines.at(cursorLine);
+
+    // Most newlines are not on list items; validate the whole buffer only when it is copied.
+    if (!isString(line) || parseListMarker(line) === undefined) return false;
+    if (!lines.every(isString)) return false;
+
+    const next = continueList({ lines, cursorLine, cursorCol });
     if (next === undefined) return false;
 
     editor.cancelAutocomplete();

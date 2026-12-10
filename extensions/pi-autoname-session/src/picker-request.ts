@@ -85,19 +85,9 @@ function requiresResponsesLitePayload(
     );
 }
 
-/** Return a replacement payload when a picker model requires one, or undefined to keep it. */
-export function preparePickerPayload(
-    model: Model<Api>,
-    payload: unknown,
-    requestHeaders?: Readonly<ProviderHeaders>,
-): LitePickerPayload | undefined {
+function toLitePickerPayload(payload: unknown): LitePickerPayload | undefined {
     try {
         const parsedPayload = pickerPayloadParser.parse(payload);
-
-        if (!requiresResponsesLitePayload(model, requestHeaders)) {
-            return undefined;
-        }
-
         const reasoning = Value.Check(jsonRecordSchema, parsedPayload.reasoning)
             ? parsedPayload.reasoning
             : {};
@@ -112,4 +102,15 @@ export function preparePickerPayload(
     } catch {
         return undefined;
     }
+}
+
+/** Return a replacement payload when a picker model requires one, or undefined to keep it. */
+export function preparePickerPayload(
+    model: Model<Api>,
+    payload: unknown,
+    requestHeaders?: Readonly<ProviderHeaders>,
+): LitePickerPayload | undefined {
+    if (requiresResponsesLitePayload(model, requestHeaders)) return toLitePickerPayload(payload);
+
+    return undefined;
 }

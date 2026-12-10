@@ -23,23 +23,26 @@ export type ModelFilterSettings = {
     excludeRules: NormalizedFilterRule[];
 };
 
-function findMatchingRule(
+function matchesRule(model: ModelLike, modelId: string, rule: NormalizedFilterRule): boolean {
+    if (!rule.providerRegex.test(model.provider)) return false;
+    return rule.modelRegexes.some((regex) => regex.test(modelId));
+}
+
+function isIncluded(
     model: ModelLike,
+    modelId: string,
     rules: readonly NormalizedFilterRule[],
-): NormalizedFilterRule | undefined {
+): boolean {
+    let hasIncludePolicy = false;
     for (const rule of rules) {
         if (!rule.providerRegex.test(model.provider)) continue;
 
-        if (rule.modelRegexes.some((regex) => regex.test(model[PHYSICAL_MODEL_ID] ?? model.id))) {
-            return rule;
-        }
+        hasIncludePolicy = true;
+
+        if (rule.modelRegexes.some((regex) => regex.test(modelId))) return true;
     }
 
-    return undefined;
-}
-
-function hasIncludePolicy(model: ModelLike, rules: readonly NormalizedFilterRule[]): boolean {
-    return rules.some((rule) => rule.providerRegex.test(model.provider));
+    return !hasIncludePolicy;
 }
 
 export function globToRegex(pattern: string): RegExp {
@@ -67,17 +70,21 @@ export function normalizeRules(rules: readonly FilterRuleConfig[]): NormalizedFi
 }
 
 export function isVisibleModel(model: ModelLike, settings: ModelFilterSettings): boolean {
-    if (hasIncludePolicy(model, settings.includeRules)) {
-        const includeRule = findMatchingRule(model, settings.includeRules);
-        if (includeRule === undefined) return false;
-    }
+    if (settings.includeRules.length === 0 && settings.excludeRules.length === 0) return true;
 
-    return findMatchingRule(model, settings.excludeRules) === undefined;
+    const modelId = model[PHYSICAL_MODEL_ID] ?? model.id;
+    if (!isIncluded(model, modelId, settings.includeRules)) return false;
+
+    return !settings.excludeRules.some((rule) => matchesRule(model, modelId, rule));
 }
 
 export function filterModels(
     models: readonly ModelLike[],
     settings: ModelFilterSettings,
 ): ModelLike[] {
+    if (settings.includeRules.length === 0 && settings.excludeRules.length === 0) {
+        return [...models];
+    }
+
     return models.filter((model) => isVisibleModel(model, settings));
 }

@@ -25,6 +25,38 @@ export type ModelAliasSettings = {
     stableProviderColumn: boolean;
 };
 
+type AliasIndex = {
+    readonly size: number;
+    readonly byModel: ReadonlyMap<string, AliasConfig>;
+    readonly byAlias: ReadonlyMap<string, AliasConfig>;
+};
+
+const aliasIndexes = new WeakMap<readonly AliasConfig[], AliasIndex>();
+
+function aliasKey(provider: string, value: string): string {
+    return `${provider}\0${value}`;
+}
+
+function getAliasIndex(aliases: readonly AliasConfig[]): AliasIndex {
+    const cached = aliasIndexes.get(aliases);
+    if (cached?.size === aliases.length) return cached;
+
+    const byModel = new Map<string, AliasConfig>();
+    const byAlias = new Map<string, AliasConfig>();
+    for (const alias of aliases) {
+        const modelKey = aliasKey(alias.provider, alias.model);
+        if (!byModel.has(modelKey)) byModel.set(modelKey, alias);
+
+        const lookupKey = aliasKey(alias.provider, alias.alias);
+        if (!byAlias.has(lookupKey)) byAlias.set(lookupKey, alias);
+    }
+
+    const index = { size: aliases.length, byModel, byAlias };
+    aliasIndexes.set(aliases, index);
+
+    return index;
+}
+
 function buildModelIdSetByProvider(models: readonly ModelLike[]): Map<string, Set<string>> {
     const modelIds = new Map<string, Set<string>>();
     for (const model of models) {
@@ -58,9 +90,8 @@ export function getAliasForModel(
     model: ModelLike,
     settings: ModelAliasSettings,
 ): AliasConfig | undefined {
-    return settings.aliases.find(
-        (alias) => alias.provider === model.provider && alias.model === model.id,
-    );
+    if (settings.aliases.length === 0) return undefined;
+    return getAliasIndex(settings.aliases).byModel.get(aliasKey(model.provider, model.id));
 }
 
 export function getAliasForLookup(
@@ -68,7 +99,8 @@ export function getAliasForLookup(
     modelId: string,
     settings: ModelAliasSettings,
 ): AliasConfig | undefined {
-    return settings.aliases.find((alias) => alias.provider === provider && alias.alias === modelId);
+    if (settings.aliases.length === 0) return undefined;
+    return getAliasIndex(settings.aliases).byAlias.get(aliasKey(provider, modelId));
 }
 
 export function applyAlias(model: ModelLike, alias: AliasConfig): ModelLike {

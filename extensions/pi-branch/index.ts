@@ -790,62 +790,112 @@ function getBaseSessionName(ctx: ExtensionCommandContext): string {
     return path.basename(ctx.cwd) || "Pi session";
 }
 
-async function createForkedSession(
-    ctx: ExtensionCommandContext,
-    sessionName: string,
-    targetCwd?: string,
-): Promise<string | undefined> {
-    const sessionFile = ctx.sessionManager.getSessionFile();
-    if (sessionFile === undefined) {
-        return undefined;
+type ForkSessionSource = {
+    sessionFile: string;
+    sessionDir: string;
+    version: number;
+    headerCwd: string | undefined;
+    leafId: string | null;
+    branch: Buffer;
+};
+
+// Forks share one encoded branch snapshot so concurrent writes do not each copy the session.
+class ForkSessionWriter {
+    private source: ForkSessionSource | undefined;
+    private directory: Promise<void> | undefined;
+
+    constructor(private readonly ctx: ExtensionCommandContext) {}
+
+    async create(sessionName: string, targetCwd?: string): Promise<string | undefined> {
+        const source = this.snapshot();
+        if (source === undefined) {
+            return undefined;
+        }
+
+        const timestamp = new Date().toISOString();
+        const fileTimestamp = timestamp.replaceAll(/[:.]/g, "-");
+        const newSessionId = randomUUID();
+        const newSessionFile = path.join(
+            source.sessionDir,
+            `${fileTimestamp}_${newSessionId}.jsonl`,
+        );
+        let cwd = targetCwd ?? this.ctx.cwd;
+        if (targetCwd === undefined && source.headerCwd !== undefined) {
+            cwd = source.headerCwd;
+        }
+
+        const newHeader = {
+            type: "session",
+            version: source.version,
+            id: newSessionId,
+            timestamp,
+            cwd,
+            parentSession: source.sessionFile,
+        };
+
+        const sessionInfoEntry: SessionInfoEntry = {
+            type: "session_info",
+            id: randomUUID(),
+            parentId: source.leafId,
+            timestamp,
+            name: sessionName,
+        };
+
+        await this.ensureDirectory(source.sessionDir);
+        await fs.writeFile(newSessionFile, [
+            Buffer.from(`${JSON.stringify(newHeader)}\n`, "utf8"),
+            source.branch,
+            Buffer.from(`${JSON.stringify(sessionInfoEntry)}\n`, "utf8"),
+        ]);
+
+        return newSessionFile;
     }
 
-    const sessionDir = path.dirname(sessionFile);
-    const branchEntries = ctx.sessionManager.getBranch();
-    const currentHeader = ctx.sessionManager.getHeader();
-    const timestamp = new Date().toISOString();
-    const fileTimestamp = timestamp.replaceAll(/[:.]/g, "-");
-    const newSessionId = randomUUID();
-    const newSessionFile = path.join(sessionDir, `${fileTimestamp}_${newSessionId}.jsonl`);
-    let version = 3;
-    if (currentHeader?.version !== undefined) {
-        version = currentHeader.version;
+    private snapshot(): ForkSessionSource | undefined {
+        if (this.source !== undefined) {
+            return this.source;
+        }
+
+        const { sessionManager } = this.ctx;
+        const sessionFile = sessionManager.getSessionFile();
+        if (sessionFile === undefined) {
+            return undefined;
+        }
+
+        const currentHeader = sessionManager.getHeader();
+        let version = 3;
+        if (currentHeader?.version !== undefined) {
+            version = currentHeader.version;
+        }
+
+        const branch = sessionManager
+            .getBranch()
+            .map((entry) => `${JSON.stringify(entry)}\n`)
+            .join("");
+
+        this.source = {
+            sessionFile,
+            sessionDir: path.dirname(sessionFile),
+            version,
+            headerCwd: currentHeader?.cwd,
+            leafId: sessionManager.getLeafId(),
+            branch: Buffer.from(branch, "utf8"),
+        };
+
+        return this.source;
     }
 
-    let cwd = targetCwd ?? ctx.cwd;
-    if (targetCwd === undefined && currentHeader?.cwd !== undefined) {
-        cwd = currentHeader.cwd;
+    private async ensureDirectory(sessionDir: string): Promise<void> {
+        this.directory ??= fs.mkdir(sessionDir, { recursive: true }).then(() => undefined);
+
+        try {
+            await this.directory;
+        } catch (error) {
+            // Later forks retry, as each fork did when it created the directory itself.
+            this.directory = undefined;
+            throw error;
+        }
     }
-
-    const newHeader = {
-        type: "session",
-        version,
-        id: newSessionId,
-        timestamp,
-        cwd,
-        parentSession: sessionFile,
-    };
-
-    const leafId = ctx.sessionManager.getLeafId();
-    const sessionInfoEntry: SessionInfoEntry = {
-        type: "session_info",
-        id: randomUUID(),
-        parentId: leafId,
-        timestamp,
-        name: sessionName,
-    };
-
-    const lines =
-        [
-            JSON.stringify(newHeader),
-            ...branchEntries.map((entry) => JSON.stringify(entry)),
-            JSON.stringify(sessionInfoEntry),
-        ].join("\n") + "\n";
-
-    await fs.mkdir(sessionDir, { recursive: true });
-    await fs.writeFile(newSessionFile, lines, "utf8");
-
-    return newSessionFile;
 }
 
 async function launchForkedPi(
@@ -1373,6 +1423,7 @@ async function launchForkGroup(
 
 async function launchOneFork(
     ctx: ExtensionCommandContext,
+    writer: ForkSessionWriter,
     launchTargets: LaunchTarget[],
     prompt: string,
     keepOpen: boolean,
@@ -1386,7 +1437,7 @@ async function launchOneFork(
     failures: string[];
     tmuxWindowId?: string;
 }> {
-    const forkedSessionFile = await createForkedSession(ctx, launchName, sessionCwd);
+    const forkedSessionFile = await writer.create(launchName, sessionCwd);
     const failures: string[] = [];
 
     for (const target of launchTargets) {
@@ -1424,33 +1475,53 @@ async function launchOneFork(
     return { sessionFile: forkedSessionFile, failures };
 }
 
-async function prepareFork(
+type ForkPreparationFailure = {
+    name: string;
+    error: unknown;
+};
+
+// Worktrees stay serial because concurrent `git worktree add` calls contend on repository locks.
+async function prepareForks(
     ctx: ExtensionCommandContext,
-    launchName: string,
+    writer: ForkSessionWriter,
+    launchNames: string[],
     worktreeRoot: string | undefined,
     gitRepoInfo: GitRepoInfo | undefined,
-): Promise<PreparedFork> {
-    let launchCwd = ctx.cwd;
-    let sessionCwd: string | undefined;
-    let worktreeInfo: WorktreeInfo | undefined;
+): Promise<Array<PreparedFork | ForkPreparationFailure>> {
+    const staged: Array<PreparedFork | ForkPreparationFailure> = [];
+    for (const launchName of launchNames) {
+        if (worktreeRoot === undefined || gitRepoInfo === undefined) {
+            staged.push({ name: launchName, cwd: ctx.cwd, sessionFile: undefined });
+            continue;
+        }
 
-    if (worktreeRoot !== undefined && gitRepoInfo !== undefined) {
-        worktreeInfo = await createForkWorktree(worktreeRoot, gitRepoInfo, ctx.cwd, launchName);
-        launchCwd = worktreeInfo.cwd;
-        sessionCwd = worktreeInfo.cwd;
+        try {
+            const worktree = await createForkWorktree(
+                worktreeRoot,
+                gitRepoInfo,
+                ctx.cwd,
+                launchName,
+            );
+            staged.push({ name: launchName, cwd: worktree.cwd, sessionFile: undefined, worktree });
+        } catch (error) {
+            staged.push({ name: launchName, error });
+        }
     }
 
-    const sessionFile = await createForkedSession(ctx, launchName, sessionCwd);
-    const fork: PreparedFork = {
-        name: launchName,
-        cwd: launchCwd,
-        sessionFile,
-    };
-    if (worktreeInfo !== undefined) {
-        fork.worktree = worktreeInfo;
-    }
+    return Promise.all(
+        staged.map(async (fork): Promise<PreparedFork | ForkPreparationFailure> => {
+            if ("error" in fork) {
+                return fork;
+            }
 
-    return fork;
+            try {
+                const sessionFile = await writer.create(fork.name, fork.worktree?.cwd);
+                return { ...fork, sessionFile };
+            } catch (error) {
+                return { name: fork.name, error };
+            }
+        }),
+    );
 }
 
 async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandContext): Promise<void> {
@@ -1498,20 +1569,23 @@ async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandConte
         tmuxWindowTarget = await getCurrentTmuxWindowTarget();
     }
 
+    const writer = new ForkSessionWriter(ctx);
     if (parsed.mode !== "windows") {
+        const launchNames = Array.from({ length: parsed.count }, (_, index) =>
+            buildForkName(baseSessionName, index),
+        );
+        const prepared = await prepareForks(ctx, writer, launchNames, worktreeRoot, gitRepoInfo);
         const forks: PreparedFork[] = [];
-        for (let index = 0; index < parsed.count; index += 1) {
-            const launchName = buildForkName(baseSessionName, index);
+        for (const fork of prepared) {
+            if ("error" in fork) {
+                failedReasons.push(`${fork.name}: ${formatUnknownError(fork.error)}`);
+                continue;
+            }
 
-            try {
-                const fork = await prepareFork(ctx, launchName, worktreeRoot, gitRepoInfo);
-                forks.push(fork);
+            forks.push(fork);
 
-                if (fork.worktree !== undefined) {
-                    successfulWorktrees.push(fork.worktree);
-                }
-            } catch (error) {
-                failedReasons.push(`${launchName}: ${formatUnknownError(error)}`);
+            if (fork.worktree !== undefined) {
+                successfulWorktrees.push(fork.worktree);
             }
         }
 
@@ -1578,6 +1652,7 @@ async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandConte
 
             const result = await launchOneFork(
                 ctx,
+                writer,
                 launchTargets,
                 parsed.prompt,
                 parsed.keepOpen,

@@ -56,17 +56,47 @@ const probeConfigSchema = Type.Object({
 
 type Span = { start: number; end: number };
 
+function mergeSpans(spans: readonly Span[]): Span[] {
+    const sorted = spans
+        .filter((span) => span.start < span.end)
+        .sort((left, right) => left.start - right.start);
+    const merged: Span[] = [];
+    for (const span of sorted) {
+        const last = merged.at(-1);
+        if (last !== undefined && span.start <= last.end) last.end = Math.max(last.end, span.end);
+        else merged.push({ start: span.start, end: span.end });
+    }
+
+    return merged;
+}
+
 function colorLine(line: string, spans: readonly Span[], prefix: string): string {
     if (!prefix || spans.length === 0) return line;
 
+    const merged = mergeSpans(spans);
     let result = "";
     let offset = 0;
     let plain = 0;
+    let spanIndex = 0;
     let foreground = "\x1b[39m";
     let active = false;
     const writeText = (text: string): void => {
-        for (let i = 0; i < text.length; i++) {
-            const highlighted = spans.some((span) => plain >= span.start && plain < span.end);
+        let index = 0;
+        while (index < text.length) {
+            let span = merged.at(spanIndex);
+            while (span !== undefined && span.end <= plain) {
+                spanIndex += 1;
+                span = merged.at(spanIndex);
+            }
+
+            let highlighted = false;
+            let runEnd = Number.POSITIVE_INFINITY;
+            if (span !== undefined) {
+                highlighted = span.start <= plain;
+                runEnd = span.start;
+                if (highlighted) runEnd = span.end;
+            }
+
             if (highlighted !== active) {
                 if (highlighted) result += prefix;
                 else result += foreground;
@@ -74,8 +104,10 @@ function colorLine(line: string, spans: readonly Span[], prefix: string): string
                 active = highlighted;
             }
 
-            result += text[i];
-            plain++;
+            const length = Math.min(text.length - index, runEnd - plain);
+            result += text.slice(index, index + length);
+            index += length;
+            plain += length;
         }
     };
 
@@ -144,14 +176,16 @@ function mentionSpans(text: string, sources: readonly ChainDefinition[]): Span[]
         });
 }
 
-export function colorUserMessageLines(
-    text: string,
+function logicalUserText(text: string): string {
+    return text.replace(/\t/g, "   ");
+}
+
+function colorLogicalLines(
+    logicalText: string,
     lines: readonly string[],
-    sources: readonly ChainDefinition[],
+    spans: readonly Span[],
     prefix: string,
 ): string[] {
-    const logicalText = text.replace(/\t/g, "   ");
-    const spans = mentionSpans(logicalText, sources);
     if (!spans.length || !prefix) return [...lines];
 
     let searchStart = 0;
@@ -187,6 +221,16 @@ export function colorUserMessageLines(
     });
 }
 
+export function colorUserMessageLines(
+    text: string,
+    lines: readonly string[],
+    sources: readonly ChainDefinition[],
+    prefix: string,
+): string[] {
+    const logicalText = logicalUserText(text);
+    return colorLogicalLines(logicalText, lines, mentionSpans(logicalText, sources), prefix);
+}
+
 // OSC markers are rendered only in a separate component, never emitted to the terminal.
 const MARKER_PREFIX = "\x1b]777;pi-mention-";
 const MARKER = /^\x1b\]777;pi-mention-(\d+)-(start|end)\x07$/;
@@ -206,6 +250,7 @@ function probeConfig(component: UserMessageComponent): Static<typeof probeConfig
     const fields = { markdownTheme, outputPad, markdownTransformers };
     if (messageId !== undefined) Object.assign(fields, { messageId });
     if (timestamp !== undefined) Object.assign(fields, { timestamp });
+
     if (!Value.Check(probeConfigSchema, fields)) {
         throw new Error("Pi user message Markdown render configuration is unavailable or invalid");
     }
@@ -333,11 +378,98 @@ function colorMarkdownMentions(
     });
 }
 
+function mayContainMention(text: string, sources: readonly ChainDefinition[]): boolean {
+    if (sources.some((source) => text.includes(source.trigger))) return true;
+    if (!text.includes("\t")) return false;
+
+    const logicalText = logicalUserText(text);
+    return sources.some((source) => logicalText.includes(source.trigger));
+}
+
+function isString(value: unknown): value is string {
+    return typeof value === "string";
+}
+
+// Pi reuses its rendered lines until its own inputs change; the remaining entries catch in-place
+// source, theme and transformer mutations that Pi's line cache does not observe.
+function renderCacheKey(
+    component: UserMessageComponent,
+    lines: readonly string[],
+    text: string,
+    width: number,
+    prefix: string,
+    sources: readonly ChainDefinition[],
+): unknown[] {
+    const key: unknown[] = [lines, text, width, prefix, sources.length];
+    for (const source of sources) key.push(source, source.id, source.trigger, source.separator);
+
+    for (const field of ["outputPad", "messageId", "timestamp"]) {
+        const value: unknown = Object.getOwnPropertyDescriptor(component, field)?.value;
+        key.push(value);
+    }
+
+    const markdownTheme: unknown = Object.getOwnPropertyDescriptor(
+        component,
+        "markdownTheme",
+    )?.value;
+    const themeEntries: [string, unknown][] = Object.entries(markdownTheme ?? {});
+    key.push(markdownTheme, themeEntries.length);
+
+    for (const entry of themeEntries) key.push(...entry);
+
+    const markdownTransformers: unknown = Object.getOwnPropertyDescriptor(
+        component,
+        "markdownTransformers",
+    )?.value;
+    const transformers: unknown[] = Object.values(markdownTransformers ?? {});
+    key.push(markdownTransformers, transformers.length, ...transformers);
+
+    return key;
+}
+
+function sameKey(left: readonly unknown[], right: readonly unknown[]): boolean {
+    return (
+        left.length === right.length && left.every((value, index) => Object.is(value, right[index]))
+    );
+}
+
 export function installUserMentionRendering(
     sources: readonly ChainDefinition[],
     getPrefix: () => string,
 ): { dispose(): void } {
     const cache = new WeakMap<UserMessageComponent, { key: unknown[]; lines: string[] }>();
+
+    const colorMentions = (
+        component: UserMessageComponent,
+        text: string,
+        lines: readonly string[],
+        width: number,
+        prefix: string,
+        render: (this: UserMessageComponent, width: number) => readonly string[],
+    ): readonly string[] => {
+        const spans = mentionSpans(text, sources);
+        let logicalText = text;
+        let logicalSpans = spans;
+
+        if (text.includes("\t")) {
+            logicalText = logicalUserText(text);
+            logicalSpans = mentionSpans(logicalText, sources);
+        }
+
+        const direct = colorLogicalLines(logicalText, lines, logicalSpans, prefix);
+        if (direct.some((line, index) => line !== lines[index])) return direct;
+        if (!spans.length || text.includes(MARKER_PREFIX)) return lines;
+
+        return colorMarkdownMentions(
+            probeConfig(component),
+            text,
+            lines,
+            width,
+            spans,
+            prefix,
+            render,
+        );
+    };
 
     return installLinkedRenderPatch(
         UserMessageComponent.prototype,
@@ -348,68 +480,17 @@ export function installUserMentionRendering(
                 if (descriptor === undefined || !Object.hasOwn(descriptor, "value")) return lines;
 
                 const text: unknown = descriptor.value;
-                if (!Value.Check(Type.String(), text)) return lines;
+                if (!isString(text) || !mayContainMention(text, sources)) return lines;
 
                 const prefix = getPrefix();
-                const direct = colorUserMessageLines(text, lines, sources, prefix);
-                if (direct.some((line, index) => line !== lines[index])) return direct;
+                if (!prefix) return lines;
 
-                const spans = mentionSpans(text, sources);
-                if (!prefix || !spans.length || text.includes(MARKER_PREFIX)) return lines;
-
-                const fields = probeConfig(this);
-
-                const key: unknown[] = [
-                    text,
-                    width,
-                    prefix,
-                    JSON.stringify(spans),
-                    JSON.stringify(lines),
-                    fields.outputPad,
-                    fields.messageId,
-                    fields.timestamp,
-                    fields.markdownTheme,
-                    fields.markdownTheme.heading,
-                    fields.markdownTheme.link,
-                    fields.markdownTheme.linkUrl,
-                    fields.markdownTheme.code,
-                    fields.markdownTheme.codeBlock,
-                    fields.markdownTheme.codeBlockBorder,
-                    fields.markdownTheme.quote,
-                    fields.markdownTheme.quoteBorder,
-                    fields.markdownTheme.hr,
-                    fields.markdownTheme.listBullet,
-                    fields.markdownTheme.bold,
-                    fields.markdownTheme.italic,
-                    fields.markdownTheme.strikethrough,
-                    fields.markdownTheme.underline,
-                    fields.markdownTheme.highlightCode,
-                    fields.markdownTheme.codeBlockIndent,
-                    fields.markdownTransformers,
-                    ...Object.entries(fields.markdownTheme)
-                        .sort(([a], [b]) => a.localeCompare(b))
-                        .flat(),
-                    ...fields.markdownTransformers,
-                ];
-
+                const key = renderCacheKey(this, lines, text, width, prefix, sources);
                 const previous = cache.get(this);
-                if (
-                    previous &&
-                    previous.key.length === key.length &&
-                    previous.key.every((value, index) => Object.is(value, key[index]))
-                ) {
+                if (previous !== undefined && sameKey(previous.key, key))
                     return [...previous.lines];
-                }
 
-                const colored = colorMarkdownMentions(
-                    fields,
-                    text,
-                    lines,
-                    width,
-                    spans,
-                    prefix,
-                    predecessor,
-                );
+                const colored = colorMentions(this, text, lines, width, prefix, predecessor);
                 cache.set(this, { key, lines: [...colored] });
 
                 return colored;

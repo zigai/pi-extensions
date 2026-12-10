@@ -65,6 +65,8 @@ export default function (pi: MentionSkillExtensionApi): void {
                 completionSuffix: settings.completionSuffix,
                 initialSuggestions: settings.initialSuggestions,
                 expansionPolicy: "selected-or-resolved",
+                cache: true,
+                cacheTtlMs: 5_000,
             };
         },
         provider(ctx) {

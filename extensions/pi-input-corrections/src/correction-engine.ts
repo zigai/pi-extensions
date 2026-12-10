@@ -15,10 +15,26 @@ export type CorrectionEngine = {
 
 type Range = { start: number; end: number };
 
-type CompiledRule = { pattern: RegExp; replacement: string } & (
-    | { kind: "literal" | "word"; find: string }
-    | { kind: "regex" }
-);
+type LiteralRule = {
+    kind: "literal" | "word";
+    find: string;
+    replacement: string;
+    startsWithLowSurrogate: boolean;
+    endsWithHighSurrogate: boolean;
+};
+
+type RegexRule = { kind: "regex"; pattern: RegExp; replacement: string };
+type CompiledRule = LiteralRule | RegexRule;
+
+const WORD = /[\p{L}\p{N}\p{M}_]+/gu;
+
+function isHighSurrogate(code: number): boolean {
+    return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+    return code >= 0xdc00 && code <= 0xdfff;
+}
 
 function wordAfter(text: string, index: number): boolean {
     return /^[\p{L}\p{N}\p{M}_]/u.test(text.slice(index, index + 2));
@@ -208,10 +224,11 @@ function compileRule(rule: CorrectionRule): CompiledRule | undefined {
         if (kind === "word" && !/^[\p{L}\p{N}\p{M}_]+$/u.test(rule.find)) return undefined;
 
         return {
-            pattern: new RegExp(rule.find.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "gu"),
-            replacement: rule.replacement,
             kind,
             find: rule.find,
+            replacement: rule.replacement,
+            startsWithLowSurrogate: isLowSurrogate(rule.find.charCodeAt(0)),
+            endsWithHighSurrogate: isHighSurrogate(rule.find.charCodeAt(rule.find.length - 1)),
         };
     }
 
@@ -230,19 +247,116 @@ function compileRule(rule: CorrectionRule): CompiledRule | undefined {
     }
 }
 
+// Literal matching keeps the Unicode-mode semantics of the former escaped RegExp:
+// a match never starts or ends inside a surrogate pair.
+function splitsSurrogatePair(text: string, rule: LiteralRule, start: number, end: number): boolean {
+    return (
+        (rule.startsWithLowSurrogate && isHighSurrogate(text.charCodeAt(start - 1))) ||
+        (rule.endsWithHighSurrogate && isLowSurrogate(text.charCodeAt(end)))
+    );
+}
+
+function replaceLiteral(
+    text: string,
+    rule: LiteralRule,
+    protect: () => Range[],
+): string | undefined {
+    const { find, replacement } = rule;
+    let output = "";
+    let copied = 0;
+    let length = text.length;
+    let index = text.indexOf(find);
+
+    while (index !== -1) {
+        const end = index + find.length;
+        if (splitsSurrogatePair(text, rule, index, end)) {
+            index = text.indexOf(find, index + 1);
+            continue;
+        }
+
+        const bounded = rule.kind !== "word" || (!wordBefore(text, index) && !wordAfter(text, end));
+        if (bounded && !overlaps(protect(), index, end)) {
+            length += replacement.length - find.length;
+            if (length > MAX_OUTPUT_LENGTH) return undefined;
+
+            output += text.slice(copied, index) + replacement;
+            copied = end;
+        }
+
+        index = text.indexOf(find, end);
+    }
+
+    if (copied === 0) return text;
+    return output + text.slice(copied);
+}
+
+function replaceRegex(text: string, rule: RegexRule, protect: () => Range[]): string | undefined {
+    rule.pattern.lastIndex = 0;
+
+    const budget = { length: text.length, overflow: false };
+    const next = text.replace(rule.pattern, (match: string, offset: number) => {
+        if (
+            budget.overflow ||
+            match.length === 0 ||
+            overlaps(protect(), offset, offset + match.length)
+        )
+            return match;
+
+        budget.length += rule.replacement.length - match.length;
+        if (budget.length > MAX_OUTPUT_LENGTH) {
+            budget.overflow = true;
+            return match;
+        }
+
+        return rule.replacement;
+    });
+
+    if (budget.overflow) return undefined;
+    return next;
+}
+
 /** Pure reusable engine. Invalid rules are skipped, with value-free diagnostics by rule position. */
 export function createCorrectionEngine(settings: InputCorrectionsSettings): CorrectionEngine {
     const diagnostics: string[] = [];
     const rules: CompiledRule[] = [];
+    const ordinaryRules: number[] = [];
+    const wordRules = new Map<string, number[]>();
+
     for (const [index, rule] of settings.rules.entries()) {
         if (rule.enabled === false) continue;
 
         const compiled = compileRule(rule);
-        if (compiled === undefined)
+        if (compiled === undefined) {
             diagnostics.push(
                 `Rule ${index + 1} is invalid or outside the safe pattern subset; skipped.`,
             );
-        else rules.push(compiled);
+            continue;
+        }
+
+        const position = rules.push(compiled) - 1;
+        if (compiled.kind !== "word") ordinaryRules.push(position);
+        else {
+            const positions = wordRules.get(compiled.find);
+            if (positions === undefined) wordRules.set(compiled.find, [position]);
+            else positions.push(position);
+        }
+    }
+
+    // A word rule can only match a whole word of the text, so absent words skip their rules.
+    function pendingRules(text: string, after: number): readonly number[] {
+        const pending = ordinaryRules.filter((position) => position > after);
+        const seen = new Set<string>();
+        for (const [word] of text.matchAll(WORD)) {
+            if (seen.has(word)) continue;
+
+            seen.add(word);
+
+            for (const position of wordRules.get(word) ?? []) {
+                if (position > after) pending.push(position);
+            }
+        }
+
+        return pending.sort((left, right) => left - right);
     }
 
     return {
@@ -264,7 +378,22 @@ export function createCorrectionEngine(settings: InputCorrectionsSettings): Corr
                 }
             }
 
-            for (const rule of rules) {
+            // Most rules do not match. Parse protected spans only for a viable match,
+            // then share them with later rules while the text remains byte-identical.
+            const protect = (): Range[] => {
+                ranges ??= protectedRanges(result);
+                return ranges;
+            };
+
+            let pending: readonly number[] = ordinaryRules;
+            if (wordRules.size > 0) pending = pendingRules(result, -1);
+
+            let cursor = 0;
+            while (cursor < pending.length) {
+                const position = pending[cursor];
+                const rule = rules[position];
+                cursor += 1;
+
                 if (result.length > MAX_INPUT_LENGTH) break;
 
                 // Classification is valid until a preceding rule actually changes the text.
@@ -274,41 +403,26 @@ export function createCorrectionEngine(settings: InputCorrectionsSettings): Corr
                     checkedProse = result;
                 }
 
-                if (rule.kind === "regex" && result.length > MAX_REGEX_INPUT_LENGTH) continue;
-                if (rule.kind !== "regex" && !result.includes(rule.find)) continue;
+                let next: string | undefined;
+                if (rule.kind === "regex") {
+                    if (result.length > MAX_REGEX_INPUT_LENGTH) continue;
 
-                rule.pattern.lastIndex = 0;
+                    next = replaceRegex(result, rule, protect);
+                } else {
+                    next = replaceLiteral(result, rule, protect);
+                }
 
-                const budget = { length: result.length, overflow: false };
-                const next = result.replace(rule.pattern, (match: string, offset: number) => {
-                    if (
-                        budget.overflow ||
-                        match.length === 0 ||
-                        (rule.kind === "word" &&
-                            (wordBefore(result, offset) ||
-                                wordAfter(result, offset + match.length)))
-                    )
-                        return match;
-
-                    // Most rules do not match. Parse protected spans only for a viable match,
-                    // then share them with later rules while the text remains byte-identical.
-                    ranges ??= protectedRanges(result);
-                    if (overlaps(ranges, offset, offset + match.length)) return match;
-
-                    budget.length += rule.replacement.length - match.length;
-                    if (budget.length > MAX_OUTPUT_LENGTH) {
-                        budget.overflow = true;
-                        return match;
-                    }
-
-                    return rule.replacement;
-                });
-
-                if (budget.overflow) return text;
+                if (next === undefined) return text;
 
                 if (next !== result) {
                     result = next;
                     ranges = undefined;
+
+                    // Changed text can contain words that later word rules must now see.
+                    if (wordRules.size > 0) {
+                        pending = pendingRules(result, position);
+                        cursor = 0;
+                    }
                 }
             }
 

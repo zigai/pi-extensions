@@ -7,6 +7,7 @@ import { getAliasForModel, type ModelAliasSettings, type ModelLike } from "./mod
 import { applyProviderDisplayNames, getProviderAlias } from "./provider-aliasing.ts";
 import {
     formatProviderRows,
+    measureModelWidth,
     setSearchCounter,
     visibleRows,
     type ListContainer,
@@ -87,8 +88,19 @@ function isModelSelectorItem(value: unknown): value is ModelSelectorItem {
     );
 }
 
+const validatedItemLists = new WeakSet();
+
+function isValidatedItemList(value: unknown): value is ModelSelectorItem[] {
+    return typeof value === "object" && value !== null && validatedItemLists.has(value);
+}
+
 function isModelSelectorItems(value: unknown): value is ModelSelectorItem[] {
-    return Array.isArray(value) && value.every(isModelSelectorItem);
+    if (isValidatedItemList(value)) return true;
+    if (!Array.isArray(value) || !value.every(isModelSelectorItem)) return false;
+
+    validatedItemLists.add(value);
+
+    return true;
 }
 
 function isModelSelectorInstance(
@@ -200,20 +212,48 @@ function getSearchItems(
     return { items: searchItems, originals };
 }
 
-function formatModelSelectorList(target: ModelSelectorPatchTarget, state: SelectorPolicy): void {
+type ModelWidthCache = { readonly settings: ModelAliasSettings; readonly width: number };
+
+const modelWidthByItems = new WeakMap<readonly ModelSelectorItem[], ModelWidthCache>();
+
+function toProviderRows(
+    items: readonly ModelSelectorItem[],
+    settings: ModelAliasSettings,
+): ProviderRow[] {
+    return items.map((item) => ({
+        modelText: getModelDisplayId(item.model, settings),
+        providerText: item.provider,
+    }));
+}
+
+function stableModelWidth(
+    items: readonly ModelSelectorItem[],
+    settings: ModelAliasSettings,
+): number {
+    const cached = modelWidthByItems.get(items);
+    if (cached?.settings === settings) return cached.width;
+
+    const width = measureModelWidth(toProviderRows(items, settings));
+    modelWidthByItems.set(items, { settings, width });
+
+    return width;
+}
+
+function formatModelSelectorList(
+    target: ModelSelectorPatchTarget,
+    items: readonly ModelSelectorItem[],
+    settings: ModelAliasSettings,
+): void {
     const container = target.listContainer;
     if (container === undefined) return;
 
-    const settings = getSettings(target, state);
-    const toRows = (items: readonly ModelSelectorItem[]): ProviderRow[] =>
-        items.map((item) => ({
-            modelText: getModelDisplayId(item.model, settings),
-            providerText: item.provider,
-        }));
-    const rows = toRows(visibleRows(target.filteredModels, target.selectedIndex, 10));
-    let widthRows = rows;
-    if (settings.stableProviderColumn) widthRows = toRows(target.filteredModels);
-    setSearchCounter(target.searchInput, formatProviderRows(container, rows, widthRows));
+    const rows = toProviderRows(visibleRows(items, target.selectedIndex, 10), settings);
+    let modelWidth = measureModelWidth(rows);
+    if (settings.stableProviderColumn && items.length > 0) {
+        modelWidth = stableModelWidth(items, settings);
+    }
+
+    setSearchCounter(target.searchInput, formatProviderRows(container, rows, modelWidth));
 }
 
 export function installModelSelectorProviderPatch(
@@ -282,12 +322,14 @@ export function installModelSelectorProviderPatch(
 
             try {
                 predecessor.call(this);
-                formatModelSelectorList(this, patchState.state);
             } finally {
                 this.filteredModels = this.filteredModels.map(
                     (item) => originals.get(item) ?? item,
                 );
             }
+
+            // Format in the predecessor's final order: other patches may re-sort the list.
+            formatModelSelectorList(this, this.filteredModels, settings);
         };
     });
 

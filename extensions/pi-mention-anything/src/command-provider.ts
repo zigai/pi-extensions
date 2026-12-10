@@ -3,8 +3,8 @@ import { Type, type StaticParse, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 
 import {
-    discoveryResponseSchema,
-    resolutionSchema,
+    parseOwnedDiscoveryResponse,
+    parseOwnedResolution,
     type Candidate,
     type DiscoveryResponse,
     type Provider,
@@ -75,7 +75,7 @@ const commandDiscoveryResponseSchema = Type.Object(
     {
         version: Type.Literal(COMMAND_PROVIDER_PROTOCOL_VERSION),
         method: Type.Literal("discover"),
-        result: discoveryResponseSchema,
+        result: Type.Unknown(),
     },
     { additionalProperties: false },
 );
@@ -84,7 +84,7 @@ const commandResolveResponseSchema = Type.Object(
     {
         version: Type.Literal(COMMAND_PROVIDER_PROTOCOL_VERSION),
         method: Type.Literal("resolve"),
-        result: resolutionSchema,
+        result: Type.Unknown(),
     },
     { additionalProperties: false },
 );
@@ -273,7 +273,12 @@ export function createCommandProvider(options: CommandProviderOptions): Provider
                 },
                 request.signal,
             );
-            return response.result;
+
+            try {
+                return parseOwnedDiscoveryResponse(response.result);
+            } catch {
+                throw new Error(INVALID_PROTOCOL_RESPONSE);
+            }
         },
         async resolve(request) {
             const commandRequest: CommandResolveRequestV1 = {
@@ -290,7 +295,12 @@ export function createCommandProvider(options: CommandProviderOptions): Provider
                 { schema: commandResolveResponseSchema, invalidMessage: INVALID_PROTOCOL_RESPONSE },
                 request.signal,
             );
-            return response.result;
+
+            try {
+                return parseOwnedResolution(response.result);
+            } catch {
+                throw new Error(INVALID_PROTOCOL_RESPONSE);
+            }
         },
     };
 }

@@ -4,7 +4,7 @@ import {
     loadPiExtensionSettings,
 } from "@zigai/pi-extension-settings/pi";
 
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 
 import { Type, type Static } from "typebox";
 
@@ -150,17 +150,10 @@ export function getProjectConfigPath(cwd: string): string {
 
 function settingsMtime(path: string): number {
     try {
-        return statSync(path).mtimeMs;
+        return statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? -1;
     } catch {
         return -1;
     }
-}
-
-function settingsSignature(globalPath: string, projectPath?: string): string {
-    let projectMtime = "untrusted";
-    if (projectPath !== undefined) projectMtime = String(settingsMtime(projectPath));
-
-    return `${settingsMtime(globalPath)}:${projectMtime}`;
 }
 
 export function loadModelAliasSettings(
@@ -169,15 +162,20 @@ export function loadModelAliasSettings(
     const cwd = state.configCwd ?? process.cwd();
     const globalConfigPath = getGlobalConfigPath();
     const projectConfigPath = getProjectConfigPath(cwd);
-    const useProjectConfig = state.projectTrusted === true && existsSync(projectConfigPath);
+    const globalMtime = settingsMtime(globalConfigPath);
+    let projectMtime = -1;
+    if (state.projectTrusted === true) projectMtime = settingsMtime(projectConfigPath);
+
     let configPath = globalConfigPath;
-    let watchedProjectPath: string | undefined;
-    if (useProjectConfig) {
+    let configMtime = globalMtime;
+    let projectSignature = "untrusted";
+    if (projectMtime !== -1) {
         configPath = projectConfigPath;
-        watchedProjectPath = projectConfigPath;
+        configMtime = projectMtime;
+        projectSignature = String(projectMtime);
     }
 
-    const cacheSignature = settingsSignature(globalConfigPath, watchedProjectPath);
+    const cacheSignature = `${globalMtime}:${projectSignature}`;
     if (state.configCache !== undefined && state.configCacheSignature === cacheSignature) {
         return state.configCache;
     }
@@ -192,7 +190,7 @@ export function loadModelAliasSettings(
             },
         },
     );
-    const mtimeMs = settingsMtime(configPath);
+    const mtimeMs = configMtime;
 
     try {
         const normalized = decodeModelAliasSettings(loadedLayers.settings);

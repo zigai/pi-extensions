@@ -53,18 +53,6 @@ const storedSessionNamingStateParser = {
         storedSessionNamingStateCandidateSchema,
     ),
 };
-const bigintSchema = Type.BigInt();
-const primitiveValueSchema = Type.Union([
-    Type.Null(),
-    Type.Boolean(),
-    Type.Number(),
-    Type.String(),
-]);
-
-const referenceValueSchema = Type.Union([
-    Type.Array(Type.Unknown()),
-    Type.Object({}, { additionalProperties: true }),
-]);
 
 export type SessionMetrics = {
     readonly messages: number;
@@ -213,6 +201,33 @@ export function measureSession(entries: readonly SessionEntry[]): SessionMetrics
     return metrics;
 }
 
+export type PendingNamingPhase = NamingRequest & {
+    readonly threshold: number;
+};
+
+export function getPendingNamingPhase(
+    settings: ExtensionSettings,
+    state: SessionNamingState,
+): PendingNamingPhase | undefined {
+    if (!state.initialNameSet) {
+        if (!settings.initialNaming.enabled) return undefined;
+
+        return {
+            phase: "initial",
+            trigger: settings.initialNaming.trigger,
+            threshold: settings.initialNaming.threshold,
+        };
+    }
+
+    if (!settings.refreshNaming.enabled) return undefined;
+
+    return {
+        phase: "refresh",
+        trigger: settings.refreshNaming.trigger,
+        threshold: settings.refreshNaming.threshold,
+    };
+}
+
 export function getNamingRequest(
     settings: ExtensionSettings,
     state: SessionNamingState,
@@ -309,13 +324,36 @@ function truncatePromptContext(text: string, maxCharacters: number): string {
     return `${text.slice(0, headLength)}${marker}${text.slice(-tailLength)}`;
 }
 
+function isPromptBigInt(value: unknown): value is bigint {
+    return typeof value === "bigint";
+}
+
+function isPromptReference(value: unknown): value is object {
+    return typeof value === "object" && value !== null;
+}
+
+function isPromptPrimitive(value: unknown): value is null | boolean | number | string {
+    return (
+        value === null ||
+        typeof value === "boolean" ||
+        typeof value === "number" ||
+        typeof value === "string"
+    );
+}
+
+function isTextContent(
+    content: string | readonly (TextContent | ImageContent | ThinkingContent | ToolCall)[],
+): content is string {
+    return typeof content === "string";
+}
+
 function stringifyPromptValue(value: ToolCall["arguments"]): string {
     const seen = new WeakSet();
 
     try {
         return (
             JSON.stringify(value, (_key, nestedValue) => {
-                if (Value.Check(bigintSchema, nestedValue)) {
+                if (isPromptBigInt(nestedValue)) {
                     return nestedValue.toString();
                 }
 
@@ -327,7 +365,7 @@ function stringifyPromptValue(value: ToolCall["arguments"]): string {
                     return null;
                 }
 
-                if (Value.Check(referenceValueSchema, nestedValue)) {
+                if (isPromptReference(nestedValue)) {
                     if (seen.has(nestedValue)) {
                         return "[circular]";
                     }
@@ -337,7 +375,7 @@ function stringifyPromptValue(value: ToolCall["arguments"]): string {
                     return nestedValue;
                 }
 
-                if (Value.Check(primitiveValueSchema, nestedValue)) {
+                if (isPromptPrimitive(nestedValue)) {
                     return nestedValue;
                 }
 
@@ -505,7 +543,7 @@ function renderContent(
     content: string | readonly (TextContent | ImageContent | ThinkingContent | ToolCall)[],
     scope: ConversationScope,
 ): string {
-    if (Value.Check(Type.String(), content)) {
+    if (isTextContent(content)) {
         return content.trim();
     }
 
