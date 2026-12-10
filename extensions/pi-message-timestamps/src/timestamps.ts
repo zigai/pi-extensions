@@ -3,6 +3,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { installLinkedMethodPatch } from "@zigai/pi-extension-internals";
 import { Type, type StaticDecode } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { formatTimestamp, type TimestampFormat } from "./format.ts";
 import {
@@ -52,6 +53,9 @@ const assistantEventSchema = Type.Object({
     message: Type.Object({ role: Type.Literal("assistant") }),
 });
 
+// Host events arrive for every stream delta; a compiled check rejects them at the type field.
+const assistantEvents = Compile(assistantEventSchema);
+
 const detailSchema = Type.Object({
     model: Type.Optional(Type.String()),
     thinkingLevel: Type.Optional(Type.String()),
@@ -98,6 +102,18 @@ function isHost(value: unknown): value is Host {
 type Component = StaticDecode<typeof componentSchema>;
 type Moment = number | string;
 
+type RenderCache = {
+    readonly width: number;
+    readonly label: string;
+    readonly pending: boolean;
+    readonly style: string;
+    readonly details: string[];
+    readonly source: string[];
+    readonly wrapped: string[] | undefined;
+    readonly lines: string[];
+    readonly hit: TimestampHit | undefined;
+};
+
 const markerKey = Symbol.for("zigai.pi-message-timestamps.host-patches");
 
 export class Timestamps {
@@ -117,6 +133,7 @@ export class Timestamps {
 
     private readonly completions = new WeakMap<object, number>();
     private readonly history = new WeakMap<object, string>();
+    private readonly turnStarts = new WeakMap<object, number | undefined>();
     private readonly prototype: StaticDecode<typeof prototypeSchema>;
     private host: Host | undefined;
     private timer: ReturnType<typeof setInterval> | undefined;
@@ -147,8 +164,7 @@ export class Timestamps {
             throw new Error("Message timestamps already active");
 
         try {
-            for (const entry of ctx.sessionManager.getBranch())
-                if (entry.type === "message") this.history.set(entry.message, entry.timestamp);
+            this.indexBranch();
 
             const matchHost = this.matchHost.bind(this);
             const timestampFor = this.timestampFor.bind(this);
@@ -195,7 +211,7 @@ export class Timestamps {
                     "handleEvent",
                     (previous) =>
                         async function (event) {
-                            if (!Value.Check(assistantEventSchema, event)) {
+                            if (!assistantEvents.Check(event)) {
                                 await previous.call(this, event);
                                 return;
                             }
@@ -212,7 +228,7 @@ export class Timestamps {
 
                             await previous.call(this, event);
 
-                            if (!host || !Value.Check(assistantEventSchema, event)) return;
+                            if (!host || !assistantEvents.Check(event)) return;
 
                             if (!isHost(host)) {
                                 warnHost();
@@ -294,22 +310,32 @@ export class Timestamps {
         if (known !== undefined) return known;
 
         // Tree navigation can expose entries outside the branch captured at startup.
-        for (const entry of this.ctx.sessionManager.getBranch()) {
-            if (entry.type === "message") this.history.set(entry.message, entry.timestamp);
-        }
+        this.indexBranch();
 
         return this.history.get(message);
     }
 
-    private turnStart(message: MessageDetails): number | undefined {
+    private indexBranch(): number | undefined {
         let start: number | undefined;
         for (const entry of this.ctx.sessionManager.getBranch()) {
             if (entry.type !== "message") continue;
-            if (entry.message === message) return start;
+
+            this.history.set(entry.message, entry.timestamp);
+            this.turnStarts.set(entry.message, start);
+
             if (entry.message.role === "user") start = entry.message.timestamp;
         }
 
         return start;
+    }
+
+    private turnStart(message: MessageDetails): number | undefined {
+        if (this.turnStarts.has(message)) return this.turnStarts.get(message);
+
+        const latest = this.indexBranch();
+
+        if (this.turnStarts.has(message)) return this.turnStarts.get(message);
+        return latest;
     }
 
     private details(message: MessageDetails | undefined, completed: Moment | undefined): string[] {
@@ -389,6 +415,24 @@ export class Timestamps {
         const style = (text: string) => this.ctx.ui.theme.fg("dim", text);
         let hit: TimestampHit | undefined;
         let assistantLayout: { width: number; contentWidth: number } | undefined;
+        let cache: RenderCache | undefined;
+        const cachedLayout = (
+            width: number,
+            label: string,
+            pending: boolean,
+            styleKey: string,
+        ): RenderCache | undefined => {
+            if (
+                cache?.width !== width ||
+                cache.label !== label ||
+                cache.pending !== pending ||
+                cache.style !== styleKey
+            )
+                return undefined;
+
+            return cache;
+        };
+
         const currentFormat = () => this.format;
         const isDisposed = () => this.disposed;
         const cycle = () => this.cycle();
@@ -445,6 +489,13 @@ export class Timestamps {
                             }
 
                             const label = formatTimestamp(row.timestamp, currentFormat());
+                            const styleKey = style("x");
+                            const cached = cachedLayout(width, label, false, styleKey);
+                            if (cached?.details === row.details && cached.source === lines) {
+                                hit = cached.hit;
+                                return cached.lines;
+                            }
+
                             let placed: TimestampRender;
                             if (placement === "below")
                                 placed = renderTimestampBelow(
@@ -456,6 +507,17 @@ export class Timestamps {
                                 );
                             else placed = renderTimestampAtEnd(lines, width, label, style);
 
+                            cache = {
+                                width,
+                                label,
+                                pending: false,
+                                style: styleKey,
+                                details: row.details,
+                                source: lines,
+                                wrapped: undefined,
+                                lines: placed.lines,
+                                hit: placed.hit,
+                            };
                             hit = placed.hit;
                             return placed.lines;
                         }
@@ -472,7 +534,31 @@ export class Timestamps {
                             assistantLayout = { width, contentWidth: layoutWidth };
                         }
 
-                        let lines = previous.call(this, layoutWidth);
+                        const pending = row.timestamp === undefined;
+                        let styleKey = style("x");
+                        if (role === "user") styleKey += background(" ");
+
+                        const cached = cachedLayout(width, label, pending, styleKey);
+
+                        // A user label that needed the narrower layout keeps rendering at that
+                        // width first, so the message is not re-laid out at two widths per frame.
+                        let wrapped: string[] | undefined;
+                        if (cached?.wrapped !== undefined) {
+                            wrapped = previous.call(this, contentWidth);
+                            if (wrapped === cached.wrapped) {
+                                hit = cached.hit;
+                                return cached.lines;
+                            }
+                        }
+
+                        const source = previous.call(this, layoutWidth);
+                        if (cached?.wrapped === undefined && cached?.source === source) {
+                            hit = cached.hit;
+                            return cached.lines;
+                        }
+
+                        let lines = source;
+
                         if (layoutWidth < width) {
                             lines = lines.map((line) => {
                                 if (!isDivider(line, layoutWidth)) return line;
@@ -484,35 +570,43 @@ export class Timestamps {
                             });
                         }
 
-                        if (row.timestamp === undefined) {
-                            hit = undefined;
-                            return lines;
+                        let rendered: TimestampRender = { lines };
+                        let wrappedSource: string[] | undefined;
+                        if (!pending) {
+                            rendered = renderTimestamp(lines, width, label, style);
+                            if (role === "user" && !rendered.hit && contentWidth > 0) {
+                                wrappedSource = wrapped ?? previous.call(this, contentWidth);
+
+                                const padded = wrappedSource.map((line, index) => {
+                                    let restored = line;
+                                    const original = lines.at(index);
+                                    if (
+                                        original !== undefined &&
+                                        isDivider(original, width) &&
+                                        isDivider(line, contentWidth)
+                                    )
+                                        restored = original;
+
+                                    const padding = Math.max(0, width - visibleWidth(restored));
+                                    return restored + background(" ".repeat(padding));
+                                });
+
+                                rendered = renderTimestamp(padded, width, label, style);
+                                if (!rendered.hit) rendered = { lines };
+                            }
                         }
 
-                        let rendered = renderTimestamp(lines, width, label, style);
-                        if (role === "user" && !rendered.hit && contentWidth > 0) {
-                            let wrapped = previous.call(this, contentWidth);
-
-                            wrapped = wrapped.map((line, index) => {
-                                const original = lines.at(index);
-                                if (
-                                    original !== undefined &&
-                                    isDivider(original, width) &&
-                                    isDivider(line, contentWidth)
-                                )
-                                    return original;
-
-                                return line;
-                            });
-                            wrapped = wrapped.map((line) => {
-                                const padding = Math.max(0, width - visibleWidth(line));
-                                return line + background(" ".repeat(padding));
-                            });
-
-                            rendered = renderTimestamp(wrapped, width, label, style);
-                            if (!rendered.hit) rendered = { lines: previous.call(this, width) };
-                        }
-
+                        cache = {
+                            width,
+                            label,
+                            pending,
+                            style: styleKey,
+                            details: row.details,
+                            source,
+                            wrapped: wrappedSource,
+                            lines: rendered.lines,
+                            hit: rendered.hit,
+                        };
                         hit = rendered.hit;
                         return rendered.lines;
                     },

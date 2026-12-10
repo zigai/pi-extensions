@@ -163,10 +163,13 @@ function buildSideVariants(
     config: FooterConfig,
     theme: PlainFooterTheme | undefined,
 ): string[] {
-    const items = keys
-        .map((key) => itemsByKey.get(key))
-        .filter((item): item is FooterItem => item !== undefined);
-    if (items.length === 0) {
+    const renderedItems: string[] = [];
+    for (const key of keys) {
+        const item = itemsByKey.get(key);
+        if (item !== undefined) renderedItems.push(renderItem(item, variant, theme));
+    }
+
+    if (renderedItems.length === 0) {
         return [""];
     }
 
@@ -174,9 +177,9 @@ function buildSideVariants(
     const seen = new Set<string>();
 
     if (side === "left") {
-        for (let count = items.length; count >= 1; count--) {
+        for (let count = renderedItems.length; count >= 1; count--) {
             const rendered = joinRenderedItems(
-                items.slice(0, count).map((item) => renderItem(item, variant, theme)),
+                renderedItems.slice(0, count),
                 variant,
                 config,
                 theme,
@@ -187,13 +190,8 @@ function buildSideVariants(
             }
         }
     } else {
-        for (let start = 0; start < items.length; start++) {
-            const rendered = joinRenderedItems(
-                items.slice(start).map((item) => renderItem(item, variant, theme)),
-                variant,
-                config,
-                theme,
-            );
+        for (let start = 0; start < renderedItems.length; start++) {
+            const rendered = joinRenderedItems(renderedItems.slice(start), variant, config, theme);
             if (!seen.has(rendered)) {
                 seen.add(rendered);
                 variants.push(rendered);
@@ -221,18 +219,7 @@ function renderPadding(
     return padding;
 }
 
-function buildFooterItems(
-    ctx: FooterContext,
-    footerData: FooterData,
-    thinkingLevel: string,
-    thinkingStyle: FooterConfig["thinkingStyle"],
-    customSlots: readonly FooterSlotSnapshot[],
-    gitAheadBehindSource: GitAheadBehindSource | undefined,
-): Map<FooterSlotId, FooterItem> {
-    const branch = footerData.getGitBranch();
-    const pathText = collapseHome(ctx.cwd);
-    const providerId = ctx.model?.provider ?? "no-provider";
-    const providerLabel = getProviderDisplayName(ctx, providerId);
+function getModelLabel(ctx: FooterContext): string {
     let modelLabel = ctx.model?.name ?? ctx.model?.id ?? "no-model";
     const route = getFooterRoute(ctx);
     if (route !== undefined) {
@@ -240,61 +227,86 @@ function buildFooterItems(
         if (route.thinkingLevel !== undefined) modelLabel += ` • ${route.thinkingLevel}`;
     }
 
-    const usage = ctx.getContextUsage();
-    const contextText = getContextText(usage, ctx.model?.contextWindow);
-    const mcpText = getMcpText(ctx, footerData);
-    const items = new Map<FooterSlotId, FooterItem>();
-    items.set("path", {
-        key: "path",
-        text: pathText,
-    });
-    items.set("provider", {
-        key: "provider",
-        text: providerLabel,
-    });
-    items.set("model", {
-        key: "model",
-        text: modelLabel,
-    });
+    return modelLabel;
+}
 
-    let thinkingText = thinkingLevel;
-    if (thinkingStyle === "squares") thinkingText = thinkingDisplay(thinkingLevel);
+function getBranchText(
+    footerData: FooterData,
+    gitAheadBehindSource: GitAheadBehindSource | undefined,
+): string | undefined {
+    const branch = footerData.getGitBranch();
+    if (branch === null || branch.length === 0) return undefined;
 
-    items.set("thinking", {
-        key: "thinking",
-        text: thinkingText,
-    });
-    items.set("context", {
-        key: "context",
-        text: contextText,
-    });
-
-    if (branch !== null && branch.length > 0) {
-        const gitAheadBehind = gitAheadBehindSource?.getGitAheadBehind();
-        let branchText = `${BRANCH_ICON} ${branch}`;
-        if (gitAheadBehind !== undefined) {
-            branchText += ` ${formatGitAheadBehind(gitAheadBehind)}`;
-        }
-
-        items.set("branch", {
-            key: "branch",
-            text: branchText,
-        });
+    const gitAheadBehind = gitAheadBehindSource?.getGitAheadBehind();
+    let branchText = `${BRANCH_ICON} ${branch}`;
+    if (gitAheadBehind !== undefined) {
+        branchText += ` ${formatGitAheadBehind(gitAheadBehind)}`;
     }
 
+    return branchText;
+}
+
+function getCostText(ctx: FooterContext): string | undefined {
     const apiSessionCost = ctx.getApiSessionCost?.();
-    if (apiSessionCost !== undefined && apiSessionCost > 0) {
-        items.set("cost", {
-            key: "cost",
-            text: `$${apiSessionCost.toFixed(2)}`,
-        });
-    }
+    if (apiSessionCost === undefined || apiSessionCost <= 0) return undefined;
 
-    if (mcpText !== null && mcpText.length > 0) {
-        items.set("mcp", {
-            key: "mcp",
-            text: mcpText,
-        });
+    return `$${apiSessionCost.toFixed(2)}`;
+}
+
+function getBuiltinSlotText(
+    slotId: FooterSlotId,
+    ctx: FooterContext,
+    footerData: FooterData,
+    thinkingLevel: string,
+    thinkingStyle: FooterConfig["thinkingStyle"],
+    gitAheadBehindSource: GitAheadBehindSource | undefined,
+): string | undefined {
+    switch (slotId) {
+        case "path":
+            return collapseHome(ctx.cwd);
+        case "provider":
+            return getProviderDisplayName(ctx, ctx.model?.provider ?? "no-provider");
+        case "model":
+            return getModelLabel(ctx);
+        case "thinking":
+            if (thinkingStyle === "squares") return thinkingDisplay(thinkingLevel);
+            return thinkingLevel;
+        case "context":
+            return getContextText(ctx.getContextUsage(), ctx.model?.contextWindow);
+        case "branch":
+            return getBranchText(footerData, gitAheadBehindSource);
+        case "cost":
+            return getCostText(ctx);
+        case "mcp": {
+            const mcpText = getMcpText(ctx, footerData);
+            if (mcpText === null || mcpText.length === 0) return undefined;
+            return mcpText;
+        }
+        default:
+            return undefined;
+    }
+}
+
+function buildFooterItems(
+    ctx: FooterContext,
+    footerData: FooterData,
+    slotIds: Iterable<FooterSlotId>,
+    thinkingLevel: string,
+    thinkingStyle: FooterConfig["thinkingStyle"],
+    customSlots: readonly FooterSlotSnapshot[],
+    gitAheadBehindSource: GitAheadBehindSource | undefined,
+): Map<FooterSlotId, FooterItem> {
+    const items = new Map<FooterSlotId, FooterItem>();
+    for (const slotId of slotIds) {
+        const text = getBuiltinSlotText(
+            slotId,
+            ctx,
+            footerData,
+            thinkingLevel,
+            thinkingStyle,
+            gitAheadBehindSource,
+        );
+        if (text !== undefined) items.set(slotId, { key: slotId, text });
     }
 
     for (const slot of customSlots) {
@@ -386,6 +398,7 @@ export function createFooterComponent(
             const itemsByKey = buildFooterItems(
                 ctx,
                 footerData,
+                new Set([...layout.left, ...layout.right]),
                 getThinkingLevel(),
                 config.thinkingStyle,
                 customSlots,
@@ -408,11 +421,14 @@ export function createFooterComponent(
                 theme,
             );
 
+            const measuredRightVariants = rightVariants.map((text) => ({
+                text,
+                width: visibleWidth(text),
+            }));
+            const edgePaddingWidth = 2;
             for (const left of leftVariants) {
-                for (const right of rightVariants) {
-                    const rightWidth = visibleWidth(right);
-                    const leftWidth = visibleWidth(left);
-                    const edgePaddingWidth = 2;
+                const leftWidth = visibleWidth(left);
+                for (const { text: right, width: rightWidth } of measuredRightVariants) {
                     let minimumInnerGap = 0;
                     if (right.length > 0) {
                         minimumInnerGap = 1;

@@ -80,6 +80,38 @@ function getMessageDurationMs(
     );
 }
 
+type RightMessageRotation = {
+    readonly durations: readonly number[];
+    readonly totalDurationMs: number;
+};
+
+const rightMessageRotations = new WeakMap<RightMessagesConfig, Map<number, RightMessageRotation>>();
+
+function getRightMessageRotation(
+    config: RightMessagesConfig,
+    viewportWidth: number,
+): RightMessageRotation {
+    let byViewportWidth = rightMessageRotations.get(config);
+    if (byViewportWidth === undefined) {
+        byViewportWidth = new Map();
+        rightMessageRotations.set(config, byViewportWidth);
+    }
+
+    const cached = byViewportWidth.get(viewportWidth);
+    if (cached !== undefined) return cached;
+
+    const durations = config.messages.map((message) =>
+        getMessageDurationMs(message, viewportWidth, config),
+    );
+    const rotation = {
+        durations,
+        totalDurationMs: durations.reduce((total, duration) => total + duration, 0),
+    };
+    byViewportWidth.set(viewportWidth, rotation);
+
+    return rotation;
+}
+
 function selectRightMessage(
     config: RightMessagesConfig,
     elapsedMs: number,
@@ -89,10 +121,7 @@ function selectRightMessage(
         return undefined;
     }
 
-    const durations = config.messages.map((message) =>
-        getMessageDurationMs(message, viewportWidth, config),
-    );
-    const totalDurationMs = durations.reduce((total, duration) => total + duration, 0);
+    const { durations, totalDurationMs } = getRightMessageRotation(config, viewportWidth);
     if (totalDurationMs <= 0) return undefined;
 
     let elapsedInRotation = elapsedMs % totalDurationMs;

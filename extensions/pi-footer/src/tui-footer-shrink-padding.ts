@@ -53,6 +53,12 @@ type BottomChromeSpacingResult = {
     removedRows: number;
 };
 
+type BottomChromeLayout = {
+    footerIndex: number;
+    focusedIndex: number | undefined;
+    tailStartIndex: number;
+};
+
 function isComponentContainer(component: Component): component is ComponentContainer {
     return "children" in component && Array.isArray(component.children);
 }
@@ -84,10 +90,6 @@ function getFooterChildIndex(tui: PatchableTuiInstance): number | undefined {
     if (lastChild === undefined) return undefined;
     if (!containsFooterComponent(lastChild)) return undefined;
     return index;
-}
-
-function hasPiFooter(tui: PatchableTuiInstance): boolean {
-    return getFooterChildIndex(tui) !== undefined;
 }
 
 function isStableTerminalSize(tui: PatchableTuiInstance): boolean {
@@ -125,7 +127,6 @@ function hasDistantPreViewportChange(tui: PatchableTuiInstance, lines: readonly 
 
 function shouldPadShrink(tui: PatchableTuiInstance, lines: readonly string[]): boolean {
     if (!isStableTerminalSize(tui)) return false;
-    if (!hasPiFooter(tui)) return false;
     if (!Array.isArray(tui.previousLines)) return false;
     if (tui.previousLines.length <= lines.length) return false;
     if (tui.previousLines.length < tui.terminal.rows) return false;
@@ -152,7 +153,9 @@ function getFocusedTopLevelChildIndex(
     const focusedComponent = tui.focusedComponent;
     if (focusedComponent === undefined || focusedComponent === null) return undefined;
 
-    for (let index = 0; index <= footerIndex; index += 1) {
+    // The focused editor sits just above the footer, so scanning upward avoids
+    // walking the whole transcript container first.
+    for (let index = footerIndex; index >= 0; index -= 1) {
         const child = tui.children.at(index);
         if (child !== undefined && containsComponent(child, focusedComponent)) return index;
     }
@@ -174,11 +177,7 @@ function countRenderedChildLines(
     return count;
 }
 
-function getAnchoredTailStartIndex(tui: PatchableTuiInstance): number | undefined {
-    const footerIndex = getFooterChildIndex(tui);
-    if (footerIndex === undefined) return undefined;
-
-    const focusedIndex = getFocusedTopLevelChildIndex(tui, footerIndex);
+function getAnchoredTailStartIndex(footerIndex: number, focusedIndex: number | undefined): number {
     if (focusedIndex === undefined) return footerIndex;
 
     // Pi renders the working loader and the extension/widget spacer as the two
@@ -190,6 +189,18 @@ function getAnchoredTailStartIndex(tui: PatchableTuiInstance): number | undefine
     }
 
     return focusedIndex;
+}
+
+function getBottomChromeLayout(tui: PatchableTuiInstance): BottomChromeLayout | undefined {
+    const footerIndex = getFooterChildIndex(tui);
+    if (footerIndex === undefined) return undefined;
+
+    const focusedIndex = getFocusedTopLevelChildIndex(tui, footerIndex);
+    return {
+        footerIndex,
+        focusedIndex,
+        tailStartIndex: getAnchoredTailStartIndex(footerIndex, focusedIndex),
+    };
 }
 
 function enterChildLineRangesFrame(tui: PatchableTuiInstance, width: number): () => void {
@@ -277,18 +288,18 @@ function getChildLineRanges(tui: PatchableTuiInstance, width: number): ChildLine
 
 function getAnchoredTailLength(
     tui: PatchableTuiInstance,
+    layout: BottomChromeLayout,
     width: number,
     lineCount: number,
     removedBottomChromeRows: number,
 ): number {
-    const footerIndex = getFooterChildIndex(tui);
-    const tailStartIndex = getAnchoredTailStartIndex(tui);
-    if (footerIndex === undefined || tailStartIndex === undefined) return 1;
-
     const tailLength = Math.max(
         1,
-        countRenderedChildLines(getChildLineRanges(tui, width), tailStartIndex, footerIndex) -
-            removedBottomChromeRows,
+        countRenderedChildLines(
+            getChildLineRanges(tui, width),
+            layout.tailStartIndex,
+            layout.footerIndex,
+        ) - removedBottomChromeRows,
     );
     return Math.min(tailLength, lineCount);
 }
@@ -311,41 +322,32 @@ function hasVisibleLine(lines: readonly string[], start: number, end: number): b
 
 function compactBottomChromeSpacing(
     tui: PatchableTuiInstance,
-    lines: readonly string[],
+    layout: BottomChromeLayout | undefined,
+    lines: string[],
     width: number,
 ): BottomChromeSpacingResult {
-    const footerIndex = getFooterChildIndex(tui);
-    if (footerIndex === undefined) return { lines: [...lines], removedRows: 0 };
-
-    const focusedIndex = getFocusedTopLevelChildIndex(tui, footerIndex);
-    if (focusedIndex === undefined) return { lines: [...lines], removedRows: 0 };
+    const unchanged = { lines, removedRows: 0 };
+    if (layout?.focusedIndex === undefined) return unchanged;
 
     const ranges = getChildLineRanges(tui, width);
-    const focusedRange = getRangeForChild(ranges, focusedIndex);
-    const tailStartIndex = getAnchoredTailStartIndex(tui);
-    if (focusedRange === undefined || tailStartIndex === undefined) {
-        return { lines: [...lines], removedRows: 0 };
-    }
+    const focusedRange = getRangeForChild(ranges, layout.focusedIndex);
+    if (focusedRange === undefined) return unchanged;
 
     const gapIndex = focusedRange.start - 1;
-    if (gapIndex < 0) return { lines: [...lines], removedRows: 0 };
+    if (gapIndex < 0) return unchanged;
 
     const gapLine = lines.at(gapIndex);
-    if (gapLine === undefined || gapLine.trim().length > 0) {
-        return { lines: [...lines], removedRows: 0 };
-    }
+    if (gapLine === undefined || gapLine.trim().length > 0) return unchanged;
 
-    const tailStartRange = getRangeForChild(ranges, tailStartIndex);
-    if (tailStartRange === undefined) return { lines: [...lines], removedRows: 0 };
+    const tailStartRange = getRangeForChild(ranges, layout.tailStartIndex);
+    if (tailStartRange === undefined) return unchanged;
 
-    if (!hasVisibleLine(lines, tailStartRange.start, gapIndex)) {
-        return { lines: [...lines], removedRows: 0 };
-    }
+    if (!hasVisibleLine(lines, tailStartRange.start, gapIndex)) return unchanged;
 
-    return {
-        lines: [...lines.slice(0, gapIndex), ...lines.slice(gapIndex + 1)],
-        removedRows: 1,
-    };
+    const compacted = lines.slice();
+    compacted.splice(gapIndex, 1);
+
+    return { lines: compacted, removedRows: 1 };
 }
 
 function appendPreviousRowsUntil(
@@ -388,12 +390,19 @@ function appendRowsBeforeAnchoredTail(
 
 function padAtVisibleBoundary(
     tui: PatchableTuiInstance,
+    layout: BottomChromeLayout,
     lines: readonly string[],
     targetLength: number,
     width: number,
     removedBottomChromeRows: number,
 ): string[] {
-    const tailLength = getAnchoredTailLength(tui, width, lines.length, removedBottomChromeRows);
+    const tailLength = getAnchoredTailLength(
+        tui,
+        layout,
+        width,
+        lines.length,
+        removedBottomChromeRows,
+    );
     const maxInsertIndex = Math.max(0, targetLength - tailLength);
     const insertIndex = Math.min(getPaddingInsertIndex(tui, targetLength), maxInsertIndex);
     const tailStart = Math.max(0, lines.length - tailLength);
@@ -427,10 +436,15 @@ export function installFooterShrinkPaddingPatch(): { dispose(): void } | undefin
 
                 try {
                     const renderedLines = renderWithChildLineRanges(this, width, predecessor);
-                    const lines = compactBottomChromeSpacing(this, renderedLines, width);
-                    if (!shouldPadShrink(this, lines.lines)) return lines.lines;
+                    const layout = getBottomChromeLayout(this);
+                    const lines = compactBottomChromeSpacing(this, layout, renderedLines, width);
+                    if (layout === undefined || !shouldPadShrink(this, lines.lines)) {
+                        return lines.lines;
+                    }
+
                     return padAtVisibleBoundary(
                         this,
+                        layout,
                         lines.lines,
                         this.previousLines.length,
                         width,

@@ -7,8 +7,6 @@ import {
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { Value } from "typebox/value";
-
 import { definePrevalidatedExtensionSettings } from "@zigai/pi-extension-settings/runtime";
 import {
     MAX_VISIBLE_LINES_SETTINGS_KEY,
@@ -17,7 +15,6 @@ import {
     PREVIEW_SETTINGS_KEY,
     SETTINGS_KEY,
     SettingsObject,
-    TreeTimestampModeSchema,
     extensionSettingsInput,
 } from "./settings-input.ts";
 import prevalidatedSettings from "./settings.prevalidated.ts";
@@ -69,7 +66,7 @@ export function setSettingsContext(ctx: TreeSettingsContext): void {
 }
 
 export function isTreeTimestampMode(value: unknown): value is TreeTimestampMode {
-    return Value.Check(TreeTimestampModeSchema, value);
+    return value === "off" || value === "relative" || value === "absolute";
 }
 
 export function loadTreeSettings(): LoadedPiExtensionSettings<

@@ -10,6 +10,7 @@ import { getStatusBarSnapshot } from "./status-bar-api.ts";
 
 export const WIDGET_KEY = "pi-status-bar.worked-for";
 export const WORKED_FOR_STATE_ENTRY = "pi-status-bar.worked-for";
+
 let workedForWidgetSignatures = new WeakMap<object, string>();
 
 type StatusBarWidgetFactory = (
@@ -72,19 +73,18 @@ function parseWorkedForState(data: WorkedForEntryData): WorkedForState | undefin
 export function getWorkedForStateFromBranch(ctx: {
     readonly sessionManager: { getBranch(): readonly SessionEntry[] };
 }): WorkedForState | undefined {
-    let state: WorkedForState | undefined;
-    for (const entry of ctx.sessionManager.getBranch()) {
+    const branch = ctx.sessionManager.getBranch();
+    for (let index = branch.length - 1; index >= 0; index -= 1) {
+        const entry = branch[index];
         if (entry.type !== "custom" || entry.customType !== WORKED_FOR_STATE_ENTRY) {
             continue;
         }
 
         const parsed = parseWorkedForState(entry.data);
-        if (parsed !== undefined) {
-            state = parsed;
-        }
+        if (parsed !== undefined) return parsed;
     }
 
-    return state;
+    return undefined;
 }
 
 export function clearWorkedForWidget(ctx: WorkedForWidgetContext): void {

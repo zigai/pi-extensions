@@ -10,6 +10,7 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SINGLE_MAX_WIDTH_CELLS = 48;
 const SINGLE_MAX_HEIGHT_CELLS = 10;
 const MULTI_MAX_HEIGHT_CELLS = 8;
+const ENCODED_IMAGE_CACHE_SIZE = 32;
 const FENCED_BLOCK = /```[\s\S]*?```|~~~[\s\S]*?~~~/gu;
 const FILE_URL = /file:\/\/([^\s)\]>]+)/gu;
 const IMAGE_TOKEN =
@@ -124,6 +125,29 @@ export function collectInlineImagePaths(
     return resolveExistingImagePaths(text, cwd);
 }
 
+const encodedImages = new Map<string, string>();
+
+// Entry renderers rebuild on every invalidate (e.g. Ctrl+O); avoid re-reading unchanged files.
+function readEncodedImage(imgPath: string, mtimeMs: number, size: number): string {
+    const key = `${imgPath}\0${mtimeMs}\0${size}`;
+    const cached = encodedImages.get(key);
+    if (cached !== undefined) {
+        encodedImages.delete(key);
+        encodedImages.set(key, cached);
+        return cached;
+    }
+
+    const base64 = readFileSync(imgPath).toString("base64");
+    encodedImages.set(key, base64);
+
+    if (encodedImages.size > ENCODED_IMAGE_CACHE_SIZE) {
+        const oldest = encodedImages.keys().next();
+        if (oldest.done !== true) encodedImages.delete(oldest.value);
+    }
+
+    return base64;
+}
+
 export function renderInlineMediaEntry(
     data: InlineMediaEntryData | undefined,
     theme: InlineMediaTheme,
@@ -145,7 +169,7 @@ export function renderInlineMediaEntry(
         try {
             const st = statSync(imgPath);
             if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) continue;
-            base64 = readFileSync(imgPath).toString("base64");
+            base64 = readEncodedImage(imgPath, st.mtimeMs, st.size);
         } catch {
             continue;
         }

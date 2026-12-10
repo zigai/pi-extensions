@@ -631,8 +631,13 @@ function addWrappedHighlightRanges(
     contents: readonly LineContent[],
     styles: HighlightStyles,
 ): void {
+    // Every accepted wrapped match contains "/" (see isWrappedHighlightCandidate),
+    // and URL-only matching also needs the ":" of "://". Joiners add neither.
+    const requiresColon = styles.filepath.length === 0;
     for (let startIndex = 0; startIndex < contents.length; startIndex += 1) {
         const windowContents: LineContent[] = [];
+        let windowHasSlash = false;
+        let windowHasColon = false;
         for (
             let endIndex = startIndex;
             endIndex < contents.length && windowContents.length < MAX_WRAPPED_HIGHLIGHT_LINES;
@@ -643,7 +648,12 @@ function addWrappedHighlightRanges(
 
             windowContents.push(content);
 
+            if (!windowHasSlash) windowHasSlash = content.text.includes("/");
+            if (!windowHasColon) windowHasColon = content.text.includes(":");
+
             if (windowContents.length < 2) continue;
+            if (!windowHasSlash) continue;
+            if (requiresColon && !windowHasColon) continue;
 
             for (const variant of buildJoinedLineVariants(windowContents)) {
                 const ranges = collectHighlightRanges(variant.text, styles);
@@ -694,6 +704,8 @@ export function highlightWebLinkLabelLines(lines: readonly string[], style: stri
     let active = false;
 
     return lines.map((line) => {
+        if (!active && !line.includes(`${ESC}]8;`)) return line;
+
         const { tokens } = tokenizeAnsi(line);
         const ranges: HighlightRange[] = [];
         for (const token of tokens) {

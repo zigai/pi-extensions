@@ -13,33 +13,107 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { shouldHideFences } from "./markdown-rendering.ts";
 
-const headingSchema = Type.Object({
-    type: Type.Literal("heading"),
-    depth: Type.Number({ minimum: 1, maximum: 6 }),
-    text: Type.String(),
-});
-const tokenCacheSchema = Type.Object({ tokens: Type.Array(Type.Unknown()) });
-const textStyle = Type.Function([Type.String()], Type.String());
-const themeSchema = Type.Object({
-    heading: textStyle,
-    link: textStyle,
-    linkUrl: textStyle,
-    code: textStyle,
-    codeBlock: textStyle,
-    codeBlockBorder: textStyle,
-    quote: textStyle,
-    quoteBorder: textStyle,
-    hr: textStyle,
-    listBullet: textStyle,
-    bold: textStyle,
-    italic: textStyle,
-    strikethrough: textStyle,
-    underline: textStyle,
-    codeBlockIndent: Type.Optional(Type.String()),
-    highlightCode: Type.Optional(
-        Type.Function([Type.String(), Type.Optional(Type.String())], Type.Array(Type.String())),
-    ),
-});
+type HeadingToken = { type: "heading"; depth: number; text: string };
+type TokenCache = { tokens: unknown[] };
+
+// Token and theme guards run per rendered token; keep them as plain property checks.
+function isHeadingToken(value: unknown): value is HeadingToken {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "type" in value &&
+        value.type === "heading" &&
+        "depth" in value &&
+        typeof value.depth === "number" &&
+        value.depth >= 1 &&
+        value.depth <= 6 &&
+        "text" in value &&
+        typeof value.text === "string"
+    );
+}
+
+function isTokenCache(value: unknown): value is TokenCache {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "tokens" in value &&
+        Array.isArray(value.tokens)
+    );
+}
+
+type TextStyle = (text: string) => string;
+
+type HeadingTheme = {
+    heading: TextStyle;
+    link: TextStyle;
+    linkUrl: TextStyle;
+    code: TextStyle;
+    codeBlock: TextStyle;
+    codeBlockBorder: TextStyle;
+    quote: TextStyle;
+    quoteBorder: TextStyle;
+    hr: TextStyle;
+    listBullet: TextStyle;
+    bold: TextStyle;
+    italic: TextStyle;
+    strikethrough: TextStyle;
+    underline: TextStyle;
+    codeBlockIndent?: string;
+    highlightCode?: (code: string, lang?: string) => string[];
+};
+
+function isHeadingTheme(value: unknown): value is HeadingTheme {
+    if (typeof value !== "object" || value === null) return false;
+
+    if (
+        !(
+            "heading" in value &&
+            typeof value.heading === "function" &&
+            "link" in value &&
+            typeof value.link === "function" &&
+            "linkUrl" in value &&
+            typeof value.linkUrl === "function" &&
+            "code" in value &&
+            typeof value.code === "function" &&
+            "codeBlock" in value &&
+            typeof value.codeBlock === "function" &&
+            "codeBlockBorder" in value &&
+            typeof value.codeBlockBorder === "function" &&
+            "quote" in value &&
+            typeof value.quote === "function" &&
+            "quoteBorder" in value &&
+            typeof value.quoteBorder === "function" &&
+            "hr" in value &&
+            typeof value.hr === "function" &&
+            "listBullet" in value &&
+            typeof value.listBullet === "function" &&
+            "bold" in value &&
+            typeof value.bold === "function" &&
+            "italic" in value &&
+            typeof value.italic === "function" &&
+            "strikethrough" in value &&
+            typeof value.strikethrough === "function" &&
+            "underline" in value &&
+            typeof value.underline === "function"
+        )
+    ) {
+        return false;
+    }
+
+    if (
+        "codeBlockIndent" in value &&
+        value.codeBlockIndent !== undefined &&
+        typeof value.codeBlockIndent !== "string"
+    ) {
+        return false;
+    }
+
+    return (
+        !("highlightCode" in value) ||
+        value.highlightCode === undefined ||
+        typeof value.highlightCode === "function"
+    );
+}
 
 const hostSchema = Type.Object({
     render: Type.Function([Type.Number()], Type.Array(Type.String())),
@@ -58,6 +132,12 @@ type HeadingHost = Static<typeof hostSchema>;
 
 const foldable = new WeakMap<object, Set<number>>();
 
+type InheritedHeadingRender = {
+    readonly width: number;
+    readonly depths: number[];
+    readonly children: Set<Markdown>;
+};
+
 type HeadingGroup = {
     children: Markdown[];
     depths?: number[];
@@ -65,9 +145,11 @@ type HeadingGroup = {
     hiddenDepth?: number;
     history: HeadingHistory;
     folds: Map<number, Set<number>>;
+    inherited?: InheritedHeadingRender;
 };
 
 type HeadingSignature = { depth: number; text: string };
+
 export type HeadingHistory = { signatures?: HeadingSignature[][] };
 
 export function clearHeadingFolds(folds: Map<number, Set<number>>): void {
@@ -76,11 +158,22 @@ export function clearHeadingFolds(folds: Map<number, Set<number>>): void {
 
 const groups = new WeakMap<object, HeadingGroup>();
 
+/** A predecessor is passed only for append-only content updates of the same message. */
 export function createHeadingGroup(
     folds: Map<number, Set<number>>,
     history: HeadingHistory,
+    predecessor?: HeadingGroup,
 ): HeadingGroup {
-    return { children: [], folds, history };
+    const group: HeadingGroup = { children: [], folds, history };
+    if (predecessor?.width !== undefined && predecessor.depths !== undefined) {
+        group.inherited = {
+            width: predecessor.width,
+            depths: predecessor.depths,
+            children: new Set(predecessor.children),
+        };
+    }
+
+    return group;
 }
 
 export function resetHeadingFolds(group: HeadingGroup): void {
@@ -93,6 +186,12 @@ export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
 
     group.width = width;
 
+    const inherited = group.inherited;
+    group.inherited = undefined;
+
+    let carried = new Set<Markdown>();
+    if (previousWidth === undefined && inherited?.width === width) carried = inherited.children;
+
     try {
         const renderedDepths = group.depths;
         const hadFolds = [...group.folds.values()].some((collapsed) => collapsed.size > 0);
@@ -103,7 +202,7 @@ export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
             // A new group can reuse SDK Markdown blocks from the preceding streamed content.
             // Their cached heading ranks/ordinals belong to that old group. Clear them before
             // discovery so its render can be reused instead of discovering stale markers.
-            if (previousWidth === undefined) markdown.invalidate();
+            if (previousWidth === undefined && !carried.has(markdown)) markdown.invalidate();
             markdown.render(width);
 
             const cache: unknown = Object.getOwnPropertyDescriptor(markdown, "cachedTokens")?.value;
@@ -115,7 +214,7 @@ export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
             }
 
             const value: unknown = cache.deref();
-            if (!Value.Check(tokenCacheSchema, value)) {
+            if (!isTokenCache(value)) {
                 clearHeadingFolds(group.folds);
                 unsupported.add(markdown);
                 signatures.push([]);
@@ -124,7 +223,7 @@ export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
 
             const headings: HeadingSignature[] = [];
             for (const token of value.tokens) {
-                if (!Value.Check(headingSchema, token)) continue;
+                if (!isHeadingToken(token)) continue;
                 depths.add(token.depth);
                 headings.push({ depth: token.depth, text: token.text });
             }
@@ -146,9 +245,13 @@ export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
             hadFolds && ![...group.folds.values()].some((collapsed) => collapsed.size > 0);
         for (const [block, markdown] of group.children.entries()) {
             const headings = signatures[block] ?? [];
-            const previousDepths =
-                renderedDepths ??
-                [...new Set(headings.map((heading) => heading.depth))].sort((a, b) => a - b);
+            let previousDepths = renderedDepths;
+            if (previousDepths === undefined && inherited !== undefined && carried.has(markdown)) {
+                previousDepths = inherited.depths;
+            }
+            previousDepths ??= [...new Set(headings.map((heading) => heading.depth))].sort(
+                (a, b) => a - b,
+            );
 
             // The discovery render already produced the final lines when heading ranks and
             // fold indicators are unchanged. Invalidate only if those inputs actually changed;
@@ -167,6 +270,7 @@ export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
         group.width = width;
     } catch (cause: unknown) {
         group.width = previousWidth;
+        group.inherited = inherited;
         throw cause;
     }
 }
@@ -202,7 +306,7 @@ function indexHeadings(tokens: unknown[]): HeadingIndex {
     const depths = new Set<number>();
     let ordinal = 0;
     for (const token of tokens) {
-        if (!Value.Check(headingSchema, token)) continue;
+        if (!isHeadingToken(token)) continue;
 
         // Preserve indexOf's first ordinal even for unsupported duplicate token identities.
         if (!ordinals.has(token)) ordinals.set(token, ordinal);
@@ -256,7 +360,7 @@ export function installHeadingRendering(): { dispose(): void } | undefined {
             "renderToken",
             (predecessor) =>
                 function (this: HeadingHost, token, width, next, context) {
-                    if (!shouldHideFences(this) || !Value.Check(headingSchema, token)) {
+                    if (!shouldHideFences(this) || !isHeadingToken(token)) {
                         return predecessor.call(this, token, width, next, context);
                     }
 
@@ -271,7 +375,7 @@ export function installHeadingRendering(): { dispose(): void } | undefined {
                     const render = renders.get(this);
                     let index = render?.index;
                     if (index === undefined || render?.cache !== value) {
-                        if (!Value.Check(tokenCacheSchema, value)) {
+                        if (!isTokenCache(value)) {
                             return predecessor.call(this, token, width, next, context);
                         }
 
@@ -290,7 +394,7 @@ export function installHeadingRendering(): { dispose(): void } | undefined {
                         return predecessor.call(this, token, width, next, context);
 
                     const theme: unknown = Object.getOwnPropertyDescriptor(this, "theme")?.value;
-                    if (!Value.Check(themeSchema, theme))
+                    if (!isHeadingTheme(theme))
                         return predecessor.call(this, token, width, next, context);
 
                     const depths = groups.get(this)?.depths ?? index.depths;
@@ -350,26 +454,51 @@ export function installHeadingRendering(): { dispose(): void } | undefined {
     }
 }
 
+type FoldFrame = {
+    readonly lines: readonly string[];
+    readonly inputHiddenDepth: number | undefined;
+    readonly collapsedKey: string;
+    readonly rows: Map<number, number>;
+    readonly output: string[];
+    readonly outputHiddenDepth: number | undefined;
+};
+
 /** Mouse rows are derived from Pi's own wrapped render, not guessed from source text. */
 export function foldableMarkdown(
     markdown: Markdown,
     collapsed: Set<number>,
     group: HeadingGroup,
 ): Component {
+    // Cached fold indicators belong to the collapsed set this block was rendered with.
+    if (foldable.get(markdown) !== collapsed) group.inherited?.children.delete(markdown);
+
     foldable.set(markdown, collapsed);
     groups.set(markdown, group);
     group.children.push(markdown);
 
     let rows = new Map<number, number>();
+    let frame: FoldFrame | undefined;
 
     return {
         render(width: number): string[] {
             const lines = markdown.render(width);
+            const inputHiddenDepth = group.hiddenDepth;
+            const collapsedKey = [...collapsed].join(",");
+            if (
+                frame?.lines === lines &&
+                frame.inputHiddenDepth === inputHiddenDepth &&
+                frame.collapsedKey === collapsedKey
+            ) {
+                rows = frame.rows;
+                group.hiddenDepth = frame.outputHiddenDepth;
+                return frame.output;
+            }
+
             const output: string[] = [];
 
             rows = new Map();
 
-            let hiddenDepth = group.hiddenDepth;
+            let hiddenDepth = inputHiddenDepth;
             let pendingDepth: number | undefined;
             let headingOrdinal: number | undefined;
 
@@ -408,6 +537,15 @@ export function foldableMarkdown(
             }
 
             group.hiddenDepth = hiddenDepth;
+            frame = {
+                lines,
+                inputHiddenDepth,
+                collapsedKey,
+                rows,
+                output,
+                outputHiddenDepth: hiddenDepth,
+            };
+
             return output;
         },
         invalidate(): void {

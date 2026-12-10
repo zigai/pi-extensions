@@ -189,6 +189,9 @@ export class PlainMarkdownText implements Component {
     private readonly paddingY: number;
     private readonly defaultTextStyle: DefaultTextStyle | undefined;
     private readonly markdownTheme: MarkdownTheme | undefined;
+    private readonly isBlank: boolean;
+    private readonly emptyLines: readonly string[] = [];
+    private rendered: { readonly styleKey: string; readonly text: Text } | undefined;
 
     constructor(markdown: MarkdownInternals) {
         this.text = markdown.text;
@@ -196,24 +199,33 @@ export class PlainMarkdownText implements Component {
         this.paddingY = markdown.paddingY;
         this.defaultTextStyle = markdown.defaultTextStyle;
         this.markdownTheme = markdown.theme;
+        this.isBlank = markdown.text.trim().length === 0;
     }
 
     invalidate(): void {
-        return;
+        this.rendered = undefined;
     }
 
     render(width: number): readonly string[] {
-        if (this.text.trim().length === 0) {
-            return [];
+        if (this.isBlank) {
+            return this.emptyLines;
         }
 
-        const text = new Text(
-            this.applyDefaultStyle(this.text),
-            this.paddingX,
-            this.paddingY,
-            this.defaultTextStyle?.bgColor,
-        );
-        return text.render(width);
+        // Style callbacks read the active theme, which can change without an invalidate.
+        const styleKey = `${this.applyDefaultStyle("x")}\0${this.defaultTextStyle?.bgColor?.("x") ?? ""}`;
+        if (this.rendered?.styleKey !== styleKey) {
+            this.rendered = {
+                styleKey,
+                text: new Text(
+                    this.applyDefaultStyle(this.text),
+                    this.paddingX,
+                    this.paddingY,
+                    this.defaultTextStyle?.bgColor,
+                ),
+            };
+        }
+
+        return this.rendered.text.render(width);
     }
 
     private applyDefaultStyle(text: string): string {
@@ -301,11 +313,49 @@ function findUserMessageContentBox(instance: UserMessageComponentInstance): BoxL
     return undefined;
 }
 
+type ConvertedUserMessage = {
+    readonly contentBox: unknown;
+    readonly children: unknown[] | undefined;
+    readonly childCount: number | undefined;
+    readonly box: BoxLike | undefined;
+    readonly boxChildren: unknown[] | undefined;
+    readonly boxChildCount: number | undefined;
+};
+
+const convertedUserMessages = new WeakMap<UserMessageComponentInstance, ConvertedUserMessage>();
+
+function isUnchangedSinceConversion(
+    instance: UserMessageComponentInstance,
+    converted: ConvertedUserMessage,
+): boolean {
+    return (
+        converted.contentBox === instance.contentBox &&
+        converted.children === instance.children &&
+        converted.childCount === instance.children?.length &&
+        converted.boxChildren === converted.box?.children &&
+        converted.boxChildCount === converted.box?.children.length
+    );
+}
+
 export function ensurePlainTextUserMessage(instance: UserMessageComponentInstance): void {
-    const contentBox = findUserMessageContentBox(instance);
-    if (contentBox === undefined) {
+    const converted = convertedUserMessages.get(instance);
+    if (converted !== undefined && isUnchangedSinceConversion(instance, converted)) {
         return;
     }
 
-    replaceMarkdownChildrenWithPlainText(contentBox);
+    let box = findUserMessageContentBox(instance);
+    if (box !== undefined) {
+        replaceMarkdownChildrenWithPlainText(box);
+    } else if (isBoxLike(instance.contentBox)) {
+        box = instance.contentBox;
+    }
+
+    convertedUserMessages.set(instance, {
+        contentBox: instance.contentBox,
+        children: instance.children,
+        childCount: instance.children?.length,
+        box,
+        boxChildren: box?.children,
+        boxChildCount: box?.children.length,
+    });
 }

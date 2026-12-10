@@ -122,8 +122,9 @@ export function highlightEditorRenderLines(
 ): string[] {
     const logicalText = target.getText();
     const ranges = collectHighlightRanges(logicalText, styles);
-    const result = lines.map((line) => highlightMessageLine(line, styles));
-    if (ranges.length === 0 || lines.length <= 2) return result;
+    if (ranges.length === 0 || lines.length <= 2) {
+        return lines.map((line) => highlightMessageLine(line, styles));
+    }
 
     const paddingX = getEditorPaddingX(target, width);
     const contentWidth = Math.max(1, width - paddingX * 2);
@@ -132,18 +133,79 @@ export function highlightEditorRenderLines(
     const contentEnd = Math.max(contentStart, lines.length - 1 - autocompleteLineCount);
     let searchStart = 0;
 
-    for (let index = contentStart; index < contentEnd; index += 1) {
+    return lines.map((line, index) => {
+        if (index < contentStart || index >= contentEnd) return highlightMessageLine(line, styles);
+
         const highlighted = highlightEditorContentLine(
-            lines[index] ?? "",
+            line,
             logicalText,
             ranges,
             searchStart,
             paddingX,
             styles,
         );
-        result[index] = highlighted.line;
         searchStart = highlighted.searchStart;
+        return highlighted.line;
+    });
+}
+
+type CachedEditorHighlight = {
+    readonly width: number;
+    readonly paddingX: number;
+    readonly logicalText: string;
+    readonly url: string;
+    readonly filepath: string;
+    readonly lines: readonly string[];
+    readonly result: readonly string[];
+};
+
+export class EditorHighlightCache {
+    private entries = new WeakMap<EditorHighlightTarget, CachedEditorHighlight>();
+
+    render(
+        target: EditorHighlightTarget,
+        width: number,
+        lines: readonly string[],
+        styles: HighlightStyles,
+    ): string[] {
+        // Autocomplete line counts come from the list's own render; skip caching
+        // while it is open rather than deriving them on every frame.
+        if (target.autocompleteState !== null && target.autocompleteList !== undefined) {
+            this.entries.delete(target);
+            return highlightEditorRenderLines(target, width, lines, styles);
+        }
+
+        const logicalText = target.getText();
+        const paddingX = getEditorPaddingX(target, width);
+        const cached = this.entries.get(target);
+        if (
+            cached?.width === width &&
+            cached.paddingX === paddingX &&
+            cached.logicalText === logicalText &&
+            cached.url === styles.url &&
+            cached.filepath === styles.filepath &&
+            cached.lines.length === lines.length &&
+            cached.lines.every((line, index) => line === lines[index])
+        ) {
+            return [...cached.result];
+        }
+
+        const result = highlightEditorRenderLines(target, width, lines, styles);
+
+        this.entries.set(target, {
+            width,
+            paddingX,
+            logicalText,
+            url: styles.url,
+            filepath: styles.filepath,
+            lines: [...lines],
+            result: [...result],
+        });
+
+        return result;
     }
 
-    return result;
+    clear(): void {
+        this.entries = new WeakMap();
+    }
 }

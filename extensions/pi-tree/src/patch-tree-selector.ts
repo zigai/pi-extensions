@@ -23,6 +23,7 @@ import {
 import type { TreeNode } from "./tree-node.ts";
 
 export const PATCH_KEY = Symbol.for("zigai.pi.tree-timestamps.patched");
+
 const PREVIEW_TOGGLE_KEY = "P";
 const TREE_PATCH_STATE = Symbol.for("zigai.pi-tree.patch-state");
 
@@ -49,6 +50,40 @@ type TreeThemeProbe = {
     readonly bg?: unknown;
     readonly bold?: unknown;
 };
+
+type PreviewLinesCache = {
+    readonly node: TreeNode | undefined;
+    readonly width: number;
+    readonly theme: TreeTheme;
+    readonly themeSample: string;
+    readonly lines: readonly string[];
+};
+
+const previewLinesCache = new WeakMap<TreeListInstance, PreviewLinesCache>();
+
+function getWrappedPreviewLines(
+    treeList: TreeListInstance,
+    node: TreeNode | undefined,
+    width: number,
+    theme: TreeTheme,
+): readonly string[] {
+    const themeSample = theme.fg("muted", "x");
+    const cached = previewLinesCache.get(treeList);
+    if (
+        cached !== undefined &&
+        cached.node === node &&
+        cached.width === width &&
+        cached.theme === theme &&
+        cached.themeSample === themeSample
+    ) {
+        return cached.lines;
+    }
+
+    const lines = wrapTextWithAnsi(theme.fg("muted", getPreviewText(node)), width);
+    previewLinesCache.set(treeList, { node, width, theme, themeSample, lines });
+
+    return lines;
+}
 
 type TreeListPrototype = {
     getEntryDisplayText?: NonNullable<TreeListInstance["getEntryDisplayText"]>;
@@ -81,10 +116,12 @@ type TreeSelectorPrototype = {
 type PatchTreeSelectorOptions = {
     readonly treeSelectorComponent?: TreeSelectorConstructor;
     readonly theme: () => TreeTheme | undefined;
+
     readonly patchTreeHeaderText?: (
         prototype: TreeHeaderPatchTarget,
         getTheme?: () => TreeTheme | undefined,
     ) => void;
+
     readonly settings?: TreePatchSettings;
 };
 
@@ -400,8 +437,12 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
             );
             const endIndex = Math.min(startIndex + maxVisibleLines, filteredNodes.length);
             const selectedNode = filteredNodes[selectedIndex]?.node;
-            const previewText = theme.fg("muted", getPreviewText(selectedNode));
-            const previewLines = wrapTextWithAnsi(previewText, layout.rightWidth);
+            const previewLines = getWrappedPreviewLines(
+                this,
+                selectedNode,
+                layout.rightWidth,
+                theme,
+            );
             const lines: string[] = [];
             const treeRowCount = Math.max(0, endIndex - startIndex);
             let rowCount = maxVisibleLines;
@@ -531,13 +572,8 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
                     leftLine = padToWidth("", layout.leftWidth);
                 }
 
-                const previewLine = truncateToWidth(
-                    previewLines[rowIndex] ?? "",
-                    layout.rightWidth,
-                );
-                lines.push(
-                    `${leftLine}${theme.fg("dim", " │ ")}${padToWidth(previewLine, layout.rightWidth)}`,
-                );
+                const previewLine = padToWidth(previewLines[rowIndex] ?? "", layout.rightWidth);
+                lines.push(`${leftLine}${theme.fg("dim", " │ ")}${previewLine}`);
             }
 
             const status = theme.fg(

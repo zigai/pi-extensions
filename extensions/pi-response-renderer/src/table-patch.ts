@@ -38,20 +38,50 @@ function dimNativeTableBorders(lines: string[]): string[] {
     });
 }
 
-const tableSchema = Type.Object({
-    header: Type.Array(Type.Object({ tokens: Type.Array(Type.Unknown()) })),
-    rows: Type.Array(Type.Array(Type.Object({ tokens: Type.Array(Type.Unknown()) }))),
-    align: Type.Array(
-        Type.Union([
-            Type.Literal("left"),
-            Type.Literal("center"),
-            Type.Literal("right"),
-            Type.Null(),
-        ]),
-    ),
-});
+type TableCell = { tokens: unknown[] };
+type TableAlign = "left" | "center" | "right" | null;
+type TableToken = { header: TableCell[]; rows: TableCell[][]; align: TableAlign[] };
 
-const sourceSchema = Type.Object({ text: Type.String() });
+function isTableCell(value: unknown): value is TableCell {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "tokens" in value &&
+        Array.isArray(value.tokens)
+    );
+}
+
+function isTableRow(value: unknown): value is TableCell[] {
+    return Array.isArray(value) && value.every(isTableCell);
+}
+
+function isTableAlign(value: unknown): value is TableAlign {
+    return value === null || value === "left" || value === "center" || value === "right";
+}
+
+function hasSourceText(value: unknown): value is { text: string } {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "text" in value &&
+        typeof value.text === "string"
+    );
+}
+
+function isTableToken(value: unknown): value is TableToken {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "header" in value &&
+        isTableRow(value.header) &&
+        "rows" in value &&
+        Array.isArray(value.rows) &&
+        value.rows.every(isTableRow) &&
+        "align" in value &&
+        Array.isArray(value.align) &&
+        value.align.every(isTableAlign)
+    );
+}
 
 const hostSchema = Type.Object({
     render: Type.Function([Type.Number()], Type.Array(Type.String())),
@@ -184,19 +214,18 @@ function createTablePatch(host: TableHost, settings: TableStyle) {
                     return lines;
                 }
 
-                if (!Value.Check(tableSchema, token) || state.renderer === undefined) {
+                if (!isTableToken(token) || state.renderer === undefined) {
                     throw new Error("Incompatible Markdown table token or selected renderer");
                 }
 
-                const parsed = Value.Parse(tableSchema, token);
                 const lines = state.renderer({
-                    headers: parsed.header.map((cell) =>
+                    headers: token.header.map((cell) =>
                         this.renderInlineTokens(cell.tokens, context),
                     ),
-                    rows: parsed.rows.map((row) =>
+                    rows: token.rows.map((row) =>
                         row.map((cell) => this.renderInlineTokens(cell.tokens, context)),
                     ),
-                    align: parsed.align,
+                    align: token.align,
                     width,
                     header: (text) => {
                         const accent = policy().accent;
@@ -241,11 +270,9 @@ function createTablePatch(host: TableHost, settings: TableStyle) {
                 // Pi's setText clears the outer cache, not invalidate().
                 // Boundary metadata belongs to the source, and reused table blocks
                 // must be rendered again when rebuilding that metadata.
-                if (Value.Check(sourceSchema, this)) {
-                    if (sources.get(this) !== this.text) {
-                        if (affected.has(this)) clearCache();
-                        sources.set(this, this.text);
-                    }
+                if (hasSourceText(this) && sources.get(this) !== this.text) {
+                    if (affected.has(this)) clearCache();
+                    sources.set(this, this.text);
                 }
 
                 const accent = settings.accent;

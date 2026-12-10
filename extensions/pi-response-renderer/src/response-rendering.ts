@@ -31,6 +31,7 @@ import {
     resolveHeadingLineTexts,
     resolveHeadingPrefix,
     resolveThinkingMarkdown,
+    setThinkingMarkdownText,
     shouldHideFences,
     stripItalicAnsi,
 } from "./markdown-rendering.ts";
@@ -40,13 +41,27 @@ const SCOPE = "pi-response-renderer";
 
 type ContentSnapshot = { kind: string; value: string; appendable: boolean };
 
+// Non-text items keep their first serialization per identity. Streaming tool calls
+// mutate their arguments in place without touching any Markdown block.
+const serializedContent = new WeakMap<object, string>();
+
+function serializeContent(item: AssistantMessage["content"][number]): string {
+    let value = serializedContent.get(item);
+    if (value === undefined) {
+        value = JSON.stringify(item);
+        serializedContent.set(item, value);
+    }
+
+    return value;
+}
+
 function snapshotContent(message: AssistantMessage): ContentSnapshot[] {
     return message.content.map((item) => {
         if (item.type === "text") return { kind: item.type, value: item.text, appendable: true };
         if (item.type === "thinking")
             return { kind: item.type, value: item.thinking, appendable: true };
 
-        return { kind: item.type, value: JSON.stringify(item), appendable: false };
+        return { kind: item.type, value: serializeContent(item), appendable: false };
     });
 }
 
@@ -225,7 +240,7 @@ async function patchMarkdownFences(owner: symbol): Promise<MarkdownFencesPatchRe
         "setText",
         (predecessor) =>
             function (this: Markdown, text: string): void {
-                invalidateThinkingMarkdown(this);
+                setThinkingMarkdownText(this, text);
                 predecessor.call(this, text);
             },
     );
@@ -302,9 +317,12 @@ async function patchMarkdownFences(owner: symbol): Promise<MarkdownFencesPatchRe
 
                 const snapshot = snapshotContent(message);
                 const previous = contentSnapshots.get(this);
-                if (previous !== undefined && !contentIsAppendOnly(previous, snapshot)) {
-                    clearHeadingFolds(blocks);
-                }
+                const appendOnly =
+                    previous !== undefined && contentIsAppendOnly(previous, snapshot);
+                if (previous !== undefined && !appendOnly) clearHeadingFolds(blocks);
+
+                let predecessorGroup: ReturnType<typeof createHeadingGroup> | undefined;
+                if (appendOnly) predecessorGroup = headingGroups.get(this);
 
                 contentSnapshots.set(this, snapshot);
 
@@ -315,7 +333,7 @@ async function patchMarkdownFences(owner: symbol): Promise<MarkdownFencesPatchRe
                 }
 
                 let blockIndex = 0;
-                const headingGroup = createHeadingGroup(blocks, history);
+                const headingGroup = createHeadingGroup(blocks, history, predecessorGroup);
                 headingGroups.set(this, headingGroup);
 
                 let childPatch: { dispose(): void } | undefined;

@@ -145,6 +145,14 @@ type StatusBarState = {
     readonly segments: Map<string, MutableStatusBarSegment>;
     readonly listeners: Set<() => void>;
     timerResetVersion: number;
+
+    // Optional because older installed copies of this module create the state without it.
+    snapshotRevision?: number;
+};
+
+type CachedStatusBarSnapshot = {
+    readonly revision: number;
+    readonly snapshot: StatusBarSnapshot;
 };
 
 type StatusBarGlobal = typeof globalThis & {
@@ -152,6 +160,8 @@ type StatusBarGlobal = typeof globalThis & {
 };
 
 const statusBarGlobal: StatusBarGlobal = globalThis;
+const statusBarSnapshots = new WeakMap<StatusBarState, CachedStatusBarSnapshot>();
+const snapshotInvalidatedStates = new WeakSet<StatusBarState>();
 
 function getStatusBarState(): StatusBarState {
     let state = statusBarGlobal[STATUS_BAR_STATE];
@@ -161,8 +171,18 @@ function getStatusBarState(): StatusBarState {
             segments: new Map(),
             listeners: new Set(),
             timerResetVersion: 0,
+            snapshotRevision: 0,
         };
         statusBarGlobal[STATUS_BAR_STATE] = state;
+    }
+
+    // Older installed copies of this module mutate the shared state without bumping its snapshot
+    // revision and only notify listeners; this invalidator covers them.
+    if (!snapshotInvalidatedStates.has(state)) {
+        snapshotInvalidatedStates.add(state);
+        state.listeners.add(() => {
+            statusBarSnapshots.delete(state);
+        });
     }
 
     return state;
@@ -231,6 +251,10 @@ function parsePriority(priority: number | undefined): number {
 }
 
 function emitStatusBarUpdates(state: StatusBarState): void {
+    // Bump before notifying so every installed copy sees its cached snapshot as stale.
+    state.snapshotRevision = (state.snapshotRevision ?? 0) + 1;
+    statusBarSnapshots.delete(state);
+
     const listeners = Array.from(state.listeners);
     const causes: unknown[] = [];
 
@@ -587,9 +611,7 @@ export function subscribeStatusBarUpdates(listener: () => void): () => void {
     };
 }
 
-/** Return the current status-bar snapshot. Intended for pi-status-bar internals and tests. */
-export function getStatusBarSnapshot(): StatusBarSnapshot {
-    const state = getStatusBarState();
+function buildStatusBarSnapshot(state: StatusBarState): StatusBarSnapshot {
     const base = state.base;
     const override = state.override;
     const segments: StatusBarSegmentSnapshot[] = [];
@@ -631,6 +653,19 @@ export function getStatusBarSnapshot(): StatusBarSnapshot {
         },
         segments,
     };
+}
+
+/** Return the current status-bar snapshot. Intended for pi-status-bar internals and tests. */
+export function getStatusBarSnapshot(): StatusBarSnapshot {
+    const state = getStatusBarState();
+    const revision = state.snapshotRevision ?? 0;
+    const cached = statusBarSnapshots.get(state);
+    if (cached?.revision === revision) return cached.snapshot;
+
+    const snapshot = buildStatusBarSnapshot(state);
+    statusBarSnapshots.set(state, { revision, snapshot });
+
+    return snapshot;
 }
 
 export function resetStatusBarStateForTests(): void {

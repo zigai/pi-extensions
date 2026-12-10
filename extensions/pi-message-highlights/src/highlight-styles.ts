@@ -97,15 +97,18 @@ function rgbToAnsi256({ red, green, blue }: RgbColor): number {
     return cubeIndex;
 }
 
-function getHexPrefix(color: `#${string}`, theme: HighlightTheme | undefined): string {
-    const rgb = parseHexColor(color);
-
+function readColorMode(theme: HighlightTheme | undefined): ColorMode | undefined {
     try {
-        if (theme?.getColorMode() === "256color") {
-            return `${ESC}[38;5;${rgbToAnsi256(rgb)}m`;
-        }
+        return theme?.getColorMode();
     } catch {
-        return `${ESC}[38;2;${rgb.red};${rgb.green};${rgb.blue}m`;
+        return undefined;
+    }
+}
+
+function getHexPrefix(color: `#${string}`, colorMode: ColorMode | undefined): string {
+    const rgb = parseHexColor(color);
+    if (colorMode === "256color") {
+        return `${ESC}[38;5;${rgbToAnsi256(rgb)}m`;
     }
 
     return `${ESC}[38;2;${rgb.red};${rgb.green};${rgb.blue}m`;
@@ -123,7 +126,11 @@ function getThemePrefix(theme: HighlightTheme | undefined, color: ThemeForegroun
     }
 }
 
-function getColorPrefix(color: HighlightColor, theme: HighlightTheme | undefined): string {
+function getColorPrefix(
+    color: HighlightColor,
+    theme: HighlightTheme | undefined,
+    colorMode: ColorMode | undefined,
+): string {
     let prefix: string;
     switch (color.kind) {
         case "none":
@@ -136,19 +143,44 @@ function getColorPrefix(color: HighlightColor, theme: HighlightTheme | undefined
             prefix = `${ESC}[38;5;${color.color}m`;
             break;
         case "hex":
-            prefix = getHexPrefix(color.color, theme);
+            prefix = getHexPrefix(color.color, colorMode);
             break;
     }
 
     return prefix;
 }
 
+type HighlightStylesMemo = {
+    readonly theme: HighlightTheme | undefined;
+    readonly config: MessageHighlightsConfig;
+    readonly colorMode: ColorMode | undefined;
+    readonly styles: HighlightStyles;
+};
+
+let stylesMemo: HighlightStylesMemo | undefined;
+
 export function buildHighlightStyles(
     theme: HighlightTheme | undefined,
     config: MessageHighlightsConfig,
 ): HighlightStyles {
-    return {
-        url: getColorPrefix(config.urlColor, theme),
-        filepath: getThemePrefix(theme, "accent"),
-    };
+    const filepath = getThemePrefix(theme, "accent");
+    const colorMode = readColorMode(theme);
+    const memo = stylesMemo;
+
+    // Theme-colored URLs are sampled every call: a mutable theme can change them
+    // without changing the accent sample or color mode.
+    if (
+        memo !== undefined &&
+        memo.theme === theme &&
+        memo.config === config &&
+        memo.colorMode === colorMode &&
+        memo.styles.filepath === filepath &&
+        config.urlColor.kind !== "theme"
+    ) {
+        return memo.styles;
+    }
+
+    const styles = { url: getColorPrefix(config.urlColor, theme, colorMode), filepath };
+    stylesMemo = { theme, config, colorMode, styles };
+    return styles;
 }

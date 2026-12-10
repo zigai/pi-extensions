@@ -5,7 +5,7 @@ import type {
     ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 
-import type { FooterContext, FooterRoute } from "./footer-model.ts";
+import type { ContextUsage, FooterContext, FooterRoute } from "./footer-model.ts";
 
 export function getNativeMcpServerCount(
     tools: readonly Pick<ToolInfo, "sourceInfo" | "namespace" | "exposure">[],
@@ -127,13 +127,30 @@ export function isApiKeyBilled<TModel extends { provider: string }>(
     return !ctx.modelRegistry.isUsingOAuth(model);
 }
 
+// Every session append moves the leaf, so session and leaf identify the entry set.
+function getSessionRevisionKey(sessionManager: ExtensionContext["sessionManager"]): string {
+    return `${sessionManager.getSessionId()}\0${sessionManager.getLeafId() ?? ""}`;
+}
+
+function createContextUsageReader(ctx: ExtensionContext): () => ContextUsage {
+    let cached: { key: string; model: ExtensionContext["model"]; usage: ContextUsage } | undefined;
+    return () => {
+        const key = getSessionRevisionKey(ctx.sessionManager);
+        const model = ctx.model;
+        if (cached?.key === key && cached.model === model) return cached.usage;
+
+        const usage = ctx.getContextUsage();
+        cached = { key, model, usage };
+        return usage;
+    };
+}
+
 function createSessionCostReader(sessionManager: ExtensionContext["sessionManager"]): () => number {
     let cachedKey: string | undefined;
     let cachedCost = 0;
 
     return () => {
-        // Every session append moves the leaf, so session and leaf identify the entry set.
-        const key = `${sessionManager.getSessionId()}\0${sessionManager.getLeafId() ?? ""}`;
+        const key = getSessionRevisionKey(sessionManager);
         if (key !== cachedKey) {
             cachedCost = sumSessionCost(sessionManager.getEntries());
             cachedKey = key;
@@ -148,6 +165,7 @@ export function createLiveFooterContext(
     pi: Pick<ExtensionAPI, "getAllTools">,
 ): FooterContext & Pick<ExtensionContext, "ui"> {
     const readSessionCost = createSessionCostReader(ctx.sessionManager);
+    const readContextUsage = createContextUsageReader(ctx);
     const liveContext: FooterContext & Pick<ExtensionContext, "ui"> = {
         get cwd() {
             return ctx.cwd;
@@ -158,7 +176,7 @@ export function createLiveFooterContext(
         modelRegistry: ctx.modelRegistry,
         sessionManager: ctx.sessionManager,
         ui: ctx.ui,
-        getContextUsage: () => ctx.getContextUsage(),
+        getContextUsage: readContextUsage,
         getMcpServerCount: () => getNativeMcpServerCount(pi.getAllTools()),
         getApiSessionCost() {
             if (!isApiKeyBilled(ctx, getFooterRoute(liveContext))) return undefined;

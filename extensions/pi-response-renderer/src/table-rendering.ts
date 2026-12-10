@@ -16,6 +16,8 @@ export type TableRenderInput = TableContent & {
 
 export type TableRenderer = (input: TableRenderInput) => string[];
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function cellWidth(text: string): number {
     return wrapTextWithAnsi(text, Infinity).reduce(
         (width, line) => Math.max(width, visibleWidth(line)),
@@ -27,12 +29,11 @@ function cellWidth(text: string): number {
 // indivisible grapheme; retaining the ANSI sequences keeps adjacent text styled.
 function fitSingleColumn(text: string): string {
     const controls = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/gu;
-    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
     let result = "";
     let offset = 0;
 
     const appendText = (part: string) => {
-        for (const { segment } of segmenter.segment(part)) {
+        for (const { segment } of graphemes.segment(part)) {
             if (visibleWidth(segment) > 1) result += "�";
             else result += segment;
         }
@@ -58,18 +59,15 @@ function wrapCell(text: string, width: number): string[] {
         const leading = /^ +(?=\S)/u.exec(stripVTControlCharacters(line))?.[0].length ?? 0;
         let minimumContentWidth = 1;
         if (
-            [
-                ...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-                    stripVTControlCharacters(line),
-                ),
-            ].some(({ segment }) => visibleWidth(segment) > 1)
+            [...graphemes.segment(stripVTControlCharacters(line))].some(
+                ({ segment }) => visibleWidth(segment) > 1,
+            )
         ) {
             minimumContentWidth = 2;
         }
 
         const indent = " ".repeat(Math.min(leading, Math.max(0, width - minimumContentWidth)));
         const content = sliceByColumn(line, leading, Infinity);
-
         return wrapTextWithAnsi(content, width - indent.length).map((part) => `${indent}${part}`);
     });
 
@@ -242,6 +240,7 @@ export const renderCodexTable: TableRenderer = (input) => {
 
     shrink(widths, floors, metrics, Math.max(0, widths.reduce((a, b) => a + b, 0) - budget));
 
+    const wrappedRows = new Map<readonly string[], string[][]>();
     const affected = input.rows.filter((row) => {
         let tall = 0;
 
@@ -256,7 +255,16 @@ export const renderCodexTable: TableRenderer = (input) => {
                     return true;
 
                 if (m.kind !== "compact") {
-                    const height = wrapCell(value, widths[i]).length;
+                    const wrapped = wrapCell(value, widths[i]);
+                    let cells = wrappedRows.get(row);
+                    if (cells === undefined) {
+                        cells = [];
+                        wrappedRows.set(row, cells);
+                    }
+
+                    cells[i] = wrapped;
+
+                    const height = wrapped.length;
                     if (height >= 4) tall++;
                     if (m.kind === "narrative" && widths[i] < 12 && height >= 7) return true;
                 }
@@ -275,7 +283,8 @@ export const renderCodexTable: TableRenderer = (input) => {
     const result: string[] = [];
 
     [input.headers, ...input.rows].forEach((row, rowIndex) => {
-        const cells = widths.map((size, i) => wrapCell(row[i] ?? "", size));
+        const wrapped = wrappedRows.get(row);
+        const cells = widths.map((size, i) => wrapped?.[i] ?? wrapCell(row[i] ?? "", size));
         const height = Math.max(1, ...cells.map((cell) => cell.length));
         for (let line = 0; line < height; line++) {
             let last = cells.length - 1;

@@ -84,7 +84,7 @@ test("registered transformer renders closed assistant table fences without chang
     onTestFinished,
 }) => {
     const directory = await mkdtemp(join(tmpdir(), "pi-response-renderer-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    onTestFinished(async () => rm(directory, { recursive: true, force: true }));
     const loaded = await discoverAndLoadExtensions(
         [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
         directory,
@@ -123,6 +123,7 @@ test("registered transformer renders closed assistant table fences without chang
             }),
         ).toBe(table);
     }
+
     const handle = await installResponseRendering();
     try {
         const component = new AssistantMessageComponent(

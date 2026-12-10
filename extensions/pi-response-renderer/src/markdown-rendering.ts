@@ -86,7 +86,6 @@ function isMarkdownTheme(value: unknown): value is MarkdownTheme {
         "strikethrough",
         "underline",
     ] as const;
-
     return functionKeys.every((key) => typeof ownDataDescriptor(value, key)?.value === "function");
 }
 
@@ -175,7 +174,7 @@ function markdownPaddingX(markdownInstance: StyledMarkdownInstance): number {
 }
 
 type ThinkingMarkdownFrame = {
-    readonly text: string;
+    text: string;
     readonly paddingX: number;
     readonly theme: MarkdownTheme;
     readonly style: DefaultTextStyle;
@@ -190,8 +189,25 @@ export function invalidateThinkingMarkdown(instance: Markdown): void {
     thinkingMarkdownFrames.get(instance)?.markdown.invalidate();
 }
 
+/** Mirrors Markdown.setText on the plain-thinking clone: clear its render cache, keep its blocks. */
+export function setThinkingMarkdownText(instance: Markdown, text: string): void {
+    const frame = thinkingMarkdownFrames.get(instance);
+    if (frame === undefined) return;
+
+    frame.markdown.setText(text);
+    frame.text = text;
+}
+
+function hasItalicStyle(value: unknown): value is { italic: true } {
+    return (
+        typeof value === "object" && value !== null && "italic" in value && value.italic === true
+    );
+}
+
 /** Pi gives thinking Markdown a default foreground and italic style. */
 export function resolveThinkingMarkdown(instance: Markdown): Markdown | undefined {
+    if (!hasItalicStyle(ownDataDescriptor(instance, "defaultTextStyle")?.value)) return undefined;
+
     const source = getStyledMarkdownInstance(instance);
     const { text, theme, defaultTextStyle: style, options } = source;
     if (
@@ -208,13 +224,17 @@ export function resolveThinkingMarkdown(instance: Markdown): Markdown | undefine
     const colorSample = color("\u0000");
     const cached = thinkingMarkdownFrames.get(instance);
     if (
-        cached?.text === text &&
-        cached.paddingX === paddingX &&
+        cached?.paddingX === paddingX &&
         cached.theme === theme &&
         cached.style === style &&
         cached.options === options &&
         cached.colorSample === colorSample
     ) {
+        if (cached.text !== text) {
+            cached.markdown.setText(text);
+            cached.text = text;
+        }
+
         return cached.markdown;
     }
 

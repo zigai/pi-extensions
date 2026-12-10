@@ -6,7 +6,7 @@ import {
     type LinkedMethodPatchHandle,
 } from "@zigai/pi-extension-internals";
 
-import { highlightEditorRenderLines, type EditorHighlightTarget } from "./editor-highlighting.ts";
+import { EditorHighlightCache, type EditorHighlightTarget } from "./editor-highlighting.ts";
 import {
     highlightMessageLines,
     highlightWebLinkLabelLines,
@@ -14,8 +14,6 @@ import {
     type HighlightStyles,
 } from "./highlight-text.ts";
 import { buildHighlightStyles, type HighlightTheme } from "./highlight-styles.ts";
-import { Type } from "typebox";
-import { Value } from "typebox/value";
 import type { MessageHighlightsConfig } from "./settings.ts";
 
 const MESSAGE_HIGHLIGHTS_PATCH_KEY = Symbol.for("zigai.pi-message-highlights.patched");
@@ -29,6 +27,7 @@ type RenderableInstance = {
 type RenderablePrototype = {
     render: (this: RenderableInstance, width: number) => readonly string[];
 };
+
 type RenderPatchHandle = LinkedMethodPatchHandle<
     RenderableInstance,
     [width: number],
@@ -139,6 +138,10 @@ export async function loadMessageHighlightTargets(): Promise<MessageHighlightTar
         userPrototype: UserMessageComponent.prototype,
         editorPrototype: Editor.prototype,
     };
+}
+
+function isString(value: unknown): value is string {
+    return typeof value === "string";
 }
 
 function isEditorHighlightTarget(
@@ -533,6 +536,7 @@ function patchAssistantPrototype(
 function patchEditorPrototype(
     prototype: RenderablePrototype,
     getStyles: HighlightStylesProvider,
+    cache: EditorHighlightCache,
 ): RenderPatchHandle | undefined {
     if (!isEditorHighlightTarget(prototype)) return undefined;
     return installLinkedRenderPatch(
@@ -544,7 +548,7 @@ function patchEditorPrototype(
             ): readonly string[] {
                 const renderedLines = predecessor.call(this, width);
                 if (isEditorHighlightTarget(this)) {
-                    return highlightEditorRenderLines(this, width, renderedLines, getStyles());
+                    return cache.render(this, width, renderedLines, getStyles());
                 }
 
                 return highlightMessageLines(renderedLines, getStyles());
@@ -577,6 +581,7 @@ export function installMessageHighlightPatch(
     const thinking = { active: 0 };
     const messageCache = new HighlightRenderCache();
     const webCache = new HighlightRenderCache();
+    const editorCache = new EditorHighlightCache();
 
     try {
         const webPrototypes: RenderablePrototype[] = [Text.prototype, Markdown.prototype];
@@ -599,7 +604,7 @@ export function installMessageHighlightPatch(
                                     Object.hasOwn(descriptor, "value")
                                 ) {
                                     const value: unknown = descriptor.value;
-                                    if (Value.Check(Type.String(), value)) source = value;
+                                    if (isString(value)) source = value;
                                 }
                             }
 
@@ -640,7 +645,7 @@ export function installMessageHighlightPatch(
         );
         patches.push(patchRenderablePrototype(targets.userPrototype, getStyles, messageCache));
 
-        const editorPatch = patchEditorPrototype(targets.editorPrototype, getStyles);
+        const editorPatch = patchEditorPrototype(targets.editorPrototype, getStyles, editorCache);
         if (editorPatch !== undefined) patches.push(editorPatch);
     } catch (cause) {
         for (const patch of patches) patch.dispose();
@@ -658,6 +663,7 @@ export function installMessageHighlightPatch(
             for (const patch of patches) patch.dispose();
             messageCache.clear();
             webCache.clear();
+            editorCache.clear();
 
             if (state[MESSAGE_HIGHLIGHTS_PATCH_KEY]?.handle === handle) {
                 delete state[MESSAGE_HIGHLIGHTS_PATCH_KEY];
