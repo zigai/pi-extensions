@@ -71,10 +71,10 @@ clean:
     just --justfile "{{ justfile() }}" remove "coverage" "extensions/*/dist" "extensions/*/coverage" "packages/*/dist" "packages/*/coverage"
     if test -d node_modules/typebox; then node scripts/workspace-tasks.ts clean; fi
     for project in extensions/pi-autoname-session extensions/pi-branch extensions/pi-codex-core extensions/pi-expanded-skills extensions/pi-glowup extensions/pi-goal extensions/pi-settings-ui extensions/pi-toggles packages/pi-extension-settings packages/pi-typed-args; do
-        printf '== %s ==\n' "$project"
+        printf '\n== %s ==\n' "$project"
         just --justfile "$project/Justfile" --working-directory "$project" clean
     done
-    printf '== root ==\n'
+    printf '\n== root ==\n'
     just --justfile "{{ justfile() }}" remove "node_modules" "dist" "coverage" "extensions/*/node_modules" "extensions/*/dist" "extensions/*/coverage" "packages/*/node_modules" "packages/*/dist" "packages/*/coverage" ".pytest_cache" ".ruff_cache" "**/*.tsbuildinfo"
     printf '\ngrand total  %s freed\n' "$(awk '{ k += $1 } END { print k + 0 }' "$CLEAN_TOTAL_FILE" | LC_ALL=C numfmt --from-unit=1024 --to=iec-i --suffix=B --format=%.1f)"
 
@@ -207,7 +207,7 @@ run-checks +steps:
         if [[ -t 1 ]]; then run=(script -qefc "${run[*]@Q}" /dev/null); fi
         if "${run[@]}" < /dev/null > "$log" 2>&1; then status=ok; else status=FAIL; failed+=("$step"); fi
         printf '%-4s  %7.1fs\n' "$status" "$(LC_NUMERIC=C awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN { print b - a }')"
-        if [[ "$status" == FAIL ]]; then sed 's/\r$//; s/^/    /' "$log"; fi
+        if [[ "$status" == FAIL ]]; then sed 's/\r$//; s/^/    /' "$log"; printf '\n'; fi
     done
     if (( ${#failed[@]} )); then printf '%d of %d failed: %s\n' "${#failed[@]}" "$#" "${failed[*]}"; exit 1; fi
     printf 'all %d passed\n' "$#"
