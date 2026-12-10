@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 
-import { compileSchema, StringDecoder } from "../schema-parsing.ts";
+import { compileSchema, guardValidator, StringDecoder } from "../schema-parsing.ts";
 
 export type GlowupWireValue =
     | string
@@ -19,32 +19,37 @@ export type GlowupWireToolResult = {
     readonly details?: GlowupWireValue | undefined;
 };
 
-const GlowupWireValueSchema = Type.Cyclic(
-    {
-        GlowupWireValue: Type.Union([
-            Type.String(),
-            Type.Number(),
-            Type.Boolean(),
-            Type.Null(),
-            Type.Array(Type.Ref("GlowupWireValue")),
-            Type.Record(Type.String(), Type.Union([Type.Ref("GlowupWireValue"), Type.Undefined()])),
-        ]),
-    },
-    "GlowupWireValue",
-);
-const GlowupWireRecordSchema = Type.Record(
-    Type.String(),
-    Type.Union([GlowupWireValueSchema, Type.Undefined()]),
-);
-export const GlowupWireRecordDecoder = compileSchema(GlowupWireRecordSchema);
-const GlowupWireToolResultDecoder = compileSchema(
-    Type.Object({
-        content: Type.Optional(GlowupWireValueSchema),
-        details: Type.Optional(GlowupWireValueSchema),
-    }),
-);
+// Wire values come from tool arguments and results that Pi already holds as JSON. Recursively
+// validating them on every render walks large tool results repeatedly.
+function isGlowupWireRecord(value: unknown): value is GlowupWireRecord {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isGlowupWireArray(value: unknown): value is GlowupWireValue[] {
+    return Array.isArray(value);
+}
+
+function isGlowupWireValue(value: unknown): value is GlowupWireValue {
+    if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+    if (typeof value === "number") return Number.isFinite(value);
+    return typeof value === "object";
+}
+
+function isGlowupWireToolResult(value: unknown): value is GlowupWireToolResult {
+    if (!isGlowupWireRecord(value)) return false;
+
+    const { content, details } = value;
+    return (
+        (content === undefined || isGlowupWireValue(content)) &&
+        (details === undefined || isGlowupWireValue(details))
+    );
+}
+
+export const GlowupWireRecordDecoder = guardValidator(isGlowupWireRecord);
+
+const GlowupWireToolResultDecoder = guardValidator(isGlowupWireToolResult);
 const GlowupWireNumberDecoder = compileSchema(Type.Number());
-const GlowupWireArrayDecoder = compileSchema(Type.Array(GlowupWireValueSchema));
+const GlowupWireArrayDecoder = guardValidator(isGlowupWireArray);
 
 export type GlowupWireCallContext = {
     readonly toolName: string;

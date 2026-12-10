@@ -1,6 +1,7 @@
 import { codexModelRequestProfile, codexReasoningEffortForRequest } from "./models.ts";
 import { buildResponsesLitePrefix } from "./responses-lite-prefix.ts";
 import {
+    isJsonArray,
     JsonArrayDecoder,
     JsonObjectDecoder,
     JsonStringDecoder,
@@ -123,18 +124,39 @@ function responsesLiteReasoning(
 }
 
 function stripInputImageDetail(value: JsonValue): JsonValue {
-    if (Array.isArray(value)) return value.map(stripInputImageDetail);
+    if (isJsonArray(value)) {
+        let stripped: JsonValue[] | undefined;
+        let index = 0;
+        for (const item of value) {
+            const next = stripInputImageDetail(item);
+            if (stripped === undefined && next !== item) stripped = value.slice(0, index);
+            stripped?.push(next);
+            index += 1;
+        }
+
+        return stripped ?? value;
+    }
 
     const record = JsonObjectDecoder.decode(value);
     if (!record) return value;
 
-    const stripped: JsonObjectConstruction = {};
-    for (const [key, item] of Object.entries(record)) {
-        if (record.type === "input_image" && key === "detail") continue;
-        stripped[key] = item === undefined ? undefined : stripInputImageDetail(item);
+    let stripped: JsonObjectConstruction | undefined;
+    const entries = Object.entries(record);
+    let index = 0;
+    for (const [key, item] of entries) {
+        const omitted = record.type === "input_image" && key === "detail";
+        let next = item;
+        if (!omitted && item !== undefined) next = stripInputImageDetail(item);
+
+        if (stripped === undefined && (omitted || next !== item)) {
+            stripped = Object.fromEntries(entries.slice(0, index));
+        }
+
+        if (stripped !== undefined && !omitted) stripped[key] = next;
+        index += 1;
     }
 
-    return stripped;
+    return stripped ?? record;
 }
 
 function isAdditionalToolsItem(value: JsonValue | undefined): boolean {

@@ -110,11 +110,6 @@ export default function extension(pi: ExtensionAPI): void {
         config = nextConfig;
         recovery.applyConfig(pi);
         clearProviderRequestTemplate(ctx.sessionManager.getSessionId());
-
-        if (config.compaction.enabled) {
-            tokenizer.warm();
-        }
-
         syncToolActivation(ctx);
     };
 
@@ -136,9 +131,6 @@ export default function extension(pi: ExtensionAPI): void {
         config = ctx.isProjectTrusted()
             ? readCodexCoreStartupConfig({ cwd: ctx.cwd })
             : readCodexCoreStartupConfig();
-        if (config.compaction.enabled) {
-            tokenizer.warm();
-        }
 
         recovery.start(pi, ctx);
         syncRequestTierWrapper(ctx);

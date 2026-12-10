@@ -7,13 +7,13 @@ import { compileSchema } from "../schema-parsing.ts";
 import { NATIVE_COMPACTION_STRATEGY } from "./messages.ts";
 import {
     isInstructionItem,
+    isJsonArray,
     isRemoteCompactionOutputItem,
-    JsonArrayDecoder,
+    itemContainsShimSummary,
     JsonNumberDecoder,
     JsonObjectDecoder,
     JsonStringDecoder,
-    itemContainsShimSummary,
-    parseResponsesInputItems,
+    parseStrictResponsesInputItems,
     serializeEntriesToResponsesInput,
 } from "./responses-input.ts";
 import type {
@@ -84,11 +84,11 @@ function parseNativeCompactionDetails(value: unknown): NativeCompactionDetails |
     const details = NativeCompactionDetailsValidator.decode(value);
     if (!details) return undefined;
 
-    const compactedWindow = parseResponsesInputItems(details.compactedWindow);
+    const compactedWindow = parseStrictResponsesInputItems(details.compactedWindow);
     const legacyReplacementInput =
         details.replacementInput === undefined
             ? undefined
-            : parseResponsesInputItems(details.replacementInput);
+            : parseStrictResponsesInputItems(details.replacementInput);
     const worldState = NativeCompactionWorldStateValidator.decode(details.worldState);
     const requestMeta =
         details.requestMeta === undefined
@@ -163,13 +163,19 @@ export function findLatestActiveNativeCompactionEntry(
     branch: readonly SessionEntry[],
     match?: NativeCompactionMatch,
 ): FoundNativeCompactionEntry | undefined {
-    const latestNative = findLatestNativeCompactionEntry(branch, match);
-    if (!latestNative) return undefined;
+    for (let index = branch.length - 1; index >= 0; index -= 1) {
+        const entry = branch[index];
+        if (!entry || entry.type !== "compaction") continue;
 
-    const superseded = branch
-        .slice(latestNative.index + 1)
-        .some((entry) => entry.type === "compaction");
-    return superseded ? undefined : latestNative;
+        // Any later compaction supersedes earlier native checkpoints, so only the latest one can be active.
+        const details = parseNativeCompactionDetails(entry.details);
+        if (!details) return undefined;
+        if (match && !nativeCompactionMatches(details, match)) return undefined;
+
+        return { entry: { ...entry, details }, index };
+    }
+
+    return undefined;
 }
 
 export function nativeCompactionMatches(
@@ -408,19 +414,18 @@ function updateStableFingerprint(
         return;
     }
 
-    const array = JsonArrayDecoder.decode(value);
-    if (array !== undefined) {
-        if (seen.has(array)) {
+    if (isJsonArray(value)) {
+        if (seen.has(value)) {
             hash.update("circular;");
             return;
         }
 
-        seen.add(array);
-        hash.update(`array:${array.length}[`);
+        seen.add(value);
+        hash.update(`array:${value.length}[`);
 
-        for (const item of array) updateStableFingerprint(hash, item, stats, seen);
+        for (const item of value) updateStableFingerprint(hash, item, stats, seen);
         hash.update("];");
-        seen.delete(array);
+        seen.delete(value);
 
         return;
     }
@@ -434,7 +439,7 @@ function updateStableFingerprint(
     seen.add(object);
     hash.update("object{");
 
-    const keys = Object.keys(object).sort((left, right) => left.localeCompare(right));
+    const keys = Object.keys(object).sort();
     for (const key of keys) {
         updateStableFingerprint(hash, key, stats, seen);
         updateStableFingerprint(hash, object[key], stats, seen);

@@ -26,8 +26,7 @@ export class WebRunPageIndex {
             const refId = marker[1];
             if (refId === undefined) continue;
 
-            const header = rawOutput.slice(0, marker.index).replace(/\r?\n$/u, "");
-            const headerLine = header.slice(header.lastIndexOf("\n") + 1);
+            const headerLine = lineBefore(rawOutput, marker.index);
             const body = rawOutput.slice(marker.index, markers[index + 1]?.index);
             const url = HEADER_URL.exec(headerLine)?.[1] ?? this.#failedSectionUrl(body);
             if (url !== undefined) this.#urls.set(refId, url);
@@ -56,4 +55,15 @@ export class WebRunPageIndex {
         if (refId === undefined) return undefined;
         return /^https?:\/\//u.test(refId) ? refId : this.#urls.get(refId);
     }
+}
+
+function lineBefore(text: string, index: number): string {
+    let end = index;
+    if (text[end - 1] === "\n") {
+        end -= 1;
+        if (text[end - 1] === "\r") end -= 1;
+    }
+
+    if (end === 0) return "";
+    return text.slice(text.lastIndexOf("\n", end - 1) + 1, end);
 }

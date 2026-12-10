@@ -1,4 +1,4 @@
-import { diffPatchLines } from "./line-diff.ts";
+import { diffPatchLines, longestCommonSubsequenceLength, type PatchLineEdit } from "./line-diff.ts";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -94,6 +94,11 @@ type ApplyPatchLineChangeCounts = {
     readonly removedLines: number;
 };
 
+type PlannedPatchHunk = {
+    readonly summary: ApplyPatchFileLineSummary;
+    readonly diff: string;
+};
+
 const COMPACT_DIFF_LINE_LIMIT = 80;
 
 export function registerApplyPatchTool(pi: ExtensionAPI): void {
@@ -171,18 +176,25 @@ export function createApplyPatchTool(): ToolDefinition<
                 const parsed = parseApplyPatch(
                     ApplyPatchArgumentObjectDecoder.decode(args)?.patch ?? "",
                 );
-                const summary = parsed.isErr()
-                    ? "patch"
-                    : formatPatchCallSummary(summarizePlannedPatchLines(parsed.value.hunks));
+                let summary = "patch";
+                let diff = "";
+                if (parsed.isOk()) {
+                    const planned = parsed.value.hunks.map((hunk) => planPatchHunk(hunk));
+                    summary = formatPatchCallSummary(
+                        summarizePatchFiles(planned.map((hunk) => hunk.summary)),
+                    );
+                    diff = planned
+                        .map((hunk) => hunk.diff)
+                        .filter((hunkDiff) => hunkDiff.length > 0)
+                        .join("\n\n");
+                }
+
                 let text =
                     theme.fg("toolTitle", theme.bold("apply_patch ")) +
                     theme.fg(
                         summary.length > 0 ? "accent" : "dim",
                         summary.length > 0 ? summary : "...",
                     );
-                const diff = parsed.isErr()
-                    ? ""
-                    : summarizePlannedPatchDiffPreview(parsed.value.hunks);
                 if (diff.length > 0) {
                     text += `\n\n${renderApplyPatchDiff(truncateDiffLines(diff, COMPACT_DIFF_LINE_LIMIT), theme)}`;
                 }
@@ -268,6 +280,7 @@ function prepareApplyPatchArguments(args: unknown): ApplyPatchParams {
     const normalized = normalizeApplyPatchArguments(args);
     if (!ApplyPatchParametersValidator.check(normalized))
         throw new Error("Invalid apply_patch arguments.");
+
     return normalized;
 }
 
@@ -288,27 +301,58 @@ function normalizeApplyPatchArguments(args: unknown): ApplyPatchParams | undefin
     return patch === undefined ? undefined : { patch };
 }
 
-function summarizePlannedPatchDiffPreview(hunks: readonly ApplyPatchHunk[]): string {
-    return hunks
-        .map((hunk) => formatPlannedPatchHunkDiff(hunk))
-        .filter((diff) => diff.length > 0)
-        .join("\n\n");
-}
-
-function formatPlannedPatchHunkDiff(hunk: ApplyPatchHunk): string {
+function planPatchHunk(hunk: ApplyPatchHunk): PlannedPatchHunk {
     if (hunk.type === "add") {
-        const lines = splitContentLines(hunk.contents).map((line) => `+ ${line}`);
-        return lines.length === 0 ? "" : `${hunk.path}\n${lines.join("\n")}`;
+        const contentLines = splitContentLines(hunk.contents);
+        const summary: ApplyPatchFileLineSummary = {
+            action: "A",
+            path: hunk.path,
+            addedLines: contentLines.length,
+            removedLines: 0,
+        };
+        if (contentLines.length === 0) return { summary, diff: "" };
+
+        const lines = contentLines.map((line) => `+ ${line}`);
+        return { summary, diff: `${hunk.path}\n${lines.join("\n")}` };
     }
 
-    if (hunk.type === "delete") return "";
+    if (hunk.type === "delete") {
+        return {
+            summary: { action: "D", path: hunk.path, addedLines: 0, removedLines: undefined },
+            diff: "",
+        };
+    }
 
-    const lines = hunk.chunks.flatMap((chunk) => [
-        ...formatChangeContextLine(chunk.changeContext),
-        ...formatDisplayLineDiff(chunk.oldLines, chunk.newLines),
-    ]);
-    const path = hunk.movePath === undefined ? hunk.path : `${hunk.path} → ${hunk.movePath}`;
-    return lines.length === 0 ? "" : `${path}\n${lines.join("\n")}`;
+    let addedLines = 0;
+    let removedLines = 0;
+    const lines: string[] = [];
+    for (const chunk of hunk.chunks) {
+        lines.push(...formatChangeContextLine(chunk.changeContext));
+
+        for (const edit of diffPatchLines(chunk.oldLines, chunk.newLines)) {
+            if (edit.kind === "addition") addedLines += 1;
+            if (edit.kind === "deletion") removedLines += 1;
+            lines.push(formatDisplayLineEdit(edit));
+        }
+    }
+
+    let originalPath: string | undefined;
+    let displayPath = hunk.path;
+    if (hunk.movePath !== undefined) {
+        originalPath = hunk.path;
+        displayPath = `${hunk.path} → ${hunk.movePath}`;
+    }
+
+    const summary: ApplyPatchFileLineSummary = {
+        action: "M",
+        path: hunk.movePath ?? hunk.path,
+        originalPath,
+        addedLines,
+        removedLines,
+    };
+    if (lines.length === 0) return { summary, diff: "" };
+
+    return { summary, diff: `${displayPath}\n${lines.join("\n")}` };
 }
 
 function formatChangeContextLine(changeContext: string | undefined): readonly string[] {
@@ -451,10 +495,6 @@ function renderApplyPatchDiffLine(line: string, theme: Theme): string {
     return theme.fg("muted", line);
 }
 
-function summarizePlannedPatchLines(hunks: readonly ApplyPatchHunk[]): ApplyPatchLineSummary {
-    return summarizePatchFiles(hunks.map((hunk) => summarizePlannedPatchFile(hunk)));
-}
-
 function summarizeAppliedPatchLines(
     changes: readonly AppliedPatchFileChange[],
     hunks: readonly ApplyPatchHunk[],
@@ -479,31 +519,6 @@ function summarizePatchFiles(files: readonly ApplyPatchFileLineSummary[]): Apply
     }
 
     return { files, addedLines, removedLines, unknownRemovedFileCount };
-}
-
-function summarizePlannedPatchFile(hunk: ApplyPatchHunk): ApplyPatchFileLineSummary {
-    if (hunk.type === "add") {
-        return {
-            action: "A",
-            path: hunk.path,
-            addedLines: countTextLines(hunk.contents),
-            removedLines: 0,
-        };
-    }
-
-    if (hunk.type === "delete") {
-        return { action: "D", path: hunk.path, addedLines: 0, removedLines: undefined };
-    }
-
-    const stats = countUpdateLineChanges(hunk);
-
-    return {
-        action: "M",
-        path: hunk.movePath ?? hunk.path,
-        originalPath: hunk.movePath === undefined ? undefined : hunk.path,
-        addedLines: stats.addedLines,
-        removedLines: stats.removedLines,
-    };
 }
 
 function summarizeAppliedPatchFile(
@@ -648,14 +663,10 @@ function countTextLines(text: string): number {
     return splitContentLines(text).length;
 }
 
-function formatDisplayLineDiff(
-    oldLines: readonly string[],
-    newLines: readonly string[],
-): readonly string[] {
-    return diffPatchLines(oldLines, newLines).map((line) => {
-        const prefix = line.kind === "context" ? "  " : line.kind === "addition" ? "+ " : "- ";
-        return `${prefix}${line.text}`;
-    });
+function formatDisplayLineEdit(edit: PatchLineEdit): string {
+    if (edit.kind === "addition") return `+ ${edit.text}`;
+    if (edit.kind === "deletion") return `- ${edit.text}`;
+    return `  ${edit.text}`;
 }
 
 function splitContentLines(text: string): readonly string[] {
@@ -664,28 +675,4 @@ function splitContentLines(text: string): readonly string[] {
     const withoutTrailingLineBreak = text.endsWith("\n") ? text.slice(0, -1) : text;
     if (withoutTrailingLineBreak.length === 0) return [];
     return withoutTrailingLineBreak.split("\n");
-}
-
-function longestCommonSubsequenceLength(
-    oldLines: readonly string[],
-    newLines: readonly string[],
-): number {
-    let previousRow = makeZeroRow(newLines.length + 1);
-    for (const oldLine of oldLines) {
-        const currentRow = makeZeroRow(newLines.length + 1);
-        for (let newIndex = 0; newIndex < newLines.length; newIndex += 1) {
-            currentRow[newIndex + 1] =
-                oldLine === newLines[newIndex]
-                    ? (previousRow[newIndex] ?? 0) + 1
-                    : Math.max(previousRow[newIndex + 1] ?? 0, currentRow[newIndex] ?? 0);
-        }
-
-        previousRow = currentRow;
-    }
-
-    return previousRow[newLines.length] ?? 0;
-}
-
-function makeZeroRow(length: number): number[] {
-    return Array.from<number>({ length }).fill(0);
 }

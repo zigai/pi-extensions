@@ -21,7 +21,7 @@ import {
 import { Type } from "typebox";
 
 import { isModelWithStringApi } from "../codex/auth.ts";
-import { compileSchema } from "../schema-parsing.ts";
+import { compileSchema, guardValidator } from "../schema-parsing.ts";
 import { NATIVE_COMPACTION_SHIM_SUMMARY } from "./messages.ts";
 import type {
     BuildPromptInputResult,
@@ -67,76 +67,122 @@ const HostProviderManifestDecoder = compileSchema(
         }),
     }),
 );
-const hostPackageUrl = pathToFileURL(join(getPackageDir(), "package.json"));
-const providerManifestPath = findPackageJSON("@earendil-works/pi-ai", hostPackageUrl);
-if (providerManifestPath === undefined)
-    throw new Error("The running Pi does not provide its AI package.");
 
-const rawProviderManifest: unknown = JSON.parse(readFileSync(providerManifestPath, "utf8"));
-const providerManifest = HostProviderManifestDecoder.decode(rawProviderManifest);
-if (providerManifest === undefined)
-    throw new Error("The running Pi does not export the required Responses transcript APIs.");
+type HostProviderModules = NonNullable<ReturnType<typeof HostProviderModulesDecoder.decode>>;
 
-const providerPackageUrl = pathToFileURL(providerManifestPath);
-const requireHost = createRequire(hostPackageUrl);
-const hostModules = HostProviderModulesDecoder.decode([
-    requireHost(
-        fileURLToPath(
-            new URL(
-                providerManifest.exports["./api/*"].import.replace("*", "openai-responses-shared"),
-                providerPackageUrl,
-            ),
-        ),
-    ),
-    requireHost(
-        fileURLToPath(
-            new URL(
-                providerManifest.exports["./api/*"].import.replace("*", "constrained-sampling"),
-                providerPackageUrl,
-            ),
-        ),
-    ),
-    requireHost(
-        fileURLToPath(
-            new URL(
-                providerManifest.exports["./utils/*"].import.replace("*", "transcript"),
-                providerPackageUrl,
-            ),
-        ),
-    ),
-]);
-if (hostModules === undefined)
-    throw new Error("The running Pi does not provide the required Responses transcript APIs.");
+let hostProviderModules: HostProviderModules | undefined;
 
-const [responsesApi, grammarApi, transcriptApi] = hostModules;
+function loadHostProviderModules(): HostProviderModules {
+    if (hostProviderModules !== undefined) return hostProviderModules;
 
-const JsonValueSchema = Type.Cyclic(
-    {
-        JsonValue: Type.Union([
-            Type.Null(),
-            Type.Boolean(),
-            Type.Number(),
-            Type.String(),
-            Type.Array(Type.Ref("JsonValue")),
-            Type.Record(Type.String(), Type.Union([Type.Ref("JsonValue"), Type.Undefined()])),
-        ]),
-    },
-    "JsonValue",
-);
-const JsonObjectSchema = Type.Record(
-    Type.String(),
-    Type.Union([JsonValueSchema, Type.Undefined()]),
-);
-export const JsonValueDecoder = compileSchema(JsonValueSchema);
-export const JsonArrayDecoder = compileSchema(Type.Array(JsonValueSchema));
-export const JsonObjectDecoder = compileSchema(JsonObjectSchema);
-export const ResponsesPayloadDecoder = compileSchema(
-    Type.Intersect([
-        JsonObjectSchema,
-        Type.Object({ model: Type.String(), input: Type.Array(JsonObjectSchema) }),
-    ]),
-);
+    const hostPackageUrl = pathToFileURL(join(getPackageDir(), "package.json"));
+    const providerManifestPath = findPackageJSON("@earendil-works/pi-ai", hostPackageUrl);
+    if (providerManifestPath === undefined)
+        throw new Error("The running Pi does not provide its AI package.");
+
+    const rawProviderManifest: unknown = JSON.parse(readFileSync(providerManifestPath, "utf8"));
+    const providerManifest = HostProviderManifestDecoder.decode(rawProviderManifest);
+    if (providerManifest === undefined)
+        throw new Error("The running Pi does not export the required Responses transcript APIs.");
+
+    const providerPackageUrl = pathToFileURL(providerManifestPath);
+    const requireHost = createRequire(hostPackageUrl);
+    const hostModulePath = (pattern: string, name: string): string =>
+        fileURLToPath(new URL(pattern.replace("*", name), providerPackageUrl));
+
+    const apiPattern = providerManifest.exports["./api/*"].import;
+    const utilsPattern = providerManifest.exports["./utils/*"].import;
+    const modules = HostProviderModulesDecoder.decode([
+        requireHost(hostModulePath(apiPattern, "openai-responses-shared")),
+        requireHost(hostModulePath(apiPattern, "constrained-sampling")),
+        requireHost(hostModulePath(utilsPattern, "transcript")),
+    ]);
+    if (modules === undefined)
+        throw new Error("The running Pi does not provide the required Responses transcript APIs.");
+
+    hostProviderModules = modules;
+    return modules;
+}
+
+// Nested values are narrowed shallowly: their containers were already validated once at the
+// boundary, and re-walking multi-megabyte Responses payloads at every level dominates request time.
+function isJsonObjectValue(value: unknown): value is JsonObject {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isJsonArrayValue(value: unknown): value is JsonValue[] {
+    return Array.isArray(value);
+}
+
+function isJsonValue(value: unknown): value is JsonValue {
+    if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+    if (typeof value === "number") return Number.isFinite(value);
+
+    return typeof value === "object";
+}
+
+type PendingJsonTreeEntry =
+    | { readonly kind: "enter"; readonly value: unknown }
+    | { readonly kind: "exit"; readonly value: object };
+
+// Iterative so deeply nested input cannot overflow the call stack. Cycles are rejected because
+// they cannot be serialized; shared acyclic containers are verified once.
+function isJsonValueTree(value: unknown): value is JsonValue {
+    const pending: PendingJsonTreeEntry[] = [{ kind: "enter", value }];
+    const ancestors = new Set<object>();
+    const verified = new WeakSet();
+
+    while (pending.length > 0) {
+        const entry = pending.pop();
+        if (entry === undefined) break;
+
+        if (entry.kind === "exit") {
+            ancestors.delete(entry.value);
+            verified.add(entry.value);
+            continue;
+        }
+
+        const current = entry.value;
+        if (!isJsonValue(current)) return false;
+        if (current === null || typeof current !== "object") continue;
+        if (ancestors.has(current)) return false;
+        if (verified.has(current)) continue;
+
+        ancestors.add(current);
+        pending.push({ kind: "exit", value: current });
+
+        if (isJsonArrayValue(current)) {
+            for (const item of current) pending.push({ kind: "enter", value: item });
+            continue;
+        }
+
+        for (const item of Object.values(current)) {
+            if (item !== undefined) pending.push({ kind: "enter", value: item });
+        }
+    }
+
+    return true;
+}
+
+function isDeepJsonObject(value: unknown): value is JsonObject {
+    return isJsonObjectValue(value) && isJsonValueTree(value);
+}
+
+function isResponsesPayload(value: unknown): value is ResponsesPayload {
+    if (!isDeepJsonObject(value) || typeof value.model !== "string") return false;
+
+    const input = value.input;
+    return isJsonArray(input) && input.every(isJsonObjectValue);
+}
+
+export const JsonValueDecoder = guardValidator(isJsonValue);
+export const JsonArrayDecoder = guardValidator(isJsonArrayValue);
+export const JsonObjectDecoder = guardValidator(isJsonObjectValue);
+export const DeepJsonObjectDecoder = guardValidator(isDeepJsonObject);
+export const ResponsesPayloadDecoder = guardValidator(isResponsesPayload);
+
 const StringValidator = compileSchema(Type.String());
+
 export const JsonStringDecoder = StringValidator;
 export const JsonNumberDecoder = compileSchema(Type.Number());
 const DetailedImageDecoder = compileSchema(
@@ -185,6 +231,7 @@ export function serializeEntriesToResponsesInput(
             .filter((entry) => selectedIds.has(entry.sourceEntry.id))
             .flatMap((entry) => entry.messages),
     );
+    const [, , transcriptApi] = loadHostProviderModules();
     const declaredTools = transcriptApi.getDeclaredTools(convertToLlm(projection.messages));
     return serializeMessagesToResponsesInput(
         model,
@@ -215,6 +262,7 @@ function serializeMessagesToResponsesInput(
         ];
     }
 
+    const [responsesApi, grammarApi, transcriptApi] = loadHostProviderModules();
     const compat = JsonObjectDecoder.decode(model.compat);
     const supportsOpenAIGrammarTools = compat?.supportsOpenAIGrammarTools === true;
     const supportsMidConvoSystemMessages = compat?.supportsMidConvoSystemMessages === true;
@@ -237,11 +285,13 @@ function serializeMessagesToResponsesInput(
     if (leading?.role === "system") {
         const messages = [...context.messages];
         const system = { ...leading, content: "", sections: {} };
+
         // Only the in-place changes layout emits removal notices.
         if (supportsMidConvoSystemMessages && supportsAdditionalTools) system.toolsRemoved = [];
         messages[leadingIndex] = system;
         context = transcriptApi.normalizeContext({ messages });
     }
+
     const converted = responsesApi.convertResponsesMessages(
         model,
         context,
@@ -311,6 +361,14 @@ function restoreImageDetails(
 
 export function parseResponsesPayload(value: unknown): ResponsesPayload | undefined {
     return ResponsesPayloadDecoder.decode(value);
+}
+
+/** Parses persisted input items, validating every nested value as JSON. */
+export function parseStrictResponsesInputItems(value: unknown): ResponsesInputItem[] | undefined {
+    const items = parseResponsesInputItems(value);
+    if (items === undefined || !isJsonValueTree(items)) return undefined;
+
+    return items;
 }
 
 export function parseResponsesInputItems(value: unknown): ResponsesInputItem[] | undefined {

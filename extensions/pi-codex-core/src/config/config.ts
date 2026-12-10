@@ -102,9 +102,47 @@ export function getCodexCoreConfigPath(agentDir: string = getAgentDir()): string
     return getCodexCoreGlobalConfigPath(agentDir);
 }
 
+let bundledConfigSchemaText: string | undefined;
+
+type SyncedFileStat = {
+    readonly ino: number;
+    readonly mtimeMs: number;
+    readonly ctimeMs: number;
+    readonly size: number;
+};
+
+const syncedConfigSchemaPaths = new Map<string, SyncedFileStat>();
+
+function safeStat(path: string): SyncedFileStat | undefined {
+    try {
+        const stats = statSync(path, { throwIfNoEntry: false });
+        if (stats === undefined) return undefined;
+
+        return { ino: stats.ino, mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs, size: stats.size };
+    } catch {
+        return undefined;
+    }
+}
+
+function sameFileStat(left: SyncedFileStat, right: SyncedFileStat): boolean {
+    return (
+        left.ino === right.ino &&
+        left.mtimeMs === right.mtimeMs &&
+        left.ctimeMs === right.ctimeMs &&
+        left.size === right.size
+    );
+}
+
+function readBundledConfigSchemaText(): string {
+    bundledConfigSchemaText ??= readFileSync(
+        join(import.meta.dirname, "../../config.schema.json"),
+        "utf8",
+    );
+    return bundledConfigSchemaText;
+}
+
 export function codexCoreConfigJsonSchema(): JsonObject {
-    const content = readFileSync(join(import.meta.dirname, "../../config.schema.json"), "utf8");
-    const parsed = JsonObjectDecoder.decode(JSON.parse(content));
+    const parsed = JsonObjectDecoder.decode(JSON.parse(readBundledConfigSchemaText()));
     if (parsed === undefined) {
         throw new Error("config.schema.json is not a valid JSON object.");
     }
@@ -114,10 +152,22 @@ export function codexCoreConfigJsonSchema(): JsonObject {
 
 export function ensureCodexCoreGlobalConfigFiles(agentDir: string = getAgentDir()): void {
     writeJsonFileIfMissing(getCodexCoreGlobalConfigPath(agentDir), DEFAULT_CODEX_CORE_CONFIG_JSON);
-    writeJsonFileIfChanged(
-        getCodexCoreGlobalConfigSchemaPath(agentDir),
-        codexCoreConfigJsonSchema(),
-    );
+
+    const schemaPath = getCodexCoreGlobalConfigSchemaPath(agentDir);
+    const synced = syncedConfigSchemaPaths.get(schemaPath);
+    if (synced !== undefined) {
+        const existing = safeStat(schemaPath);
+        if (existing !== undefined && sameFileStat(existing, synced)) return;
+    }
+
+    if (!writeFileIfChanged(schemaPath, readBundledConfigSchemaText())) {
+        syncedConfigSchemaPaths.delete(schemaPath);
+        return;
+    }
+
+    const written = safeStat(schemaPath);
+    if (written === undefined) syncedConfigSchemaPaths.delete(schemaPath);
+    else syncedConfigSchemaPaths.set(schemaPath, written);
 }
 
 function formatTypeboxErrorMessage(instancePath: string): string {
@@ -338,15 +388,14 @@ function existingConfigWriteBlocker(configPath: string): string | undefined {
     return `Refusing to overwrite ${unsafeDiagnostic.reason === "malformed-json" ? "malformed" : "unreadable"} config: ${configPath}`;
 }
 
-type ScaffoldedJson =
-    | typeof DEFAULT_CODEX_CORE_CONFIG_JSON
-    | ReturnType<typeof codexCoreConfigJsonSchema>;
-
-function serializeJson(value: ScaffoldedJson): string {
+function serializeJson(value: typeof DEFAULT_CODEX_CORE_CONFIG_JSON): string {
     return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function writeJsonFileIfMissing(filePath: string, value: ScaffoldedJson): void {
+function writeJsonFileIfMissing(
+    filePath: string,
+    value: typeof DEFAULT_CODEX_CORE_CONFIG_JSON,
+): void {
     if (existsSync(filePath)) return;
 
     try {
@@ -366,20 +415,21 @@ function writeJsonFileIfMissing(filePath: string, value: ScaffoldedJson): void {
     }
 }
 
-function writeJsonFileIfChanged(filePath: string, value: ScaffoldedJson): void {
-    const nextContent = serializeJson(value);
-
+function writeFileIfChanged(filePath: string, nextContent: string): boolean {
     try {
-        if (existsSync(filePath) && readFileSync(filePath, "utf8") === nextContent) return;
+        if (existsSync(filePath) && readFileSync(filePath, "utf8") === nextContent) return true;
 
         mkdirSync(dirname(filePath), { recursive: true });
         writeFileAtomically(filePath, nextContent, existingFileMode(filePath, 0o644));
+
+        return true;
     } catch (cause: unknown) {
         const message = cause instanceof Error ? cause.message : String(cause);
         reportExtensionDiagnostic(
             `[pi-codex-core] Failed to write ${filePath}: ${message}`,
             "warning",
         );
+        return false;
     }
 }
 

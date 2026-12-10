@@ -42,25 +42,18 @@ export async function recentImageContents(
         }
     }
 
-    const images: ImageContent[] = [];
-    for (const imageRef of imageRefs.reverse()) {
-        options.signal?.throwIfAborted();
+    options.signal?.throwIfAborted();
+    return Promise.all(
+        imageRefs.reverse().map(async (imageRef) => {
+            if (imageRef.kind === "inline") return imageRef.content;
 
-        if (imageRef.kind === "inline") {
-            images.push(imageRef.content);
-            continue;
-        }
-
-        images.push(
-            await prepareCodexPromptImageContent(
+            return prepareCodexPromptImageContent(
                 await loadImageContent(imageRef.path, ctx.cwd, options),
                 "high",
                 options,
-            ),
-        );
-    }
-
-    return images;
+            );
+        }),
+    );
 }
 
 function extractImageRefsFromEntry(entry: SessionEntry): RecentImageRef[] {

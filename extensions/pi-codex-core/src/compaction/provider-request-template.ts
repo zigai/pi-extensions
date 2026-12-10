@@ -1,6 +1,10 @@
 import { Type } from "typebox";
 
-import { JsonObjectDecoder, textFromResponsesContent } from "./responses-input.ts";
+import {
+    DeepJsonObjectDecoder,
+    JsonObjectDecoder,
+    textFromResponsesContent,
+} from "./responses-input.ts";
 import { compileSchema } from "../schema-parsing.ts";
 import type {
     ProviderRequestLayout,
@@ -61,7 +65,7 @@ const ProviderRequestTemplateDecoder = {
                 payload,
                 "service_tier",
             )?.value;
-            const request = JsonObjectDecoder.decode({
+            const request = DeepJsonObjectDecoder.decode({
                 model: modelValue,
                 instructions: instructionsValue,
                 tools: toolsValue,
@@ -75,7 +79,7 @@ const ProviderRequestTemplateDecoder = {
             const rawFirstInput: unknown = Object.getOwnPropertyDescriptor(input, "0")?.value;
             const hasAdditionalTools = isAdditionalToolsRecord(rawFirstInput);
             const additionalToolsItem = hasAdditionalTools
-                ? JsonObjectDecoder.decode(rawFirstInput)
+                ? DeepJsonObjectDecoder.decode(rawFirstInput)
                 : undefined;
             if (hasAdditionalTools && !additionalToolsItem) return undefined;
 
@@ -152,7 +156,7 @@ function leadingLiteInstructionItems(input: readonly unknown[]): ResponsesInputI
             break;
         }
 
-        const item = JsonObjectDecoder.decode(rawItem);
+        const item = DeepJsonObjectDecoder.decode(rawItem);
         if (!item) return undefined;
 
         items.push(item);

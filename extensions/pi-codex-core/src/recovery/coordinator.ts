@@ -7,6 +7,7 @@ import { compileSchema } from "../schema-parsing.ts";
 import type { CodexCoreConfig } from "../config/config.ts";
 
 export const CODEX_RECOVERY_ENTRY_TYPE = "pi-codex-core.recovery";
+
 const RECOVERY_STATE_VERSION = 1;
 const TERMINAL_ERROR_PATTERN =
     /aborted|cancel(?:led)?|context (?:length|window)|prompt (?:is )?too long|usage limit|quota|billing|insufficient[_ ]quota|authentication|unauthori[sz]ed|forbidden|invalid api key/i;
@@ -121,10 +122,16 @@ export class CodexRecoveryCoordinator {
         if (!assistant || !this.started || !this.getConfig().recovery.enabled) return;
 
         if (assistant.stopReason !== "error") {
+            const hadRecoveryState =
+                this.recoveryAttempt !== 0 ||
+                this.resumeAtMs !== undefined ||
+                this.errorMessage !== undefined ||
+                this.scheduledTask !== undefined;
+
             this.resetRecovery();
 
             if (this.pendingFollowUps.length > 0) this.schedule(pi, ctx, 0, false);
-            else this.persist(pi);
+            else if (hadRecoveryState) this.persist(pi);
 
             return;
         }

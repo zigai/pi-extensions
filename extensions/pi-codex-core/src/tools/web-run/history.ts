@@ -39,15 +39,9 @@ export async function recentWebSearchInput(
     tokenizer: CodexTokenizer,
     options: TokenizerOperationOptions = {},
 ): Promise<readonly WebSearchInputItem[] | undefined> {
-    const messages = ctx.sessionManager.getBranch().flatMap((entry) => visibleMessage(entry) ?? []);
-    const latestUserIndex = findPreviousUserIndex(messages, messages.length);
-    if (latestUserIndex < 0) return undefined;
+    const retained = recentVisibleMessages(ctx.sessionManager.getBranch());
+    if (retained === undefined) return undefined;
 
-    const previousUserIndex = findPreviousUserIndex(messages, latestUserIndex);
-    const retained = messages.slice(
-        previousUserIndex >= 0 ? previousUserIndex : latestUserIndex,
-        latestUserIndex + 1,
-    );
     const input: WebSearchInputItem[] = [];
     let assistantTokensRemaining = ASSISTANT_CONTEXT_TOKEN_LIMIT;
 
@@ -82,12 +76,35 @@ export async function recentWebSearchInput(
     return input.length > 0 ? input : undefined;
 }
 
-function findPreviousUserIndex(messages: readonly VisibleMessage[], before: number): number {
-    for (let index = before - 1; index >= 0; index -= 1) {
-        if (messages[index]?.role === "user") return index;
+function recentVisibleMessages(
+    branch: readonly SessionEntry[],
+): readonly VisibleMessage[] | undefined {
+    const retained: VisibleMessage[] = [];
+    let userMessageCount = 0;
+    let lastUserRetainedIndex = -1;
+    for (let index = branch.length - 1; index >= 0 && userMessageCount < 2; index -= 1) {
+        const entry = branch[index];
+        if (entry === undefined) continue;
+
+        const message = visibleMessage(entry);
+        if (message === undefined) continue;
+
+        if (message.role === "user") {
+            userMessageCount += 1;
+            lastUserRetainedIndex = retained.length;
+        } else if (userMessageCount === 0) {
+            continue;
+        }
+
+        retained.push(message);
     }
 
-    return -1;
+    if (userMessageCount === 0) return undefined;
+
+    // With a single user message, the window starts at that message.
+    if (userMessageCount === 1) retained.length = lastUserRetainedIndex + 1;
+
+    return retained.reverse();
 }
 
 function visibleMessage(entry: SessionEntry): VisibleMessage | undefined {

@@ -1376,7 +1376,7 @@ test("imagegen saves generated images sequentially", async () => {
             activeSaves += 1;
             maxActiveSaves = Math.max(maxActiveSaves, activeSaves);
             await Promise.resolve();
-            savedOrder.push(args.base64);
+            savedOrder.push(args.bytes.toString("base64"));
             activeSaves -= 1;
             return {
                 path: `/tmp/${args.index}.png`,
@@ -1641,12 +1641,11 @@ test("saves generated images outside the workspace", async () => {
         await mkdir(cwd, { recursive: true });
         await writeFile(join(cwd, "latest.png"), "do not replace");
         const png = solidPngBytes(1, 1, [10, 20, 30, 255]);
-        const base64 = png.toString("base64");
         const saved = await saveGeneratedImage({
             sessionId: "session/1",
             toolCallId: "call*1",
             index: 0,
-            base64,
+            bytes: png,
             agentDir,
         });
         const imagePath = join(agentDir, "pi-codex-core", "imagegen", "session_1", "call_1.png");
@@ -1674,7 +1673,7 @@ test("cancelled generated image saves do not create artifacts", async () => {
                     sessionId: "session/1",
                     toolCallId: "call/1",
                     index: 0,
-                    base64: solidPngBytes(1, 1, [10, 20, 30, 255]).toString("base64"),
+                    bytes: solidPngBytes(1, 1, [10, 20, 30, 255]),
                     agentDir,
                 },
                 { signal: controller.signal },
@@ -1778,20 +1777,18 @@ test("allocates unique generated image artifact names on retry", async () => {
     try {
         const firstPng = solidPngBytes(1, 1, [255, 0, 0, 255]);
         const secondPng = solidPngBytes(1, 1, [0, 255, 0, 255]);
-        const firstBase64 = firstPng.toString("base64");
-        const secondBase64 = secondPng.toString("base64");
         const first = await saveGeneratedImage({
             sessionId: "session/1",
             toolCallId: "call/1",
             index: 0,
-            base64: firstBase64,
+            bytes: firstPng,
             agentDir,
         });
         const second = await saveGeneratedImage({
             sessionId: "session/1",
             toolCallId: "call*1",
             index: 0,
-            base64: secondBase64,
+            bytes: secondPng,
             agentDir,
         });
 

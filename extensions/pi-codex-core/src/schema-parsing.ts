@@ -23,6 +23,15 @@ function createSchemaValidator<TValue>(
     };
 }
 
+export function guardValidator<TValue>(
+    guard: (value: unknown) => value is TValue,
+): SchemaValidator<TValue> {
+    return createSchemaValidator((value): TValue => {
+        if (!guard(value)) throw new Error("Value does not match the expected shape.");
+        return value;
+    });
+}
+
 export function compileSchema<const T extends TSchema>(schema: T): SchemaValidator<Static<T>> {
     const validator = Compile(schema);
 

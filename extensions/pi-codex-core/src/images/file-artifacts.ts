@@ -73,7 +73,7 @@ export async function saveGeneratedImage(
         readonly sessionId: string;
         readonly toolCallId: string;
         readonly index: number;
-        readonly base64: string;
+        readonly bytes: Buffer;
         readonly agentDir?: string | undefined;
     },
     options: { readonly signal?: AbortSignal | undefined } = {},
@@ -91,7 +91,7 @@ export async function saveGeneratedImage(
         fileName: "latest.png",
         agentDir: args.agentDir,
     });
-    const bytes = decodeGeneratedPng(args.base64);
+    const { bytes } = args;
 
     return withFileMutationQueue(latestAbsolutePath, async () => {
         options.signal?.throwIfAborted();
@@ -117,9 +117,27 @@ export async function saveGeneratedImage(
     });
 }
 
-export function generatedPngContent(base64: string): ImageContent {
-    const bytes = decodeGeneratedPng(base64);
-    return { type: "image", data: bytes.toString("base64"), mimeType: "image/png" };
+export type GeneratedPng = {
+    readonly content: ImageContent;
+    readonly bytes: Buffer;
+};
+
+export function decodeGeneratedPng(base64: string): GeneratedPng {
+    const normalized = base64.trim();
+    if (
+        normalized.length === 0 ||
+        normalized.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)
+    ) {
+        throw new Error("Generated image payload is not valid base64.");
+    }
+
+    const bytes = Buffer.from(normalized, "base64");
+    if (bytes.toString("base64") !== normalized || detectImageMimeType(bytes) !== "image/png") {
+        throw new Error("Generated image payload is not a valid PNG.");
+    }
+
+    return { content: { type: "image", data: normalized, mimeType: "image/png" }, bytes };
 }
 
 async function writeUniqueGeneratedImage(
@@ -266,22 +284,4 @@ async function writeLatestGeneratedImage(
     } finally {
         await rm(temporaryPath, { force: true });
     }
-}
-
-function decodeGeneratedPng(base64: string): Buffer {
-    const normalized = base64.trim();
-    if (
-        normalized.length === 0 ||
-        normalized.length % 4 !== 0 ||
-        !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)
-    ) {
-        throw new Error("Generated image payload is not valid base64.");
-    }
-
-    const bytes = Buffer.from(normalized, "base64");
-    if (bytes.toString("base64") !== normalized || detectImageMimeType(bytes) !== "image/png") {
-        throw new Error("Generated image payload is not a valid PNG.");
-    }
-
-    return bytes;
 }

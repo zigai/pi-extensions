@@ -36,7 +36,7 @@ import {
 import { defaultCodexRuntime, type CodexRuntime } from "../runtime.ts";
 import { imageContentToDataUrl, prepareCodexPromptImageContent } from "../images/codex-prompt.ts";
 import {
-    generatedPngContent,
+    decodeGeneratedPng,
     loadImageContent,
     normalizeImageReferencePath,
     saveGeneratedImage,
@@ -149,6 +149,7 @@ export function createImagegenTool(options: ImagegenOptions) {
             if (!parsed.ok) {
                 return new Text(theme.fg("toolTitle", theme.bold("imagegen ")), 0, 0);
             }
+
             const args = parsed.value;
             const prompt = quoteDisplayText(args.prompt);
             const optionsSummary = summarizeImagegenOptions(args);
@@ -203,9 +204,10 @@ export function createImagegenTool(options: ImagegenOptions) {
             const saveImage = options.saveImage ?? saveGeneratedImage;
             const savedImages: SavedImage[] = [];
             const saveErrors: string[] = [];
-            const generatedImages = response.value.images.map(generatedPngContent);
+            const generatedPngs = response.value.images.map(decodeGeneratedPng);
+            const generatedImages = generatedPngs.map((png) => png.content);
 
-            for (const [index, image] of generatedImages.entries()) {
+            for (const [index, png] of generatedPngs.entries()) {
                 signal?.throwIfAborted();
 
                 try {
@@ -215,7 +217,7 @@ export function createImagegenTool(options: ImagegenOptions) {
                                 sessionId: ctx.sessionManager.getSessionId(),
                                 toolCallId,
                                 index,
-                                base64: image.data,
+                                bytes: png.bytes,
                             },
                             { signal },
                         ),
@@ -264,7 +266,6 @@ export const prepareImagegenArguments = ((args): ImagegenParams => {
     if (!parsed.ok) throw new Error("Invalid imagegen arguments.");
 
     const input = parsed.value;
-
     const prompt = input.prompt.trim();
     if (prompt.length === 0) throw new Error("imagegen requires a non-empty prompt.");
 
@@ -330,18 +331,15 @@ async function resolveEditImages(
     if (paths.length > 5) throw new Error("imagegen supports at most 5 edit images.");
 
     if (paths.length > 0) {
-        const editImages: ImageContent[] = [];
-        for (const path of paths) {
-            options.signal?.throwIfAborted();
-
-            const image = await loadImageContent(path, ctx.cwd, {
-                ...options,
-                allowOutsideWorkspace: true,
-            });
-            editImages.push(await prepareCodexPromptImageContent(image, "original", options));
-        }
-
-        return editImages;
+        return Promise.all(
+            paths.map(async (path) => {
+                const image = await loadImageContent(path, ctx.cwd, {
+                    ...options,
+                    allowOutsideWorkspace: true,
+                });
+                return prepareCodexPromptImageContent(image, "original", options);
+            }),
+        );
     }
 
     if (params.num_last_images_to_include === undefined) return [];

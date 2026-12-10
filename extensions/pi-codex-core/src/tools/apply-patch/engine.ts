@@ -256,19 +256,24 @@ export class StreamingPatchParser {
         return this.parsedEnvironmentId;
     }
 
-    pushDelta(delta: string): ApplyPatchHunk[] {
-        for (const char of delta) {
-            if (char === "\n") {
-                const line = trimOneTrailingCarriageReturn(this.lineBuffer);
-                this.lineBuffer = "";
-                this.lineNumber += 1;
-                this.processLine(line);
-            } else {
-                this.lineBuffer += char;
-            }
+    pushDelta(delta: string): void {
+        let lineStart = 0;
+        for (
+            let lineEnd = delta.indexOf("\n");
+            lineEnd !== -1;
+            lineEnd = delta.indexOf("\n", lineStart)
+        ) {
+            const line = trimOneTrailingCarriageReturn(
+                this.lineBuffer + delta.slice(lineStart, lineEnd),
+            );
+
+            this.lineBuffer = "";
+            this.lineNumber += 1;
+            lineStart = lineEnd + 1;
+            this.processLine(line);
         }
 
-        return cloneHunks(this.hunks);
+        this.lineBuffer += delta.slice(lineStart);
     }
 
     finish(): ApplyPatchHunk[] {

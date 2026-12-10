@@ -1,3 +1,5 @@
+import { promisify } from "node:util";
+
 import { Type } from "typebox";
 
 import {
@@ -71,7 +73,7 @@ export async function executeRemoteCompactionV2(
     },
 ): Promise<CodexResult<RemoteCompactionV2Response>> {
     const { services, signal } = options;
-    const encodedRequest = encodeRemoteCompactionRequest(request, runtime.headers);
+    const encodedRequest = await encodeRemoteCompactionRequest(request, runtime.headers);
     for (let attempt = 0; ; attempt += 1) {
         if (signal.aborted) return cancelledRemoteCompaction(signal.reason);
 
@@ -131,17 +133,17 @@ type EncodedRemoteCompactionRequest = {
     readonly headers: Headers;
 };
 
-function encodeRemoteCompactionRequest(
+async function encodeRemoteCompactionRequest(
     request: RemoteCompactionV2Request,
     sourceHeaders: Headers,
-): EncodedRemoteCompactionRequest {
+): Promise<EncodedRemoteCompactionRequest> {
     const serialized = JSON.stringify(request);
     const headers = new Headers(sourceHeaders);
     headers.set("Accept", "text/event-stream");
 
     try {
         const zlib = process.getBuiltinModule("node:zlib");
-        const body = zlib.zstdCompressSync(serialized, {
+        const body = await promisify(zlib.zstdCompress)(serialized, {
             params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 },
         });
 
@@ -539,16 +541,18 @@ async function collectRemoteCompactionV2OutputFromStream(
 
             if (done) break;
 
+            // The undrained tail holds no delimiter, so a new one can start at most three
+            // characters before the appended text.
+            const scanStart = Math.max(0, buffer.length - 3);
+
             buffer += decoder.decode(value, { stream: true });
-            if (
-                buffer.length > MAX_SSE_TAIL_CHARS &&
-                !hasCompleteServerSentEventDelimiter(buffer)
-            ) {
+
+            const drained = drainCompleteServerSentEventBlocks(buffer, scanStart);
+            if (drained.blocks.length === 0 && buffer.length > MAX_SSE_TAIL_CHARS) {
                 await cancelStreamReader(reader);
                 return fail(createOversizedRemoteCompactionStreamError());
             }
 
-            const drained = drainCompleteServerSentEventBlocks(buffer);
             buffer = drained.tail;
 
             for (const block of drained.blocks) {
@@ -707,10 +711,6 @@ function createRemoteCompactionV2Collector(
     };
 }
 
-function hasCompleteServerSentEventDelimiter(buffer: string): boolean {
-    return /\r?\n\r?\n/.test(buffer);
-}
-
 function createOversizedRemoteCompactionStreamError(): CodexUnexpectedResponse {
     return new CodexUnexpectedResponse({
         operation: "nativeCompaction",
@@ -719,17 +719,22 @@ function createOversizedRemoteCompactionStreamError(): CodexUnexpectedResponse {
     });
 }
 
-function drainCompleteServerSentEventBlocks(buffer: string): ServerSentEventDrainResult {
+function drainCompleteServerSentEventBlocks(
+    buffer: string,
+    scanStart: number,
+): ServerSentEventDrainResult {
     const blocks: string[] = [];
-    let tail = buffer;
+    const separator = /\r?\n\r?\n/g;
+    separator.lastIndex = scanStart;
 
-    for (;;) {
-        const separator = /\r?\n\r?\n/.exec(tail);
-        if (!separator) return { blocks, tail };
+    let blockStart = 0;
 
-        blocks.push(tail.slice(0, separator.index));
-        tail = tail.slice(separator.index + separator[0].length);
+    for (let match = separator.exec(buffer); match !== null; match = separator.exec(buffer)) {
+        blocks.push(buffer.slice(blockStart, match.index));
+        blockStart = match.index + match[0].length;
     }
+
+    return { blocks, tail: buffer.slice(blockStart) };
 }
 
 function parseServerSentEvents(text: string): ServerSentEvent[] {

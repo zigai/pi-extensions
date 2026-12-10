@@ -65,23 +65,10 @@ type ApplyPatchResultWire = ReturnType<(typeof ApplyPatchResultSchema)["Parse"]>
 type PatchFileSummaryWire = ApplyPatchResultWire["details"]["lineSummary"]["files"][number];
 
 function removeUnpairedSurrogates(value: string): string {
-    let normalized = "";
-    for (let index = 0; index < value.length; index += 1) {
-        const codeUnit = value.charCodeAt(index);
-        if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
-            const next = value.charCodeAt(index + 1);
-            if (next >= 0xdc00 && next <= 0xdfff) {
-                normalized += value.slice(index, index + 2);
-                index += 1;
-            }
-            continue;
-        }
-
-        if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) continue;
-        normalized += value[index] ?? "";
-    }
-
-    return normalized;
+    return value.replace(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+        "",
+    );
 }
 
 function splitContentLines(value: string): readonly string[] {
