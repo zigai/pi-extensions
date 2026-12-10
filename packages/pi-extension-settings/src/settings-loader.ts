@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import type { StaticDecode, TObject, TSchema } from "typebox";
 
 import type { ExtensionSettingsDefinition } from "./definition.ts";
+import { decodeSettings, definitionSchemas } from "./definition-schemas.ts";
 import { readTextIfPresent, writeTextAtomically, writeTextIfMissing } from "./file-system.ts";
 import { formatJson, type JsonObject } from "./json-value.ts";
 import { resolveGlobalSettingsPaths, resolveProjectSettingsPaths } from "./paths.ts";
-import { createDefaultSettingsDocument, createSettingsFileSchema } from "./schema-document.ts";
+import { createDefaultSettingsDocument } from "./schema-document.ts";
 import {
     applySettingsLayer,
     parseSettingsLayer,
@@ -16,7 +17,6 @@ import {
     type SettingsScope,
 } from "./settings-layer.ts";
 import { createSettingsRevision, type PiSettingsRevision } from "./settings-revision.ts";
-import { Value } from "./typebox-runtime.ts";
 
 /**
  * Source for the generated `config.schema.json` shipped with an extension.
@@ -155,8 +155,7 @@ export function loadSettings<const Schema extends TObject>(
                   definition.id,
               );
 
-    const layerSchema = createSettingsFileSchema(definition);
-    const expectedSchema = formatJson(layerSchema);
+    const { layerSchema, layerSchemaText } = definitionSchemas(definition);
     const sourceSchema = bundledSchemaContent(options.bundledSchema);
     let schemaStatus: LoadedSettings<Schema>["schemaStatus"] = "unavailable";
     let scaffoldedGlobalConfig = false;
@@ -169,7 +168,7 @@ export function loadSettings<const Schema extends TObject>(
             path: globalPaths.schemaPath,
             message: "The bundled settings schema could not be read",
         });
-    } else if (sourceSchema !== expectedSchema) {
+    } else if (sourceSchema !== layerSchemaText) {
         diagnostics.push({
             code: "bundled-schema-stale",
             severity: "error",
@@ -260,7 +259,7 @@ export function loadSettings<const Schema extends TObject>(
     }
 
     const decodeResolved = (value: JsonObject): StaticDecode<Schema> =>
-        Value.Decode(Value.Clone(definition.schema), value);
+        decodeSettings(definition, value);
     let settings: StaticDecode<Schema>;
     try {
         settings = decodeResolved(resolved);

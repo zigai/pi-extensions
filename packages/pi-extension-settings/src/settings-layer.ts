@@ -7,7 +7,6 @@ import {
     isJsonArray,
     isJsonObject,
     isJsonString,
-    cloneJson,
     parseJson,
     type JsonObject,
     type JsonValue,
@@ -167,24 +166,39 @@ export function settingsValidationIssues(
 
 const UNSUPPORTED_SETTING_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
+type PendingSettingsValue = {
+    readonly value: JsonValue;
+    readonly path: string;
+    readonly key: string | undefined;
+};
+
+// Iterative so deeply nested JSON cannot overflow the call stack; visits in depth-first pre-order.
 export function unsupportedSettingsKeyPath(value: JsonValue, path = ""): string | undefined {
-    if (isJsonArray(value)) {
-        for (const [index, child] of value.entries()) {
-            const result = unsupportedSettingsKeyPath(child, `${path}/${index}`);
-            if (result !== undefined) return result;
+    const pending: PendingSettingsValue[] = [{ value, path, key: undefined }];
+    while (pending.length > 0) {
+        const current = pending.pop();
+        if (current === undefined) break;
+
+        if (current.key !== undefined && UNSUPPORTED_SETTING_KEYS.has(current.key)) {
+            return current.path;
         }
 
-        return undefined;
-    }
+        const children: PendingSettingsValue[] = [];
+        if (isJsonArray(current.value)) {
+            for (const [index, child] of current.value.entries()) {
+                children.push({ value: child, path: `${current.path}/${index}`, key: undefined });
+            }
+        } else if (isJsonObject(current.value)) {
+            for (const [key, child] of Object.entries(current.value)) {
+                const escaped = key.replaceAll("~", "~0").replaceAll("/", "~1");
+                children.push({ value: child, path: `${current.path}/${escaped}`, key });
+            }
+        }
 
-    if (!isJsonObject(value)) return undefined;
-
-    for (const [key, child] of Object.entries(value)) {
-        const childPath = `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
-        if (UNSUPPORTED_SETTING_KEYS.has(key)) return childPath;
-
-        const result = unsupportedSettingsKeyPath(child, childPath);
-        if (result !== undefined) return result;
+        for (let index = children.length - 1; index >= 0; index -= 1) {
+            const child = children[index];
+            if (child !== undefined) pending.push(child);
+        }
     }
 
     return undefined;
@@ -262,7 +276,7 @@ export function parseSettingsLayer(
     const schemaReference =
         isJsonObject(parsed) && isJsonString(parsed.$schema) ? parsed.$schema : undefined;
     return {
-        settings: settingsLayerFromFile(cloneJson(parsed)),
+        settings: settingsLayerFromFile(parsed),
         schemaReference,
         diagnostics: [],
     };

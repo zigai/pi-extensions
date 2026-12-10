@@ -11,14 +11,15 @@ import {
 import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { Type, Value } from "./typebox-runtime.ts";
-
 type WriteStatus = "created" | "unchanged" | "updated";
 
-const CodedErrorSchema = Type.Object({ code: Type.String() });
+function hasErrorCode(cause: Error): cause is Error & { readonly code: string } {
+    return "code" in cause && typeof cause.code === "string";
+}
 
 function errorCode(cause: Error): string | undefined {
-    return Value.Check(CodedErrorSchema, cause) ? cause.code : undefined;
+    if (hasErrorCode(cause)) return cause.code;
+    return undefined;
 }
 
 export function readTextIfPresent(path: string): string | undefined {

@@ -70,17 +70,22 @@ function isNumber(value: unknown): value is number {
     return typeof value === "number";
 }
 
-function getLinkedPredecessor<Instance, Args extends unknown[], Result>(
-    method: LinkedMethod<Instance, Args, Result>,
+type LinkedMethodMetadata = {
+    readonly [PATCH_PROTOCOL]?: unknown;
+    readonly [PATCH_PREDECESSOR]?: unknown;
+};
+
+function linkedPredecessorFrom<Instance, Args extends unknown[], Result>(
+    metadata: LinkedMethodMetadata,
 ): LinkedMethod<Instance, Args, Result> | undefined {
-    const version = getOwnDataDescriptor(method, PATCH_PROTOCOL)?.value;
+    const version = metadata[PATCH_PROTOCOL];
     if (version !== undefined && version !== PATCH_PROTOCOL_VERSION) {
         let versionLabel = `invalid-${Object.prototype.toString.call(version).slice(8, -1).toLowerCase()}`;
         if (isNumber(version)) versionLabel = version.toString();
         throw new Error(`Unsupported linked method patch protocol version ${versionLabel}`);
     }
 
-    const predecessor = getOwnDataDescriptor(method, PATCH_PREDECESSOR)?.value;
+    const predecessor = metadata[PATCH_PREDECESSOR];
     if (typeof predecessor !== "function") {
         return undefined;
     }
@@ -89,6 +94,15 @@ function getLinkedPredecessor<Instance, Args extends unknown[], Result>(
     // this process-wide symbol, and the runtime check proves the reflected value is callable.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: The versioned linked-patch protocol stores the same method signature; the callable check validates the reflected value, but TypeScript cannot retain generics through symbol descriptors.
     return predecessor as LinkedMethod<Instance, Args, Result>;
+}
+
+function getLinkedPredecessor<Instance, Args extends unknown[], Result>(
+    method: LinkedMethod<Instance, Args, Result>,
+): LinkedMethod<Instance, Args, Result> | undefined {
+    return linkedPredecessorFrom({
+        [PATCH_PROTOCOL]: getOwnDataDescriptor(method, PATCH_PROTOCOL)?.value,
+        [PATCH_PREDECESSOR]: getOwnDataDescriptor(method, PATCH_PREDECESSOR)?.value,
+    });
 }
 
 function getPredecessorDescriptor<Instance, Args extends unknown[], Result>(
@@ -176,9 +190,11 @@ export function installLinkedMethodPatch<Target extends object, Key extends keyo
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: Target[Key] supplies the exact method signature and candidate is checked callable; TypeScript loses that conditional indexed relationship after the unknown boundary.
     const original = candidate as Method;
     const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
-    let patched: Method;
+    let patched: Method & LinkedMethodMetadata;
     const dynamicPredecessor: Method = function (this: Instance, ...args: Args): Result {
-        const predecessor = getLinkedPredecessor(patched);
+        // Runs on every patched call. This module defines the metadata as data properties and
+        // other copies rewire it only through Reflect.set, so direct reads match descriptor reads.
+        const predecessor = linkedPredecessorFrom<Instance, Args, Result>(patched);
         if (predecessor === undefined) {
             throw new Error("Linked method patch lost its predecessor");
         }

@@ -5,6 +5,7 @@ import lockfile from "proper-lockfile";
 import type { TObject, TSchema } from "typebox";
 
 import type { ExtensionSettingsDefinition, ExtensionSettingsLayer } from "./definition.ts";
+import { decodeSettings, definitionSchemas } from "./definition-schemas.ts";
 import { readTextIfPresentAsync, writeTextAtomicallyAsync } from "./file-system.ts";
 import {
     cloneJson,
@@ -17,7 +18,7 @@ import {
 } from "./json-value.ts";
 import { Value } from "./typebox-runtime.ts";
 import type { ExtensionSettingsPaths } from "./paths.ts";
-import { createSettingsDocument, createSettingsFileSchema } from "./schema-document.ts";
+import { createSettingsDocument } from "./schema-document.ts";
 import {
     applySettingsLayer,
     parseSettingsLayer,
@@ -240,12 +241,11 @@ async function runSettingsTransaction<Schema extends TObject>(
     options: SettingsTransactionOptions<Schema>,
     lockState: InterprocessLockState,
 ): Promise<UpdatePiExtensionSettingsResult> {
-    const layerSchema = createSettingsFileSchema(definition);
-    const expectedSchema = formatJson(layerSchema);
+    const { layerSchema, layerSchemaText } = definitionSchemas(definition);
     const installedSchema = await persistently(async () =>
         readTextIfPresentAsync(options.paths.global.schemaPath),
     );
-    if (installedSchema !== expectedSchema) {
+    if (installedSchema !== layerSchemaText) {
         return {
             status: "conflict",
             reason: "schema-changed",
@@ -322,13 +322,13 @@ async function runSettingsTransaction<Schema extends TObject>(
     }
 
     try {
-        Value.Decode(Value.Clone(definition.schema), currentResolved);
+        decodeSettings(definition, currentResolved);
     } catch {
         let scope: SettingsScope = "global";
         let path = options.paths.global.configPath;
         if (options.scope === "project") {
             try {
-                Value.Decode(Value.Clone(definition.schema), globalApplied.settings);
+                decodeSettings(definition, globalApplied.settings);
                 scope = "project";
                 path = options.paths.project.configPath;
             } catch {
@@ -398,7 +398,7 @@ async function runSettingsTransaction<Schema extends TObject>(
     }
 
     try {
-        Value.Decode(Value.Clone(definition.schema), resolved);
+        decodeSettings(definition, resolved);
     } catch {
         return invalidUpdate("The settings update could not be decoded.", [
             { path: "/", message: "The resolved settings codec rejected the update" },
