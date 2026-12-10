@@ -8,7 +8,7 @@ import { Value } from "typebox/value";
 import {
     isJsonObject,
     isJsonString,
-    jsonValueSchema,
+    parsedJsonValueSchema,
     type JsonObject,
     type JsonValue,
 } from "./json.ts";
@@ -40,8 +40,8 @@ const httpConfigSchema = Type.Object({
     type: Type.Optional(Type.Enum(["http", "streamable-http"])),
     url: Type.String(),
     headers: Type.Optional(stringRecord),
-    auth: Type.Optional(jsonValueSchema),
-    oauth: Type.Optional(jsonValueSchema),
+    auth: Type.Optional(parsedJsonValueSchema),
+    oauth: Type.Optional(parsedJsonValueSchema),
 });
 
 const overrideSchema = Type.Object(
@@ -54,8 +54,8 @@ const overrideSchema = Type.Object(
 );
 
 const configFileSchema = Type.Object({
-    autoEnableCodemode: Type.Optional(jsonValueSchema),
-    mcpServers: Type.Optional(Type.Record(Type.String(), jsonValueSchema)),
+    autoEnableCodemode: Type.Optional(parsedJsonValueSchema),
+    mcpServers: Type.Optional(Type.Record(Type.String(), parsedJsonValueSchema)),
 });
 
 export type McpExposure = Static<typeof exposureSchema>;
@@ -249,7 +249,7 @@ function readConfigFile(path: string, scope: McpServerEntry["scope"], state: Loa
     let parsed: JsonValue;
     try {
         parsed = Value.Parse(
-            jsonValueSchema,
+            parsedJsonValueSchema,
             JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")),
         );
     } catch (cause) {

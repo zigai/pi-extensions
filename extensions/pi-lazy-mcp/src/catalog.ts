@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import type { Tool } from "@earendil-works/pi-mcp";
 import { Type, type StaticDecode, type TSchema } from "typebox";
+import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 
 import type { McpServerConfig } from "./config.ts";
@@ -28,6 +29,7 @@ export type Catalog = StaticDecode<typeof catalogSchema>;
 export type CatalogTool = Catalog["tools"][number];
 
 const catalogsFileSchema = Type.Record(Type.String(), parsedJsonValueSchema);
+const compiledCatalogSchema = Compile(catalogSchema);
 const CATALOGS_FILE = "lazy-mcp-catalogs.json";
 
 export function catalogsPath(agentDir: string): string {
@@ -71,10 +73,10 @@ export function toCatalog(instructions: string | undefined, tools: readonly Tool
 }
 
 function isCatalog(value: JsonValue): value is Catalog {
-    return Value.Check(catalogSchema, value) && hasUniqueNames(value.tools);
+    return compiledCatalogSchema.Check(value) && hasUniqueNames(value.tools);
 }
 
-export function readCatalogs(path: string): Map<string, Catalog> {
+export function readCatalogs(path: string, keys?: ReadonlySet<string>): Map<string, Catalog> {
     let parsed: unknown;
     try {
         parsed = JSON.parse(readFileSync(path, "utf8"));
@@ -86,6 +88,8 @@ export function readCatalogs(path: string): Map<string, Catalog> {
 
     const catalogs = new Map<string, Catalog>();
     for (const [key, entry] of Object.entries(parsed)) {
+        if (keys !== undefined && !keys.has(key)) continue;
+
         if (isCatalog(entry)) catalogs.set(key, entry);
     }
 

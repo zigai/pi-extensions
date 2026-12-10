@@ -53,7 +53,7 @@ function relocateSchema(value: JsonValue, relocatePointers = true): JsonValue {
         ) {
             relocated[key] = `#/properties/structuredContent${child.slice(1)}`;
         } else if (schemaDataKeywords.has(key)) {
-            relocated[key] = child;
+            relocated[key] = structuredClone(child);
         } else if (schemaMapKeywords.has(key) && isJsonObject(child)) {
             relocated[key] = Object.fromEntries(
                 Object.entries(child).map(([name, schema]) => [
@@ -69,26 +69,39 @@ function relocateSchema(value: JsonValue, relocatePointers = true): JsonValue {
     return relocated;
 }
 
+const mcpContentSchema = Type.Array(
+    Type.Object(
+        {
+            type: Type.Enum(["text", "image", "audio", "resource_link", "resource"]),
+            text: Type.Optional(Type.String()),
+            data: Type.Optional(Type.String()),
+            mimeType: Type.Optional(Type.String()),
+        },
+        { additionalProperties: true },
+    ),
+);
+
+const mcpIsErrorSchema = Type.Optional(Type.Boolean());
+
+const defaultMcpResultSchema = Type.Object(
+    {
+        content: mcpContentSchema,
+        structuredContent: Type.Optional(Type.Unsafe<JsonObject>({})),
+        isError: mcpIsErrorSchema,
+    },
+    { additionalProperties: true },
+);
+
 export function mcpResultSchema(structuredContentSchema?: JsonObject) {
-    let structuredSchema: JsonObject = {};
-    if (structuredContentSchema !== undefined)
-        structuredSchema = relocateSchema(structuredClone(structuredContentSchema));
+    if (structuredContentSchema === undefined) return defaultMcpResultSchema;
 
     return Type.Object(
         {
-            content: Type.Array(
-                Type.Object(
-                    {
-                        type: Type.Enum(["text", "image", "audio", "resource_link", "resource"]),
-                        text: Type.Optional(Type.String()),
-                        data: Type.Optional(Type.String()),
-                        mimeType: Type.Optional(Type.String()),
-                    },
-                    { additionalProperties: true },
-                ),
+            content: mcpContentSchema,
+            structuredContent: Type.Optional(
+                Type.Unsafe<JsonObject>(relocateSchema(structuredContentSchema)),
             ),
-            structuredContent: Type.Optional(Type.Unsafe(structuredSchema)),
-            isError: Type.Optional(Type.Boolean()),
+            isError: mcpIsErrorSchema,
         },
         { additionalProperties: true },
     );

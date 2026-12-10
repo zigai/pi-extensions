@@ -83,7 +83,7 @@ export default function extension(pi: ExtensionAPI): void {
         }
     };
 
-    const reset = async (): Promise<void> => {
+    const reset = async (hideTools = true): Promise<void> => {
         generation += 1;
 
         const previous = servers;
@@ -98,8 +98,10 @@ export default function extension(pi: ExtensionAPI): void {
         withdrawnActive.clear();
         serverTools.clear();
 
-        for (const definition of definitions.values()) {
-            pi.registerTool({ ...definition, exposure: "hidden" });
+        if (hideTools) {
+            for (const definition of definitions.values()) {
+                pi.registerTool({ ...definition, exposure: "hidden" });
+            }
         }
 
         for (const { server } of previous.values()) await server?.dispose();
@@ -314,7 +316,13 @@ export default function extension(pi: ExtensionAPI): void {
                 ctx,
             );
 
-        const catalogs = readCatalogs(catalogsPath(agentDir));
+        const wantedKeys = new Set<string>();
+        for (const entry of config.servers) {
+            if (isEnabled(entry.config) && !usesAuthentication(entry.config))
+                wantedKeys.add(catalogKey(entry.name, entry.config));
+        }
+
+        const catalogs = readCatalogs(catalogsPath(agentDir), wantedKeys);
 
         for (const entry of config.servers) {
             const managed: ManagedServer = {
@@ -492,7 +500,10 @@ export default function extension(pi: ExtensionAPI): void {
             );
     });
 
-    pi.on("session_shutdown", reset);
+    pi.on("session_shutdown", async (event) => {
+        const hideTools = event.reason !== "quit" && event.reason !== "reload";
+        await reset(hideTools);
+    });
 
     const showMessage = (ctx: ExtensionContext, customType: string, content: string): void => {
         if (ctx.hasUI) ctx.ui.notify(content, "info");
