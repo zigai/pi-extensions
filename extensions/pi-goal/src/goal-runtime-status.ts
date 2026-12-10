@@ -27,12 +27,23 @@ function formatFooterStatusForRuntime(deps: GoalRuntimeStatusDeps): string | und
 export function createGoalRuntimeStatus(deps: GoalRuntimeStatusDeps) {
   let statusContext: StatusContext | null = null;
   let statusRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  let lastStatusContext: StatusContext | null = null;
+  let lastStatusText: string | undefined;
+
+  const setStatus = (ctx: StatusContext, text: string | undefined): void => {
+    lastStatusContext = ctx;
+    lastStatusText = text;
+    ctx.ui.setStatus("codex-goal", text);
+  };
 
   const stopStatusRefresh = (): void => {
     if (statusRefreshTimer) {
       clearInterval(statusRefreshTimer);
       statusRefreshTimer = null;
     }
+
+    lastStatusContext = null;
+    lastStatusText = undefined;
   };
 
   const syncStatusRefresh = (): void => {
@@ -45,7 +56,12 @@ export function createGoalRuntimeStatus(deps: GoalRuntimeStatusDeps) {
           return;
         }
 
-        statusContext.ui.setStatus("codex-goal", formatFooterStatusForRuntime(deps));
+        const text = formatFooterStatusForRuntime(deps);
+        if (statusContext === lastStatusContext && text === lastStatusText) {
+          return;
+        }
+
+        setStatus(statusContext, text);
       }, 1_000);
       statusRefreshTimer.unref?.();
 
@@ -59,7 +75,7 @@ export function createGoalRuntimeStatus(deps: GoalRuntimeStatusDeps) {
 
   const refreshUi = (ctx: StatusContext): void => {
     statusContext = ctx;
-    ctx.ui.setStatus("codex-goal", formatFooterStatusForRuntime(deps));
+    setStatus(ctx, formatFooterStatusForRuntime(deps));
     syncStatusRefresh();
   };
 

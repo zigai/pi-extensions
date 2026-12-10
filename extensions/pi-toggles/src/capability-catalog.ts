@@ -18,13 +18,31 @@ export type CapabilityCatalogInput = {
     readonly promptFragments: readonly ScopedPromptFragment[];
 };
 
-function toolSearchText(tool: ToolInfo): string {
-    let parameters = "";
+function safeStringify(value: unknown): string {
     try {
-        parameters = JSON.stringify(tool.parameters);
+        return JSON.stringify(value);
     } catch {
-        parameters = "";
+        return "";
     }
+}
+
+// Pi rebuilds ToolInfo objects on every query but reuses each definition's
+// parameter schema, so the serialized schema is cached by schema identity.
+const serializedParameters = new WeakMap<object, string>();
+
+function serializeParameters(parameters: unknown): string {
+    if (typeof parameters !== "object" || parameters === null) {
+        return safeStringify(parameters);
+    }
+    const cached = serializedParameters.get(parameters);
+    if (cached !== undefined) return cached;
+    const serialized = safeStringify(parameters);
+    serializedParameters.set(parameters, serialized);
+    return serialized;
+}
+
+function toolSearchText(tool: ToolInfo): string {
+    const parameters = serializeParameters(tool.parameters);
     return [tool.name, tool.description, parameters, ...(tool.promptGuidelines ?? [])]
         .join(" ")
         .slice(0, 10_000);

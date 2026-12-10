@@ -12,11 +12,10 @@ export function createSettingsCommandEditor(
     const handleInput = base.handleInput.bind(base);
 
     base.handleInput = (data) => {
-        const text = base.getExpandedText?.() ?? base.getText();
         if (
             !opening &&
-            text.trim() === "/settings" &&
-            keybindings.matches(data, "tui.input.submit")
+            keybindings.matches(data, "tui.input.submit") &&
+            (base.getExpandedText?.() ?? base.getText()).trim() === "/settings"
         ) {
             opening = true;
             base.setText("");

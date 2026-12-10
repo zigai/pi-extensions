@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { Glob } from "glob";
 import { Compile } from "typebox/compile";
 import { Type, type Static } from "typebox";
-import type { FactArguments, FactResolution, FactScalar } from "./condition.ts";
+import type { FactArguments, FactResolution, FactResolver, FactScalar } from "./condition.ts";
 
 const contextValueTypeSchema = Type.Enum(["string", "number", "boolean", "null"] as const);
 const contextScalarSchema = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
@@ -43,6 +43,11 @@ const RESERVED_DYNAMIC_FACTS = new Set(["env.present", "project.fileExists", "pr
 export type RegisterContextKeyInput = Static<typeof registerContextKeySchema>;
 export type SetContextInput = Static<typeof setContextSchema>;
 export type ClearContextInput = Static<typeof clearContextSchema>;
+
+export type PlanFactResolver = {
+    readonly resolve: FactResolver;
+    readonly readDynamicFacts: () => boolean;
+};
 
 export type ContextEventParseResult<T> =
     | { readonly status: "ok"; readonly value: T }
@@ -239,6 +244,24 @@ export class ContextFacts {
             reason: "No built-in or extension context provider is registered.",
         };
     };
+
+    /** Resolver for one plan computation: memoizes environment and file-system
+     * facts and reports whether any were read, since their revisions are untracked. */
+    planResolver(): PlanFactResolver {
+        const dynamic = new Map<string, FactResolution>();
+        return {
+            resolve: (name, args) => {
+                if (!RESERVED_DYNAMIC_FACTS.has(name)) return this.resolve(name, args);
+                const key = `${name}\0${JSON.stringify(args ?? null)}`;
+                const cached = dynamic.get(key);
+                if (cached !== undefined) return cached;
+                const resolution = this.resolve(name, args);
+                dynamic.set(key, resolution);
+                return resolution;
+            },
+            readDynamicFacts: () => dynamic.size > 0,
+        };
+    }
 
     private resolveFileExists(args: FactArguments | undefined): FactResolution {
         if (!this.#projectTrusted) {

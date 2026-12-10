@@ -97,8 +97,16 @@ function canonicalJson(value: JsonValue): JsonValue {
     return canonical;
 }
 
-function sameJson(left: JsonValue, right: JsonValue): boolean {
-    return JSON.stringify(canonicalJson(left)) === JSON.stringify(canonicalJson(right));
+const canonicalDocumentText = new WeakMap<JsonObject, string>();
+
+function canonicalText(document: JsonObject): string {
+    let text = canonicalDocumentText.get(document);
+    if (text === undefined) {
+        text = JSON.stringify(canonicalJson(document));
+        canonicalDocumentText.set(document, text);
+    }
+
+    return text;
 }
 
 function layerDraft(snapshot: SettingsLayerSnapshot): LayerDraft {
@@ -133,7 +141,10 @@ function readyLayer(draft: ExtensionDraft, scope: SettingsScope): ReadyDraft | u
 }
 
 function isDirty(layer: LayerDraft): boolean {
-    return layer._tag === "ReadyDraft" && !sameJson(layer.baseline, layer.document);
+    return (
+        layer._tag === "ReadyDraft" &&
+        canonicalText(layer.baseline) !== canonicalText(layer.document)
+    );
 }
 
 function mergeJsonObjects(base: JsonObject, override: JsonObject): JsonObject {
@@ -267,6 +278,20 @@ export class SettingsEditorModel {
     private readonly extensions: ExtensionDraft[];
     private activeIndex = 0;
     private activeScopeValue: SettingsScope = "global";
+    private revision = 0;
+
+    private tabsCache:
+        | { readonly revision: number; readonly tabs: readonly EditorTabView[] }
+        | undefined;
+
+    private fieldsCache:
+        | {
+              readonly revision: number;
+              readonly index: number;
+              readonly scope: SettingsScope;
+              readonly fields: readonly EditorFieldView[];
+          }
+        | undefined;
 
     constructor(
         catalog: SettingsCatalog,
@@ -292,7 +317,9 @@ export class SettingsEditorModel {
     }
 
     tabs(): readonly EditorTabView[] {
-        return this.extensions.map((extension) => ({
+        if (this.tabsCache?.revision === this.revision) return this.tabsCache.tabs;
+
+        const tabs = this.extensions.map((extension) => ({
             id: extension.schema.id,
             title: extension.schema.title,
             dirty: isDirty(extension.global) || isDirty(extension.project),
@@ -300,6 +327,9 @@ export class SettingsEditorModel {
                 extension.global._tag === "BlockedDraft" ||
                 extension.project._tag === "BlockedDraft",
         }));
+
+        this.tabsCache = { revision: this.revision, tabs };
+        return tabs;
     }
 
     searchFields(): readonly {
@@ -400,17 +430,36 @@ export class SettingsEditorModel {
     }
 
     fields(): readonly EditorFieldView[] {
+        const cache = this.fieldsCache;
+        if (
+            cache !== undefined &&
+            cache.revision === this.revision &&
+            cache.index === this.activeIndex &&
+            cache.scope === this.activeScopeValue
+        ) {
+            return cache.fields;
+        }
+
         const extension = this.activeExtension();
         if (extension === undefined) return [];
 
         const layer = readyLayer(extension, this.activeScopeValue);
         const effective = resolveDocument(extension, this.activeScopeValue);
 
-        return extension.schema.fields.map((field) => ({
+        const fields = extension.schema.fields.map((field) => ({
             ...field,
             value: valueAtPath(effective, field.path),
             overridden: layer === undefined ? false : hasPath(layer.document, field.path),
         }));
+
+        this.fieldsCache = {
+            revision: this.revision,
+            index: this.activeIndex,
+            scope: this.activeScopeValue,
+            fields,
+        };
+
+        return fields;
     }
 
     setFieldValue(fieldIndex: number, value: JsonValue): EditSettingsOutcome {
@@ -452,6 +501,7 @@ export class SettingsEditorModel {
         }
 
         layer.document = parsed.document;
+        this.revision += 1;
         return { _tag: "EditApplied" };
     }
 
@@ -481,6 +531,7 @@ export class SettingsEditorModel {
         }
 
         layer.document = parsed.document;
+        this.revision += 1;
         return { _tag: "EditApplied" };
     }
 
@@ -652,6 +703,7 @@ export class SettingsEditorModel {
             if (layer === undefined) continue;
             layer.originalText = outcome.content;
             layer.baseline = cloneJson(layer.document);
+            this.revision += 1;
         }
     }
 

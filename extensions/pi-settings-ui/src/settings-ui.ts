@@ -644,6 +644,7 @@ function fieldValueColor(field: EditorFieldView): Parameters<SettingsUiTheme["fg
     if (isJsonNumber(value)) return "syntaxNumber";
     if (isJsonArray(value)) return value.length === 0 ? "dim" : "text";
     if (isJsonObject(value)) return Object.keys(value).length === 0 ? "dim" : "text";
+
     if (
         isJsonString(value) &&
         (field.control._tag === "ChoiceControl" ||
@@ -651,6 +652,7 @@ function fieldValueColor(field: EditorFieldView): Parameters<SettingsUiTheme["fg
     ) {
         return "accent";
     }
+
     return "text";
 }
 
@@ -993,15 +995,6 @@ export class SettingsEditorComponent implements Component, Focusable {
             );
         }
 
-        const canChange =
-            this.options.model.scopeView(this.options.model.activeScope).editable &&
-            this.options.model
-                .fields()
-                .some(
-                    (field) =>
-                        field.control._tag !== "ReadOnlyControl" &&
-                        field.control._tag !== "NullControl",
-                );
         const structuredTextEditing = this.structuredEditing?.textEditing;
         const helpHints: readonly ShortcutHint[] =
             this.editing !== undefined ||
@@ -1017,21 +1010,13 @@ export class SettingsEditorComponent implements Component, Focusable {
                         ["Del", "remove"],
                         ["Esc", "back"],
                     ]
-                  : canChange
-                    ? [
-                          ["Tab", "switch"],
-                          [this.tabPickerKeyLabel, "choose"],
-                          ["Ctrl+G", "scope"],
-                          ["Enter", "change"],
-                          ["Esc", "close"],
-                      ]
-                    : [
-                          ["Tab", "switch"],
-                          [this.tabPickerKeyLabel, "choose"],
-                          ["Ctrl+G", "scope"],
-                          ["Enter", "change"],
-                          ["Esc", "close"],
-                      ];
+                  : [
+                        ["Tab", "switch"],
+                        [this.tabPickerKeyLabel, "choose"],
+                        ["Ctrl+G", "scope"],
+                        ["Enter", "change"],
+                        ["Esc", "close"],
+                    ];
 
         footer.push(...wrapInset(formatShortcutHints(this.options.theme, helpHints), safeWidth));
         footer.push(border(this.options.theme, safeWidth));
@@ -1139,7 +1124,6 @@ export class SettingsEditorComponent implements Component, Focusable {
                     ? ""
                     : ` ${this.options.theme.fg("text", "Ctrl+S")}`;
             const searchLine = `${this.options.theme.fg("muted", "Search settings…")}${searchHint}${this.options.theme.fg("dim", " · Search scope: ")}${this.options.theme.fg("accent", searchScope)}${scopeHint}`;
-
             lines.push(...wrapTextWithAnsi(searchLine, width));
         }
 

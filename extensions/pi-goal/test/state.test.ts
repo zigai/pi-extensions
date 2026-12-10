@@ -18,7 +18,7 @@ import {
   goalsEquivalent,
   hostOverflowCapResetEntry,
   reconstructGoal,
-  reconstructHostOverflowCapNeedsUserReset,
+  reconstructGoalSession,
   runtimeUsageEntry,
   setEntry,
   updateGoalStatus,
@@ -231,7 +231,7 @@ test("host overflow reset markers remain branch-local and independent of clear e
       data: clearEntry(created.goalId, "runtime", 3),
     },
   ];
-  assert.equal(reconstructHostOverflowCapNeedsUserReset(branch), true);
+  assert.equal(reconstructGoalSession(branch).hostOverflowCapNeedsUserReset, true);
   assert.equal(reconstructGoal(branch).goal, null);
 });
 

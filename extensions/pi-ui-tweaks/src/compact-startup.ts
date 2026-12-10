@@ -26,6 +26,7 @@ import { resolve, sep } from "node:path";
 const COMPACT_STARTUP_PATCH = Symbol.for("zigai.pi-ui-tweaks.compact-startup-patch");
 
 export type CompactStartupConfig = { readonly compactStartup: boolean };
+
 type Handle = { update(config: CompactStartupConfig): void; dispose(): void };
 type Renderable = { render(width: number): string[] };
 type Expandable = Renderable & { setExpanded(expanded: boolean): void };
@@ -205,9 +206,20 @@ function renderSummary(rows: readonly SummaryRow[], width: number, indentWidth: 
     return lines;
 }
 
+type CachedCompactHeader = {
+    readonly width: number;
+    readonly native: readonly string[];
+    readonly lines: string[];
+    readonly enlargedLogo: boolean;
+};
+
 type MouseHeader = Renderable & {
     handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 };
+
+function hasInvalidate(header: Renderable): header is Renderable & { invalidate(): void } {
+    return "invalidate" in header && typeof header.invalidate === "function";
+}
 
 function hasMouseHandler(header: Renderable): header is MouseHeader {
     return "handleMouse" in header && typeof header.handleMouse === "function";
@@ -217,6 +229,7 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
     const patches: { dispose(): void }[] = [];
     let expanded = mode.options.verbose === true || mode.toolOutputExpanded;
     let enlargedLogo = false;
+    let cached: CachedCompactHeader | undefined;
 
     const active = (): boolean =>
         enabled() &&
@@ -235,6 +248,7 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
                 (predecessor) =>
                     function (next): void {
                         expanded = next;
+                        cached = undefined;
                         predecessor.call(this, next);
                     },
             ),
@@ -253,6 +267,11 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
                     }
 
                     const native = predecessor.call(this, Math.max(width, 80));
+                    if (cached?.width === width && cached.native === native) {
+                        enlargedLogo = cached.enlargedLogo;
+                        return cached.lines;
+                    }
+
                     const muted = getSelectListTheme().description;
                     const versionColor = foregroundAnsi(
                         rgbColor(255, 255, 255),
@@ -285,7 +304,11 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
                             beside.length === 4 &&
                             beside.every((line) => visibleWidth(line) <= width - 12)
                         ) {
-                            return logoRows.map((row, index) => ` ${row}   ${beside[index]}`);
+                            const lines = logoRows.map(
+                                (row, index) => ` ${row}   ${beside[index]}`,
+                            );
+                            cached = { width, native, lines, enlargedLogo };
+                            return lines;
                         }
 
                         indentWidth = 10;
@@ -297,14 +320,31 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
                         });
                     }
 
-                    return [
+                    const lines = [
                         ...heading,
                         "",
                         ...renderSummary(resources, width, indentWidth).map(muted),
                     ].map((line) => truncateToWidth(line, Math.max(0, width), ""));
+
+                    cached = { width, native, lines, enlargedLogo };
+                    return lines;
                 },
         ),
     );
+
+    if (hasInvalidate(header)) {
+        patches.push(
+            installLinkedMethodPatch(
+                header,
+                "invalidate",
+                (predecessor) =>
+                    function (): void {
+                        cached = undefined;
+                        predecessor.call(this);
+                    },
+            ),
+        );
+    }
 
     if (hasMouseHandler(header)) {
         patches.push(
@@ -366,6 +406,7 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
                     (predecessor) =>
                         function (value): void {
                             expanded = value;
+                            cached = undefined;
                             predecessor.call(this, value);
                         },
                 ),
@@ -387,6 +428,8 @@ function installInstance(mode: StartupMode, enabled: () => boolean): Handle {
 
     return {
         update(): void {
+            cached = undefined;
+
             if (enabled()) resources = collectSummary(mode);
         },
         dispose(): void {

@@ -477,7 +477,9 @@ function installMainAnchorInputToBottomPatch(
             function anchorInputToBottomRender(
                 this: PatchableTuiInstance,
                 width: number,
-            ): string[] {
+            ): readonly string[] {
+                if (!currentAnchorConfig.anchorInputToBottom) return predecessor.call(this, width);
+
                 const leaveFrame = enterChildLineRangesFrame(this, width);
                 try {
                     const lines = renderWithChildLineRanges(this, width, predecessor);

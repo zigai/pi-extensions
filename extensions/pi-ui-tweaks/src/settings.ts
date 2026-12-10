@@ -276,24 +276,9 @@ export function loadUiTweaksSettings(cwd: string, projectTrusted: boolean): Load
             },
         },
     );
-    const settingsSources: UiTweaksSettingsSource[] = [];
-    if (settings.globalSettingsLayer !== undefined) {
-        settingsSources.push({
-            label: settings.globalConfigPath,
-            settings: settings.globalSettingsLayer,
-        });
-    }
 
-    if (settings.projectSettingsLayer !== undefined && settings.projectConfigPath !== undefined) {
-        settingsSources.push({
-            label: settings.projectConfigPath,
-            settings: settings.projectSettingsLayer,
-        });
-    }
-
-    const loaded = resolveUiTweaksConfig(settingsSources);
     return {
-        config: loaded.config,
-        errors: [...settings.diagnostics.map((diagnostic) => diagnostic.message), ...loaded.errors],
+        config: buildUiTweaksConfig(settings.settings),
+        errors: settings.diagnostics.map((diagnostic) => diagnostic.message),
     };
 }

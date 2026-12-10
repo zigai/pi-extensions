@@ -45,7 +45,7 @@ import {
     GOAL_POLICY_RELEASED_EVENT,
     type GoalPolicy,
 } from "./goal-policy.ts";
-import { decideToolInvocation, rankLazyTools } from "./lazy-tool-search.ts";
+import { decideToolEntryInvocation, rankLazyTools } from "./lazy-tool-search.ts";
 import { appendActivePromptFragments, selectPromptReplacement } from "./prompt-fragments.ts";
 import { applySkillPolicyToPrompt, decideSkillInvocation } from "./skill-policy.ts";
 import {
@@ -141,6 +141,16 @@ function writeResultToMutation(result: SettingsWriteResult): MutationResult {
         : { status: result.status, message: result.message };
 }
 
+function indexPlanTools(plan: PolicyPlan): ReadonlyMap<string, EffectiveCapability> {
+    const tools = new Map<string, EffectiveCapability>();
+    for (const entry of plan.capabilities) {
+        if (entry.capability.kind === "tool" && !tools.has(entry.capability.name)) {
+            tools.set(entry.capability.name, entry);
+        }
+    }
+    return tools;
+}
+
 function formatDecisionTraceSource(trace: DecisionTrace): string {
     if (trace.origin === "restriction") return `restriction ${trace.source}`;
     if (trace.origin === "extension-proposal") return `extension proposal ${trace.source}`;
@@ -178,6 +188,10 @@ export class TogglesService {
         activePromptFragments: [],
         diagnostics: [],
     };
+    #planTools: ReadonlyMap<string, EffectiveCapability> = new Map();
+    #planReadDynamicFacts = true;
+    #statusPublished = false;
+    #lastStatusText: string | undefined;
     #reconcileTail: Promise<void> = Promise.resolve();
     #reconcilePending: Promise<void> | undefined;
     #reconcileDirty = false;
@@ -818,10 +832,7 @@ export class TogglesService {
     }
 
     private canDiscoverTool(name: string): boolean {
-        const entry = this.#plan.capabilities.find(
-            (candidate) =>
-                candidate.capability.kind === "tool" && candidate.capability.name === name,
-        );
+        const entry = this.#planTools.get(name);
         return (
             entry !== undefined &&
             entry.capability.exposure !== "hidden" &&
@@ -849,8 +860,8 @@ export class TogglesService {
     canInvokeTool(
         name: string,
     ): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
-        this.refreshCatalogAndPlan();
-        return decideToolInvocation(this.#plan, name, this.#lazyActivated);
+        this.ensureCurrentPlan();
+        return decideToolEntryInvocation(this.#planTools.get(name), name, this.#lazyActivated);
     }
 
     canInvokeSkill(text: string): ReturnType<typeof decideSkillInvocation> {
@@ -1105,7 +1116,7 @@ export class TogglesService {
 
     async buildSystemPrompt(basePrompt: string, skills: readonly Skill[]): Promise<string> {
         this.#skills = [...skills];
-        this.refreshCatalogAndPlan();
+        this.ensureCurrentPlan();
         const skillFilteredPrompt = applySkillPolicyToPrompt(basePrompt, skills, this.#plan);
         if (this.#plan.activePromptFragments.length === 0) {
             return skillFilteredPrompt;
@@ -1149,11 +1160,12 @@ export class TogglesService {
         if (this.#disposed || this.ctx.mode !== "tui") {
             return;
         }
-        if (!this.#configuration.defaults.showStatus) {
-            this.ctx.ui.setStatus("pi-toggles", undefined);
-            return;
-        }
-        this.ctx.ui.setStatus("pi-toggles", this.statusText());
+        let text: string | undefined;
+        if (this.#configuration.defaults.showStatus) text = this.statusText();
+        if (this.#statusPublished && this.#lastStatusText === text) return;
+        this.#statusPublished = true;
+        this.#lastStatusText = text;
+        this.ctx.ui.setStatus("pi-toggles", text);
     }
 
     private createConfiguration(): PolicyConfiguration {
@@ -1267,6 +1279,24 @@ export class TogglesService {
      * re-evaluate dynamic file/env facts even when declarations are identical. */
     private refreshCatalogAndPlan(): void {
         this.#freshnessRevision += 1;
+        this.discoverCatalog();
+        this.refreshPlan(true);
+    }
+
+    // Rescans registrations but re-evaluates only when a tracked input changed.
+    // A plan that read environment or file-system facts is always re-evaluated,
+    // because those facts change without a revision.
+    private ensureCurrentPlan(): void {
+        if (this.#planReadDynamicFacts) {
+            this.refreshCatalogAndPlan();
+            return;
+        }
+        this.discoverCatalog();
+        this.refreshPlan(true);
+        this.updateStatus();
+    }
+
+    private discoverCatalog(): void {
         this.#discoveredCatalog = buildCapabilityCatalog({
             tools: this.pi.getAllTools(),
             activeToolNames: new Set(this.pi.getActiveTools()),
@@ -1274,7 +1304,6 @@ export class TogglesService {
             ...(this.#skills === undefined ? {} : { skills: this.#skills }),
             promptFragments: mergePromptFragments(this.#configuration),
         });
-        this.refreshPlan(true);
     }
 
     /** Reconciliation changes declarations, not tool descriptions/schemas. */
@@ -1320,15 +1349,17 @@ export class TogglesService {
             this.#compactionSelection?.dispose();
             this.#compactionSelection = undefined;
         }
-        this.#preset = selectPreset(this.#configuration, this.#facts.resolve);
+        const facts = this.#facts.planResolver();
+        this.#preset = selectPreset(this.#configuration, facts.resolve);
         this.#facts.set("preset.active", this.#preset?.name ?? null);
         this.#plannedFactRevision = this.#facts.revision;
         const plan = resolveCapabilityPolicy(
             this.#catalog,
             this.#configuration,
-            this.#facts.resolve,
+            facts.resolve,
             this.extensionActivationProposals(),
         );
+        this.#planReadDynamicFacts = facts.readDynamicFacts();
         let restrictions: readonly string[] = [];
         if (this.#goalPolicy?.status === "active") restrictions = this.#goalPolicy.disabledTools;
         this.#plan = {
@@ -1362,6 +1393,7 @@ export class TogglesService {
                 };
             }),
         };
+        this.#planTools = indexPlanTools(this.#plan);
         this.updateStatus();
     }
 
@@ -1416,6 +1448,8 @@ export class TogglesService {
                 protected: false,
             });
         }
+        // Discovered catalogs are already sorted by the same key.
+        if (unavailable.length === 0) return discovered;
         return [...discovered, ...unavailable].sort((left, right) =>
             `${left.kind}:${left.name}:${left.source.source}`.localeCompare(
                 `${right.kind}:${right.name}:${right.source.source}`,

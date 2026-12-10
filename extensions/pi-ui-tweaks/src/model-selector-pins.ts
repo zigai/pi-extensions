@@ -133,6 +133,16 @@ function hasMethods(
     );
 }
 
+function buildRank(pinnedModels: readonly string[]): Map<string, number> {
+    const rank = new Map<string, number>();
+
+    pinnedModels.forEach((key, index) => {
+        if (!rank.has(key)) rank.set(key, index);
+    });
+
+    return rank;
+}
+
 function hasSelectedIndex(target: Target): target is Target & { selectedIndex: number } {
     return typeof target.selectedIndex === "number";
 }
@@ -160,6 +170,8 @@ export function installModelSelectorPinsPatch(
     }
 
     let current = config;
+    let rank = buildRank(config.pinnedModels);
+    let sortedModels = new WeakMap<Target, Item[]>();
     let filtering = false;
     const listPatch = installLinkedMethodPatch(
         target,
@@ -170,17 +182,14 @@ export function installModelSelectorPinsPatch(
                 let selected = 0;
                 if (hasSelectedIndex(this)) selected = this.selectedIndex;
 
-                if (
+                if (current.pinnedModels.length > 0 && models === sortedModels.get(this)) {
+                    if (filtering) this.selectedIndex = 0;
+                } else if (
                     Array.isArray(models) &&
                     models.every(isItem) &&
                     current.pinnedModels.length > 0
                 ) {
                     const previous = models[selected];
-                    const rank = new Map<string, number>();
-
-                    current.pinnedModels.forEach((key, index) => {
-                        if (!rank.has(key)) rank.set(key, index);
-                    });
 
                     // Copy: Pi sometimes aliases filteredModels to activeModels.
                     const sorted = [...models].sort(
@@ -190,6 +199,7 @@ export function installModelSelectorPinsPatch(
                     );
 
                     this.filteredModels = sorted;
+                    sortedModels.set(this, sorted);
 
                     if (filtering) this.selectedIndex = 0;
                     else if (previous !== undefined) this.selectedIndex = sorted.indexOf(previous);
@@ -197,12 +207,16 @@ export function installModelSelectorPinsPatch(
 
                 predecessor.call(this);
 
-                const sorted = this.filteredModels;
+                const listed = this.filteredModels;
+                const ownSorted = sortedModels.get(this);
+                let sorted: Item[] | undefined;
+                if (listed === ownSorted) sorted = ownSorted;
+                else if (Array.isArray(listed) && listed.every(isItem)) sorted = listed;
+
                 const children = this.listContainer?.children;
                 const theme = getTheme();
                 if (
-                    !Array.isArray(sorted) ||
-                    !sorted.every(isItem) ||
+                    sorted === undefined ||
                     !Array.isArray(children) ||
                     theme === undefined ||
                     !hasSelectedIndex(this)
@@ -210,15 +224,20 @@ export function installModelSelectorPinsPatch(
                     return;
 
                 const start = Math.max(0, Math.min(this.selectedIndex - 5, sorted.length - 10));
-                const showPinColumn = sorted.some((item) =>
-                    current.pinnedModels.includes(modelKey(item)),
-                );
+                let showPinColumn: boolean;
+                if (sorted === ownSorted) {
+                    const first = sorted[0];
+                    showPinColumn = first !== undefined && rank.has(modelKey(first));
+                } else {
+                    showPinColumn = sorted.some((item) => rank.has(modelKey(item)));
+                }
+
                 for (let i = 0; i < Math.min(10, sorted.length - start); i++) {
                     const item = sorted[start + i];
                     const child: unknown = children[i];
                     if (item === undefined || !isText(child)) continue;
 
-                    const pinned = current.pinnedModels.includes(modelKey(item));
+                    const pinned = rank.has(modelKey(item));
                     let selectedProvider: string | undefined;
                     if (current.highlightSelectedModelProvider && start + i === this.selectedIndex)
                         selectedProvider = item.provider;
@@ -245,7 +264,11 @@ export function installModelSelectorPinsPatch(
     let disposed = false;
     const handle: Handle = {
         update(next) {
-            if (!disposed) current = next;
+            if (disposed) return;
+
+            current = next;
+            rank = buildRank(next.pinnedModels);
+            sortedModels = new WeakMap();
         },
         dispose() {
             if (disposed) return;

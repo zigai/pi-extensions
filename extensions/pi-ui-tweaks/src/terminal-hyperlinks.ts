@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+
 import {
     getCapabilities,
     resetCapabilitiesCache,
@@ -15,9 +17,74 @@ type TerminalHyperlinkContext = {
 
 const WIDGET_KEY = "pi-ui-tweaks-terminal-hyperlinks";
 
+function hasHyperlinkOverride(): boolean {
+    const value = process.env.PI_HYPERLINKS;
+    return value === "0" || value === "1";
+}
+
+function probeTmuxHyperlinks(callback: (hyperlinks: boolean) => void): void {
+    execFile(
+        "tmux",
+        ["display-message", "-p", "#{client_termfeatures}"],
+        { encoding: "utf8", timeout: 250 },
+        (error, stdout) => {
+            if (error) {
+                callback(false);
+                return;
+            }
+
+            callback(
+                stdout
+                    .split(",")
+                    .map((feature) => feature.trim())
+                    .includes("hyperlinks"),
+            );
+        },
+    );
+}
+
 export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, enabled: boolean) {
     let tui: TUI | undefined;
     let interval: NodeJS.Timeout | undefined;
+    let generation = 0;
+    let probing = false;
+
+    function refreshCapabilities(): void {
+        const previous = getCapabilities().hyperlinks;
+        resetCapabilitiesCache();
+
+        if (getCapabilities().hyperlinks !== previous) {
+            tui?.invalidate();
+            tui?.requestRender();
+        }
+    }
+
+    function poll(): void {
+        if (hasHyperlinkOverride()) {
+            refreshCapabilities();
+            return;
+        }
+
+        if (probing) return;
+
+        const pollGeneration = generation;
+        probing = true;
+        probeTmuxHyperlinks((hyperlinks) => {
+            probing = false;
+
+            if (pollGeneration !== generation) return;
+            if (hyperlinks === getCapabilities().hyperlinks) return;
+
+            refreshCapabilities();
+        });
+    }
+
+    function stop(): void {
+        generation += 1;
+
+        if (interval) clearInterval(interval);
+        interval = undefined;
+    }
 
     function update(nextEnabled: boolean): void {
         if (
@@ -26,8 +93,7 @@ export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, e
             ((process.env.TMUX === undefined || process.env.TMUX.length === 0) &&
                 process.env.TERM?.startsWith("tmux") !== true)
         ) {
-            if (interval) clearInterval(interval);
-            interval = undefined;
+            stop();
             return;
         }
 
@@ -42,15 +108,7 @@ export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, e
 
         if (interval) return;
 
-        interval = setInterval(() => {
-            const previous = getCapabilities().hyperlinks;
-            resetCapabilitiesCache();
-
-            if (getCapabilities().hyperlinks !== previous) {
-                tui?.invalidate();
-                tui?.requestRender();
-            }
-        }, 1000);
+        interval = setInterval(poll, 1000);
         interval.unref();
     }
 
@@ -59,8 +117,7 @@ export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, e
     return {
         update,
         dispose(): void {
-            if (interval) clearInterval(interval);
-            interval = undefined;
+            stop();
             tui = undefined;
         },
     };

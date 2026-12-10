@@ -1,18 +1,26 @@
 import { formatSkillsForPrompt, type Skill } from "@earendil-works/pi-coding-agent";
 import { createCapabilityId, normalizeSourceInfo } from "./capability.ts";
 import type { PolicyPlan } from "./resolve-capability-policy.ts";
+import type { DesiredState } from "./settings.ts";
 
 const STANDARD_SKILL_SECTION =
     /(?:\n\n)?The following skills provide specialized instructions for specific tasks\.[\s\S]*?<\/available_skills>/;
 
-function skillEntry(plan: PolicyPlan, skill: Skill) {
-    const source = normalizeSourceInfo(skill.sourceInfo);
-    const id = createCapabilityId("skill", skill.name, source);
-    return plan.capabilities.find((entry) => entry.capability.id === id);
+function skillStates(plan: PolicyPlan): ReadonlyMap<string, DesiredState> | undefined {
+    const states = new Map<string, DesiredState>();
+    let overridden = false;
+    for (const entry of plan.capabilities) {
+        if (entry.capability.kind !== "skill" || states.has(entry.capability.id)) continue;
+        states.set(entry.capability.id, entry.desiredState);
+        if (entry.desiredState !== "inherit") overridden = true;
+    }
+    if (!overridden) return undefined;
+    return states;
 }
 
-function skillForModel(skill: Skill, plan: PolicyPlan): Skill {
-    const state = skillEntry(plan, skill)?.desiredState ?? "inherit";
+function skillForModel(skill: Skill, states: ReadonlyMap<string, DesiredState>): Skill {
+    const id = createCapabilityId("skill", skill.name, normalizeSourceInfo(skill.sourceInfo));
+    const state = states.get(id) ?? "inherit";
     if (state === "on") {
         return { ...skill, disableModelInvocation: false };
     }
@@ -31,7 +39,11 @@ export function applySkillPolicyToPrompt(
     plan: PolicyPlan,
 ): string {
     const originalSection = formatSkillsForPrompt([...skills]);
-    const desiredSection = formatSkillsForPrompt(skills.map((skill) => skillForModel(skill, plan)));
+    const states = skillStates(plan);
+    let desiredSection = originalSection;
+    if (states !== undefined) {
+        desiredSection = formatSkillsForPrompt(skills.map((skill) => skillForModel(skill, states)));
+    }
     if (originalSection.length > 0 && systemPrompt.includes(originalSection)) {
         return systemPrompt.replace(originalSection, desiredSection);
     }

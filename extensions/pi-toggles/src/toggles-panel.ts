@@ -126,6 +126,9 @@ export class TogglesPanel implements Component, Focusable {
     private readonly selectedIndexes = new Map<PanelCategory, number>();
     private activeTabIndex: number;
     private _focused = false;
+    private filtered:
+        | { readonly category: PanelCategory; readonly query: string; readonly items: PanelItem[] }
+        | undefined;
 
     constructor(
         items: readonly PanelItem[],
@@ -267,9 +270,14 @@ export class TogglesPanel implements Component, Focusable {
 
     private filteredItems(): PanelItem[] {
         const category = this.activeTab().category;
-        const items = this.itemsByCategory.get(category) ?? [];
         const query = this.searchInputs.get(category)?.getValue() ?? "";
-        return query.length === 0 ? items : fuzzyFilter(items, query, (item) => item.label);
+        const cached = this.filtered;
+        if (cached?.category === category && cached.query === query) return cached.items;
+        const items = this.itemsByCategory.get(category) ?? [];
+        let filtered = items;
+        if (query.length > 0) filtered = fuzzyFilter(items, query, (item) => item.label);
+        this.filtered = { category, query, items: filtered };
+        return filtered;
     }
 
     private switchTab(offset: number): void {

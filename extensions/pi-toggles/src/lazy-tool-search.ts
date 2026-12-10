@@ -1,5 +1,5 @@
 import type { Capability } from "./capability.ts";
-import type { PolicyPlan } from "./resolve-capability-policy.ts";
+import type { EffectiveCapability, PolicyPlan } from "./resolve-capability-policy.ts";
 
 function normalizeSearchTerms(query: string): readonly string[] {
     return query
@@ -40,14 +40,15 @@ export function rankLazyTools(plan: PolicyPlan, query: string, limit: number): r
         .map((match) => match.entry.capability.name);
 }
 
-export function decideToolInvocation(
-    plan: PolicyPlan,
+export type ToolInvocationDecision =
+    | { readonly allowed: true }
+    | { readonly allowed: false; readonly reason: string };
+
+export function decideToolEntryInvocation(
+    entry: EffectiveCapability | undefined,
     name: string,
     lazyActivated: ReadonlySet<string>,
-): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
-    const entry = plan.capabilities.find(
-        (candidate) => candidate.capability.kind === "tool" && candidate.capability.name === name,
-    );
+): ToolInvocationDecision {
     if (
         entry === undefined ||
         entry.desiredState === "inherit" ||
@@ -62,4 +63,15 @@ export function decideToolInvocation(
         allowed: false,
         reason: `Pi Toggles blocked ${name}: effective state is ${entry.effectiveState}. Use /toggles explain ${name}.`,
     };
+}
+
+export function decideToolInvocation(
+    plan: PolicyPlan,
+    name: string,
+    lazyActivated: ReadonlySet<string>,
+): ToolInvocationDecision {
+    const entry = plan.capabilities.find(
+        (candidate) => candidate.capability.kind === "tool" && candidate.capability.name === name,
+    );
+    return decideToolEntryInvocation(entry, name, lazyActivated);
 }

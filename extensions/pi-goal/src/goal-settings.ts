@@ -46,6 +46,8 @@ const CONFIG_SCHEMA = {
   },
 } as const;
 
+const CONFIG_SCHEMA_TEXT = `${JSON.stringify(CONFIG_SCHEMA, null, 2)}\n`;
+
 const DEFAULT_CONFIG = {
   $schema: `./${CONFIG_SCHEMA_BASENAME}`,
   creationPromptPath: null,
@@ -112,9 +114,8 @@ export function ensureGoalConfigFiles(agentDir: string = getAgentDir()): void {
   writeJsonIfMissing(configPath, DEFAULT_CONFIG);
   mkdirSync(dirname(schemaPath), { recursive: true });
 
-  const schemaText = `${JSON.stringify(CONFIG_SCHEMA, null, 2)}\n`;
-  if (!existsSync(schemaPath) || readFileSync(schemaPath, "utf8") !== schemaText) {
-    writeFileSync(schemaPath, schemaText, "utf8");
+  if (!existsSync(schemaPath) || readFileSync(schemaPath, "utf8") !== CONFIG_SCHEMA_TEXT) {
+    writeFileSync(schemaPath, CONFIG_SCHEMA_TEXT, "utf8");
   }
 }
 

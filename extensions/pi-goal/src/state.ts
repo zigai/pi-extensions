@@ -413,8 +413,16 @@ function canApplyRuntimeUsageEntry(
   );
 }
 
-export function reconstructGoal(entries: Iterable<SessionEntryLike>): GoalSnapshot {
+export interface GoalSessionReconstruction {
+  goal: ThreadGoal | null;
+  hostOverflowCapNeedsUserReset: boolean;
+}
+
+export function reconstructGoalSession(
+  entries: Iterable<SessionEntryLike>,
+): GoalSessionReconstruction {
   let goal: ThreadGoal | null = null;
+  let hostOverflowCapNeedsUserReset = false;
 
   for (const entry of entries) {
     if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
@@ -444,35 +452,20 @@ export function reconstructGoal(entries: Iterable<SessionEntryLike>): GoalSnapsh
       goal.status = entry.data.status;
       goal.usage = cloneUsage(entry.data.usage);
       goal.updatedAt = entry.data.updatedAt;
+    } else {
+      hostOverflowCapNeedsUserReset = entry.data.active;
     }
   }
 
+  return { goal, hostOverflowCapNeedsUserReset };
+}
+
+export function reconstructGoal(entries: Iterable<SessionEntryLike>): GoalSnapshot {
+  const { goal } = reconstructGoalSession(entries);
   return {
     goal,
     hasGoal: goal !== null,
   };
-}
-
-export function reconstructHostOverflowCapNeedsUserReset(
-  entries: Iterable<SessionEntryLike>,
-): boolean {
-  let needsReset = false;
-
-  for (const entry of entries) {
-    if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
-      continue;
-    }
-
-    if (!isGoalCustomEntry(entry.data)) {
-      continue;
-    }
-
-    if (entry.data.kind === "host_overflow_cap_reset") {
-      needsReset = entry.data.active;
-    }
-  }
-
-  return needsReset;
 }
 
 export function createGoal(

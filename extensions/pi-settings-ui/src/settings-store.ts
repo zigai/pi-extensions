@@ -201,42 +201,50 @@ export async function loadSettingsCatalog(
         };
     }
 
+    const loaded = await Promise.all(
+        schemaNames.map(
+            async (schemaName): Promise<CatalogExtensionSettings | SettingsCatalogDiagnostic> => {
+                const id = schemaName.slice(0, -".schema.json".length);
+                const schemaPath = join(location.schemaDirectory, schemaName);
+                let schemaText: string;
+                try {
+                    schemaText = await readFile(schemaPath, "utf8");
+                } catch {
+                    return {
+                        path: schemaPath,
+                        message: "The extension schema could not be read.",
+                    };
+                }
+
+                const parsedSchema = parseExtensionSettingsSchema(id, schemaPath, schemaText);
+                if (parsedSchema._tag === "InvalidSchema") {
+                    return { path: schemaPath, message: parsedSchema.message };
+                }
+
+                const globalPath = location.globalConfigPath(id);
+                const projectPath = location.projectConfigPath(id);
+                const [global, project] = await Promise.all([
+                    loadSettingsLayer(parsedSchema.schema, globalPath, "global"),
+                    options.projectTrusted
+                        ? loadSettingsLayer(parsedSchema.schema, projectPath, "project")
+                        : Promise.resolve<SettingsLayerSnapshot>({
+                              _tag: "UnavailableLayer",
+                              path: projectPath,
+                              message:
+                                  "Project settings are unavailable until this project is trusted.",
+                          }),
+                ]);
+
+                return { schema: parsedSchema.schema, global, project };
+            },
+        ),
+    );
+
     const extensions: CatalogExtensionSettings[] = [];
     const diagnostics: SettingsCatalogDiagnostic[] = [];
-    for (const schemaName of schemaNames) {
-        const id = schemaName.slice(0, -".schema.json".length);
-        const schemaPath = join(location.schemaDirectory, schemaName);
-        let schemaText: string;
-        try {
-            schemaText = await readFile(schemaPath, "utf8");
-        } catch {
-            diagnostics.push({
-                path: schemaPath,
-                message: "The extension schema could not be read.",
-            });
-            continue;
-        }
-
-        const parsedSchema = parseExtensionSettingsSchema(id, schemaPath, schemaText);
-        if (parsedSchema._tag === "InvalidSchema") {
-            diagnostics.push({ path: schemaPath, message: parsedSchema.message });
-            continue;
-        }
-
-        const globalPath = location.globalConfigPath(id);
-        const projectPath = location.projectConfigPath(id);
-        const [global, project] = await Promise.all([
-            loadSettingsLayer(parsedSchema.schema, globalPath, "global"),
-            options.projectTrusted
-                ? loadSettingsLayer(parsedSchema.schema, projectPath, "project")
-                : Promise.resolve<SettingsLayerSnapshot>({
-                      _tag: "UnavailableLayer",
-                      path: projectPath,
-                      message: "Project settings are unavailable until this project is trusted.",
-                  }),
-        ]);
-
-        extensions.push({ schema: parsedSchema.schema, global, project });
+    for (const entry of loaded) {
+        if ("schema" in entry) extensions.push(entry);
+        else diagnostics.push(entry);
     }
 
     extensions.sort((left, right) => left.schema.title.localeCompare(right.schema.title));

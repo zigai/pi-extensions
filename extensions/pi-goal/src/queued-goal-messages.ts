@@ -1,6 +1,4 @@
-import { Type, type Static } from "typebox";
-import { Value } from "typebox/value";
-
+import { hasContinuationMarkerPrefix } from "./prompts.ts";
 import { CUSTOM_ENTRY_TYPE } from "./types.ts";
 
 type GoalQueuedWorkKind = "continuation" | "command_start" | "command_resume";
@@ -16,16 +14,6 @@ export interface QueuedGoalTextPart {
 }
 
 export type QueuedGoalUserContent = QueuedGoalTextPart[];
-
-const QueuedGoalTextPartSchema = Type.Object({
-  type: Type.Literal("text"),
-  text: Type.String(),
-});
-const QueuedGoalTimestampSchema = Type.Number();
-const QueuedGoalContentPartsSchema = Type.Array(Type.Unknown());
-const QueuedGoalContentCandidateSchema = Type.Union([Type.String(), QueuedGoalContentPartsSchema]);
-
-type QueuedGoalContentCandidate = Static<typeof QueuedGoalContentCandidateSchema>;
 
 export interface QueuedGoalContextInput {
   role: string;
@@ -71,13 +59,42 @@ function isQueuedGoalCustomRole(
   return message.role === "custom" && message.customType === CUSTOM_ENTRY_TYPE;
 }
 
-function parseQueuedGoalTextParts(candidates: readonly unknown[]): QueuedGoalUserContent {
+type QueuedGoalContentCandidate = string | unknown[] | null;
+
+function isQueuedGoalTextPart(candidate: unknown): candidate is QueuedGoalTextPart {
+  return (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    "type" in candidate &&
+    candidate.type === "text" &&
+    "text" in candidate &&
+    typeof candidate.text === "string"
+  );
+}
+
+function isQueuedGoalStringContent(content: unknown): content is string {
+  return typeof content === "string";
+}
+
+function isQueuedGoalTimestamp(timestamp: unknown): timestamp is number {
+  return typeof timestamp === "number" && Number.isFinite(timestamp);
+}
+
+const QueuedGoalContentCandidateParser = {
+  parse(content: unknown): QueuedGoalContentCandidate {
+    if (isQueuedGoalStringContent(content) || Array.isArray(content)) {
+      return content;
+    }
+
+    return null;
+  },
+};
+
+function queuedGoalTextParts(candidates: readonly unknown[]): QueuedGoalUserContent {
   const parts: QueuedGoalTextPart[] = [];
   for (const candidate of candidates) {
-    try {
-      parts.push(Value.Parse(QueuedGoalTextPartSchema, candidate));
-    } catch {
-      // Provider content may mix non-text parts; queued-goal work preserves only text.
+    if (isQueuedGoalTextPart(candidate)) {
+      parts.push(candidate);
     }
   }
 
@@ -85,57 +102,68 @@ function parseQueuedGoalTextParts(candidates: readonly unknown[]): QueuedGoalUse
 }
 
 export function userContentFromUnknown(content: unknown): QueuedGoalUserContent {
-  try {
-    const candidates = Value.Parse(QueuedGoalContentPartsSchema, content);
-    return parseQueuedGoalTextParts(candidates);
-  } catch {
+  const candidate = QueuedGoalContentCandidateParser.parse(content);
+  if (!Array.isArray(candidate)) {
     return [];
   }
-}
 
-function parseQueuedGoalContentCandidate(content: unknown): QueuedGoalContentCandidate | null {
-  try {
-    return Value.Parse(QueuedGoalContentCandidateSchema, content);
-  } catch {
-    return null;
-  }
+  return queuedGoalTextParts(candidate);
 }
 
 function customContentFromUnknown(content: unknown): string | QueuedGoalUserContent {
-  const candidate = parseQueuedGoalContentCandidate(content);
+  const candidate = QueuedGoalContentCandidateParser.parse(content);
   if (candidate === null) {
     return "";
   }
 
-  if (Array.isArray(candidate)) {
-    const normalized = parseQueuedGoalTextParts(candidate);
-    return normalized.length > 0 ? normalized : "";
+  if (!Array.isArray(candidate)) {
+    return candidate;
   }
 
-  return candidate;
+  const normalized = queuedGoalTextParts(candidate);
+  if (normalized.length === 0) {
+    return "";
+  }
+
+  return normalized;
 }
 
-export function textContentFromUnknown(content: unknown): string | null {
-  try {
-    const candidate = Value.Parse(QueuedGoalContentCandidateSchema, content);
-    if (!Array.isArray(candidate)) {
-      return candidate;
-    }
-
-    const parts = parseQueuedGoalTextParts(candidate);
-    return parts.length === 0 ? null : parts.map((part) => part.text).join("\n");
-  } catch {
+export function continuationPromptTextFromUnknown(content: unknown): string | null {
+  const candidate = QueuedGoalContentCandidateParser.parse(content);
+  if (candidate === null) {
     return null;
   }
+
+  if (!Array.isArray(candidate)) {
+    if (!hasContinuationMarkerPrefix(candidate)) {
+      return null;
+    }
+
+    return candidate;
+  }
+
+  const firstIndex = candidate.findIndex(isQueuedGoalTextPart);
+  const first = candidate[firstIndex];
+  if (!isQueuedGoalTextPart(first) || !hasContinuationMarkerPrefix(first.text)) {
+    return null;
+  }
+
+  const texts = [first.text];
+  for (let index = firstIndex + 1; index < candidate.length; index += 1) {
+    const part = candidate[index];
+    if (isQueuedGoalTextPart(part)) {
+      texts.push(part.text);
+    }
+  }
+
+  return texts.join("\n");
 }
 
 export function toQueuedGoalContextCarrier(
   message: QueuedGoalContextInput,
 ): QueuedGoalContextCarrier | null {
-  let timestamp: number;
-  try {
-    timestamp = Value.Parse(QueuedGoalTimestampSchema, message.timestamp);
-  } catch {
+  const timestamp = message.timestamp;
+  if (!isQueuedGoalTimestamp(timestamp)) {
     return null;
   }
 

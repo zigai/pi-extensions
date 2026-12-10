@@ -7,7 +7,7 @@ import {
   type QueuedGoalTextPart,
   type QueuedGoalUserMessage,
   type QueuedGoalWorkSourceMessage,
-  textContentFromUnknown,
+  continuationPromptTextFromUnknown,
   toQueuedGoalContextCarrier,
   toQueuedGoalWorkSource,
 } from "./queued-goal-messages.ts";
@@ -54,10 +54,9 @@ type RewrittenQueuedGoalWorkMessage =
 type ProviderContextRewrite<TMessage extends QueuedGoalContextInput> = TMessage &
   RewrittenQueuedGoalWorkMessage;
 
-interface QueuedGoalRewriteResult<TMessage extends QueuedGoalContextInput> {
-  messages: TMessage[];
-  changed: boolean;
-}
+type QueuedGoalRewriteResult<TMessage extends QueuedGoalContextInput> =
+  | { messages: readonly TMessage[]; changed: false }
+  | { messages: TMessage[]; changed: true };
 
 function mergeProviderContextMessage<TMessage extends QueuedGoalContextInput>(
   original: TMessage,
@@ -108,13 +107,13 @@ export function extensionQueuedGoalWorkMessageId(message: QueuedGoalContextInput
     return message.details.goalId;
   }
 
-  const text = textContentFromUnknown(message.content);
+  const text = continuationPromptTextFromUnknown(message.content);
   return text === null ? null : continuationGoalIdFromPrompt(text);
 }
 
 function queuedGoalWorkMessageId(message: QueuedGoalContextInput): string | null {
   if (message.role === "user") {
-    const text = textContentFromUnknown(message.content);
+    const text = continuationPromptTextFromUnknown(message.content);
     return text === null ? null : continuationGoalIdFromPrompt(text);
   }
 
@@ -165,16 +164,13 @@ function dedupeActiveGoalContinuations<TMessage extends QueuedGoalContextInput>(
     }
   }
 
-  const latestIndex = indices.at(-1);
-  if (latestIndex === undefined) {
-    return { messages: [...messages], changed: false };
+  if (indices.length < 2) {
+    return { messages, changed: false };
   }
 
-  let changed = false;
-  const nextMessages = [...messages];
-
+  let nextMessages: TMessage[] | null = null;
   for (const index of indices.slice(0, -1)) {
-    const message = nextMessages[index];
+    const message = messages[index];
     if (!message) {
       continue;
     }
@@ -190,11 +186,16 @@ function dedupeActiveGoalContinuations<TMessage extends QueuedGoalContextInput>(
     }
 
     const rewritten = supersededContinuationContextMessage(source, activeGoalId);
+
+    nextMessages ??= [...messages];
     nextMessages[index] = mergeProviderContextMessage(message, rewritten);
-    changed = true;
   }
 
-  return { messages: nextMessages, changed };
+  if (nextMessages === null) {
+    return { messages, changed: false };
+  }
+
+  return { messages: nextMessages, changed: true };
 }
 
 function staleGoalContinuationContextMessage(
@@ -249,44 +250,53 @@ export function applyQueuedGoalProviderContextRewrites<TMessage extends QueuedGo
     ) => string | null;
   },
 ): QueuedGoalRewriteResult<TMessage> {
-  let changed = false;
-  let nextMessages: TMessage[] = messages.map((message) => {
+  let rewrittenMessages: TMessage[] | null = null;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (!message) {
+      continue;
+    }
+
     const queuedGoalId = options.resolveStaleQueuedGoalWorkMessageId(message);
     if (queuedGoalId === null) {
-      return message;
+      continue;
     }
 
     if (options.goal?.goalId === queuedGoalId && options.goal.status === "active") {
-      return message;
+      continue;
     }
 
     const carrier = toQueuedGoalContextCarrier(message);
     if (!carrier) {
-      return message;
+      continue;
     }
 
     const rewritten = rewriteStaleQueuedGoalContextMessage(carrier, queuedGoalId, options.goal);
     if (!rewritten) {
-      return message;
+      continue;
     }
 
-    changed = true;
-    return mergeProviderContextMessage(message, rewritten);
-  });
+    rewrittenMessages ??= [...messages];
+    rewrittenMessages[index] = mergeProviderContextMessage(message, rewritten);
+  }
 
+  const current = rewrittenMessages ?? messages;
   if (options.goal?.status === "active") {
     const deduped = dedupeActiveGoalContinuations(
-      nextMessages,
+      current,
       options.goal,
       options.resolveActiveContinuationQueuedGoalWorkMessageId,
     );
     if (deduped.changed) {
-      changed = true;
-      nextMessages = deduped.messages;
+      return deduped;
     }
   }
 
-  return { messages: nextMessages, changed };
+  if (rewrittenMessages === null) {
+    return { messages, changed: false };
+  }
+
+  return { messages: rewrittenMessages, changed: true };
 }
 
 export function extensionQueuedGoalWorkMessageIdForRuntime(
@@ -294,7 +304,7 @@ export function extensionQueuedGoalWorkMessageIdForRuntime(
   resolveContinuationGoalIdFromPrompt: (prompt: string) => string | null,
 ): string | null {
   if (message.role === "user") {
-    const text = textContentFromUnknown(message.content);
+    const text = continuationPromptTextFromUnknown(message.content);
     return text === null ? null : resolveContinuationGoalIdFromPrompt(text);
   }
 

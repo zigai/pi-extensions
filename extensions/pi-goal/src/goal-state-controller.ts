@@ -19,8 +19,7 @@ import {
 import {
   goalsEquivalent,
   hostOverflowCapResetEntry,
-  reconstructGoal,
-  reconstructHostOverflowCapNeedsUserReset,
+  reconstructGoalSession,
   updateGoalStatus,
 } from "./state.ts";
 import {
@@ -147,15 +146,14 @@ export function createGoalStateController(deps: GoalStateControllerDeps) {
 
   const reloadFromSession = (ctx: ExtensionContext): void => {
     const previousGoalId = getGoal()?.goalId ?? null;
-    const branch = ctx.sessionManager.getBranch();
-    const reconstructed = reconstructGoal(branch).goal;
+    const { goal: reconstructed, hostOverflowCapNeedsUserReset } = reconstructGoalSession(
+      ctx.sessionManager.getBranch(),
+    );
+
     deps.persistence.setGoalSnapshot(reconstructed);
     deps.persistence.syncPersistedSnapshot(reconstructed);
     deps.syncGoalToolPolicy(reconstructed);
-    syncHostOverflowUserResetFromSession(
-      deps.getRecoveryState(),
-      reconstructHostOverflowCapNeedsUserReset(branch),
-    );
+    syncHostOverflowUserResetFromSession(deps.getRecoveryState(), hostOverflowCapNeedsUserReset);
 
     applyGoalTransitionEffects(
       reloadGoalRuntimeEffects(previousGoalId, reconstructed),

@@ -626,6 +626,63 @@ describe("Pi Toggles extension runtime", () => {
         }
     });
 
+    it("re-evaluates environment conditions on each tool call", async () => {
+        const root = await mkdtemp(join(tmpdir(), "pi-toggles-dynamic-tool-call-"));
+        temporaryDirectories.push(root);
+        const cwd = join(root, "project");
+        const agentDir = join(root, "agent");
+        const variable = "PI_TOGGLES_TEST_BLOCK_WRITE";
+        await mkdir(cwd, { recursive: true });
+        await mkdir(join(agentDir, "extension-settings"), { recursive: true });
+        await writeFile(
+            join(agentDir, "extension-settings", "pi-toggles.json"),
+            JSON.stringify({
+                rules: [
+                    {
+                        id: "env-block",
+                        priority: 0,
+                        when: { fact: "env.present", args: { name: variable }, equals: true },
+                        decisions: [{ target: { kind: "tool", name: "write" }, state: "off" }],
+                        activateProfiles: [],
+                    },
+                ],
+            }),
+        );
+        const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+        process.env.PI_CODING_AGENT_DIR = agentDir;
+        delete process.env[variable];
+        try {
+            const { session } = await createAgentSession({
+                cwd,
+                agentDir,
+                resourceLoader: await createLoader(cwd, agentDir),
+                sessionManager: SessionManager.inMemory(cwd),
+                settingsManager: SettingsManager.inMemory(),
+            });
+            await session.bindExtensions({ mode: "print" });
+            const callWrite = (toolCallId: string) =>
+                session.extensionRunner.emitToolCall({
+                    type: "tool_call",
+                    toolCallId,
+                    toolName: "write",
+                    input: {},
+                });
+            try {
+                expect(await callWrite("unset")).toBeUndefined();
+                process.env[variable] = "1";
+                expect(await callWrite("set")).toMatchObject({ block: true });
+                delete process.env[variable];
+                expect(await callWrite("cleared")).toBeUndefined();
+            } finally {
+                session.dispose();
+            }
+        } finally {
+            delete process.env[variable];
+            if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+            else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+        }
+    });
+
     it("clears user prompt policy on custom starts while retaining model policy and custom content", async () => {
         const root = await mkdtemp(join(tmpdir(), "pi-toggles-custom-"));
         temporaryDirectories.push(root);

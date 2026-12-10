@@ -185,13 +185,22 @@ export function createGoalToolPolicyController(
     }
 
     const currentNames = host.getActiveTools();
-    const next = new Set(currentNames);
-    const available = new Set(host.getAllTools().map((tool) => tool.name));
-    for (const name of applied.disabledTools) {
-      if (applied.baseline.get(name) === undefined && available.has(name)) {
-        applied.baseline.set(name, next.has(name));
+    const { baseline, disabledTools } = applied;
+    if (disabledTools.some((name) => baseline.get(name) === undefined)) {
+      const available = new Set(host.getAllTools().map((tool) => tool.name));
+      for (const name of disabledTools) {
+        if (baseline.get(name) === undefined && available.has(name)) {
+          baseline.set(name, currentNames.includes(name));
+        }
       }
+    }
 
+    if (!disabledTools.some((name) => currentNames.includes(name))) {
+      return;
+    }
+
+    const next = new Set(currentNames);
+    for (const name of disabledTools) {
       next.delete(name);
     }
 

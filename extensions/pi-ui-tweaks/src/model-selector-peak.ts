@@ -37,43 +37,64 @@ const targetMethodsSchema = Type.Object({
     dispose: Type.Function([], Type.Unknown()),
 });
 
-const selectionSchema = Type.Object({
-    filteredModels: Type.Array(Type.Unknown()),
-    selectedIndex: Type.Number(),
-});
-
-const selectedItemSchema = Type.Object({
-    model: Type.Object({ provider: Type.String(), id: Type.String() }),
-});
-
 const renderableSchema = Type.Object({
     render: Type.Function([Type.Number()], Type.Unknown()),
 });
 
-const linesSchema = Type.Array(Type.String());
+type ModelIdentity = { readonly provider: string; readonly id: string };
+type SelectedModel = ModelIdentity & { readonly raw: ModelIdentity };
 
 function hasMethods(value: unknown): value is Target {
     return Value.Check(targetMethodsSchema, value);
 }
 
-function selectedModel(target: Target): { provider: string; id: string; raw: unknown } | undefined {
-    if (!Value.Check(selectionSchema, target)) return undefined;
+function isString(value: unknown): value is string {
+    return typeof value === "string";
+}
 
-    const item = target.filteredModels[target.selectedIndex];
-    if (!Value.Check(selectedItemSchema, item)) return undefined;
+function isFiniteNumber(value: unknown): value is number {
+    return typeof value === "number" && Number.isFinite(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every(isString);
+}
+
+function isPlainObject(value: unknown): value is object {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isModelIdentity(value: unknown): value is ModelIdentity {
+    return (
+        isPlainObject(value) &&
+        "provider" in value &&
+        isString(value.provider) &&
+        "id" in value &&
+        isString(value.id)
+    );
+}
+
+function selectedModel(target: Target): SelectedModel | undefined {
+    const models = target.filteredModels;
+    const index = target.selectedIndex;
+    if (!Array.isArray(models) || !isFiniteNumber(index)) return undefined;
+
+    const item: unknown = models[index];
+    if (!isPlainObject(item) || !("model" in item)) return undefined;
 
     const model = item.model;
+    if (!isModelIdentity(model)) return undefined;
+
     let id = model.id;
     if (PHYSICAL_MODEL_ID in model) {
         const physicalId = model[PHYSICAL_MODEL_ID];
-        if (Value.Check(Type.String(), physicalId)) id = physicalId;
+        if (isString(physicalId)) id = physicalId;
     }
 
     return { provider: model.provider, id, raw: model };
 }
 
-function selectedRule(target: Target, config: Config): PeakRule | undefined {
-    const model = selectedModel(target);
+function selectedRule(model: SelectedModel | undefined, config: Config): PeakRule | undefined {
     if (model === undefined) return undefined;
 
     const rules = config.offPeakRules.filter(
@@ -83,12 +104,24 @@ function selectedRule(target: Target, config: Config): PeakRule | undefined {
     return rules[0];
 }
 
-function label(config: Config, schedule: Exclude<PeakRule["schedule"], "or">): string | undefined {
-    return peakCountdown(schedule, new Date(), (date) => {
-        const dates = config.deepseekHolidayCalendar.filter((entry) => entry.date === date);
-        if (dates.length !== 1) return undefined;
-        return dates[0]?.holiday;
-    });
+function indexHolidayCalendar(
+    calendar: readonly PeakHoliday[],
+): ReadonlyMap<string, boolean | undefined> {
+    const holidays = new Map<string, boolean | undefined>();
+    for (const entry of calendar) {
+        // Duplicate dates are ambiguous, so they make the date unknown.
+        if (holidays.has(entry.date)) holidays.set(entry.date, undefined);
+        else holidays.set(entry.date, entry.holiday);
+    }
+
+    return holidays;
+}
+
+function label(
+    holidays: ReadonlyMap<string, boolean | undefined>,
+    schedule: Exclude<PeakRule["schedule"], "or">,
+): string | undefined {
+    return peakCountdown(schedule, new Date(), (date) => holidays.get(date));
 }
 
 // oxlint-disable-next-line antislop/no-unknown-returns -- The fetch result is parsed by the OpenRouter boundary adapter.
@@ -126,6 +159,7 @@ export function installModelSelectorPeakPatch(
     }
 
     let current = config;
+    let holidays = indexHolidayCalendar(config.deepseekHolidayCalendar);
     let disposed = false;
     const timers = new Map<Target, ReturnType<typeof setTimeout>>();
     const requests = new Map<
@@ -164,7 +198,8 @@ export function installModelSelectorPeakPatch(
                 )
                     return;
 
-                const rule = selectedRule(this, current);
+                const model = selectedModel(this);
+                const rule = selectedRule(model, current);
                 if (rule === undefined) {
                     clearRequest(this);
                     return;
@@ -172,7 +207,7 @@ export function installModelSelectorPeakPatch(
 
                 let schedule: Exclude<PeakRule["schedule"], "or"> | undefined;
                 if (rule.schedule === "or") {
-                    const route = openRouterRoute(selectedModel(this)?.raw);
+                    const route = openRouterRoute(model?.raw);
                     if (route !== undefined) {
                         const key = `${route.model}:${route.tag}`;
                         let request = requests.get(this);
@@ -214,7 +249,7 @@ export function installModelSelectorPeakPatch(
                 }
 
                 let value: string | undefined;
-                if (schedule !== undefined) value = label(current, schedule);
+                if (schedule !== undefined) value = label(holidays, schedule);
 
                 const theme = getTheme();
                 const models = this.filteredModels;
@@ -225,7 +260,7 @@ export function installModelSelectorPeakPatch(
                     value !== undefined &&
                     theme !== undefined &&
                     Array.isArray(models) &&
-                    Value.Check(Type.Number(), selected) &&
+                    isFiniteNumber(selected) &&
                     selected >= 0 &&
                     selected < models.length &&
                     Array.isArray(children)
@@ -237,7 +272,7 @@ export function installModelSelectorPeakPatch(
 
                         child.render = function (width: number): string[] {
                             const result: unknown = render.call(this, width);
-                            if (!Value.Check(linesSchema, result)) return [];
+                            if (!isStringArray(result)) return [];
 
                             const lines: string[] = [...result];
                             const first = lines[0];
@@ -281,7 +316,10 @@ export function installModelSelectorPeakPatch(
     );
     const handle: Handle = {
         update(next) {
-            if (!disposed) current = next;
+            if (disposed) return;
+
+            current = next;
+            holidays = indexHolidayCalendar(next.deepseekHolidayCalendar);
         },
         dispose() {
             if (disposed) return;

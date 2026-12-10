@@ -49,6 +49,14 @@ export class SettingsSearch implements Component, Focusable {
     private scopeOffset = 0;
     private _focused = false;
 
+    private matchesCache:
+        | {
+              readonly scope: number | undefined;
+              readonly query: string;
+              readonly entries: readonly SettingsSearchEntry[];
+          }
+        | undefined;
+
     constructor(private readonly options: SettingsSearchOptions) {
         this.scope = options.initialScope;
     }
@@ -95,14 +103,13 @@ export class SettingsSearch implements Component, Focusable {
             return;
         }
 
-        const entries = this.matches();
         if (this.options.keybindings.matches(data, "tui.select.confirm")) {
-            const entry = entries[this.selectedIndex];
+            const entry = this.matches()[this.selectedIndex];
             if (entry !== undefined) this.options.select(entry);
             return;
         }
 
-        if (this.moveSelection(data, entries.length, false)) return;
+        if (this.moveSelection(data, () => this.matches().length, false)) return;
 
         const previous = this.input.getValue();
         this.input.handleInput(data);
@@ -189,24 +196,33 @@ export class SettingsSearch implements Component, Focusable {
             ["Enter", "select"],
             ["Esc", "back"],
         ];
+
         const searchFooter = footerHints
             .map(([key, action]) => `${theme.fg("text", key)} ${theme.fg("dim", action)}`)
             .join(theme.fg("dim", " · "));
+
         lines.push("", searchFooter);
 
         return lines.map((line) => truncateToWidth(line, width, ""));
     }
 
-    private matches(): SettingsSearchEntry[] {
-        const entries = this.options.entries.filter(
-            (entry) => this.scope === undefined || entry.tabIndex === this.scope,
-        );
+    private matches(): readonly SettingsSearchEntry[] {
+        const query = this.input.getValue();
+        const cache = this.matchesCache;
+        if (cache !== undefined && cache.scope === this.scope && cache.query === query) {
+            return cache.entries;
+        }
 
-        return fuzzyFilter(
-            entries,
-            this.input.getValue(),
+        const entries = fuzzyFilter(
+            this.options.entries.filter(
+                (entry) => this.scope === undefined || entry.tabIndex === this.scope,
+            ),
+            query,
             (entry) => `${entry.keywords} ${entry.breadcrumb} ${entry.description}`,
         );
+
+        this.matchesCache = { scope: this.scope, query, entries };
+        return entries;
     }
 
     private matchingScopes(): SettingsSearchScope[] {
@@ -241,7 +257,7 @@ export class SettingsSearch implements Component, Focusable {
         );
     }
 
-    private moveSelection(data: string, count: number, scope: boolean): boolean {
+    private moveSelection(data: string, count: () => number, scope: boolean): boolean {
         let offset = 0;
         if (this.options.keybindings.matches(data, "tui.select.up")) offset = -1;
         else if (this.options.keybindings.matches(data, "tui.select.down")) offset = 1;
@@ -251,8 +267,9 @@ export class SettingsSearch implements Component, Focusable {
             offset = this.visibleCount();
         else return false;
 
-        if (scope) this.scopeIndex = Math.max(0, Math.min(count - 1, this.scopeIndex + offset));
-        else this.selectedIndex = Math.max(0, Math.min(count - 1, this.selectedIndex + offset));
+        const last = count() - 1;
+        if (scope) this.scopeIndex = Math.max(0, Math.min(last, this.scopeIndex + offset));
+        else this.selectedIndex = Math.max(0, Math.min(last, this.selectedIndex + offset));
 
         this.options.requestRender();
 
@@ -276,7 +293,7 @@ export class SettingsSearch implements Component, Focusable {
                 this.scrollOffset = 0;
                 this.focused = this._focused;
             }
-        } else if (this.moveSelection(data, this.matchingScopes().length, true)) {
+        } else if (this.moveSelection(data, () => this.matchingScopes().length, true)) {
             return;
         } else {
             const previous = input.getValue();

@@ -55,8 +55,12 @@ export const TOOL_PROMPT_GUIDELINES = [
   "When a goal is active, keep working through clear low-risk next steps instead of stopping at a plan.",
 ];
 
+export function hasContinuationMarkerPrefix(prompt: string): boolean {
+  return prompt.startsWith(CONTINUATION_MARKER_PREFIX);
+}
+
 export function continuationGoalIdFromPrompt(prompt: string): string | null {
-  if (!prompt.startsWith(CONTINUATION_MARKER_PREFIX)) {
+  if (!hasContinuationMarkerPrefix(prompt)) {
     return null;
   }
 
