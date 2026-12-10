@@ -5,7 +5,7 @@ setup:
 # Install the extension into Pi
 install:
     pi install .
-    @printf 'installed  %s  pi extension\n' 'pi-extensions-monorepo'
+    @printf '\ninstalled  %s  pi extension\n' 'pi-extensions-monorepo'
 
 # Format every supported first-party file type
 format:
