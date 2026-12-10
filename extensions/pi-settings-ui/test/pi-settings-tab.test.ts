@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { SettingsManager, initTheme } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, setCapabilities, stripTerminalSequences } from "@earendil-works/pi-tui";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { loadPiProjectSettings } from "../src/pi-project-settings.ts";
 import { PiSettingsTab, type PiSettingsTabOptions } from "../src/pi-settings-tab.ts";
@@ -169,6 +169,9 @@ describe("Pi settings tab", () => {
     });
 
     it("renders Pi's regular selector and persists its settings callbacks", async () => {
+        const capabilities = getCapabilities();
+        setCapabilities({ ...capabilities, images: null });
+        onTestFinished(() => setCapabilities(capabilities));
         initTheme("dark", false);
         const settings = SettingsManager.inMemory({
             compaction: { enabled: true },
