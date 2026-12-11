@@ -7,6 +7,7 @@
     "src/index.ts",
     "src/event-stream.ts",
     "src/monitors.ts",
+    "src/output-log.ts",
     "src/presentation.ts",
     "src/rendering.ts",
     "README.md"
