@@ -14,7 +14,8 @@ import {
     ModelRuntime,
     SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { expect, test } from "vitest";
+import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
+import { expect, onTestFinished, test } from "vitest";
 
 import { installResponseRendering } from "../src/response-rendering.ts";
 
@@ -80,9 +81,7 @@ test("preserves streaming transitions and omitted flags for response and thinkin
     }
 });
 
-test("registered transformer renders closed assistant table fences without changing thinking or source", async ({
-    onTestFinished,
-}) => {
+async function loadTransformers() {
     const directory = await mkdtemp(join(tmpdir(), "pi-response-renderer-"));
     onTestFinished(async () => rm(directory, { recursive: true, force: true }));
     const loaded = await discoverAndLoadExtensions(
@@ -107,6 +106,55 @@ test("registered transformer renders closed assistant table fences without chang
     const transformer = transformers.at(0);
     if (transformer === undefined) throw new Error("transformer not registered");
 
+    return { transformer, transformers };
+}
+
+test("every wrapped part of an assistant file path links to the same file", async () => {
+    const { transformer, transformers } = await loadTransformers();
+    const previous = getCapabilities();
+    onTestFinished(() => setCapabilities(previous));
+    const path = fileURLToPath(import.meta.url);
+    const uri = import.meta.url;
+    const context = { messageType: "assistant", isStreaming: false, availableWidth: 42 } as const;
+    setCapabilities({ ...previous, hyperlinks: false });
+    expect(transformer(path, context)).toBe(path);
+    setCapabilities({ ...previous, hyperlinks: true });
+    const literal = `[external](https://example.org${path})\n\n\`\`\`sh\ncat ${path}\n\`\`\``;
+    expect(transformer(literal, context)).toBe(literal);
+
+    const handle = await installResponseRendering();
+    try {
+        const component = new AssistantMessageComponent(
+            undefined,
+            false,
+            getMarkdownTheme(),
+            "Thinking",
+            0,
+            transformers,
+        );
+        for (const cell of [path, `\`${path}\``, `[${path}](${path})`]) {
+            const text = `| File | Result |\n| --- | --- |\n| ${cell} | OK |`;
+            component.updateContent({ ...message, content: [{ type: "text", text }] }, false);
+            const rows = component.render(42).filter((row) => row.includes(uri));
+            expect(rows.length).toBeGreaterThan(1);
+            const labels = rows.flatMap((row) =>
+                [
+                    ...row.matchAll(
+                        new RegExp(String.raw`\x1b\]8;;([^\x1b]+)\x1b\\(.*?)\x1b\]8;;`, "gu"),
+                    ),
+                ]
+                    .filter((match) => match[1] === uri)
+                    .map((match) => stripVTControlCharacters(match[2]).trim()),
+            );
+            expect(labels.join("")).toBe(path);
+        }
+    } finally {
+        handle.dispose();
+    }
+});
+
+test("registered transformer renders closed assistant table fences without changing thinking or source", async () => {
+    const { transformer, transformers } = await loadTransformers();
     const table = "```md\n| Name | Value |\n| --- | --- |\n| alpha | 1 |\n```";
     for (const messageType of [
         "assistant-thinking",
