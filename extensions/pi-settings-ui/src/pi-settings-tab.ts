@@ -444,7 +444,10 @@ export class PiSettingsTab implements PiSettingsPane {
             hideThinkingBlock: settings.getHideThinkingBlock(),
             mermaidRenderingMode: settings.getMermaidRenderingMode(),
             collapseChangelog: settings.getCollapseChangelog(),
-            enableInstallTelemetry: settings.getEnableInstallTelemetry(),
+            enableInstallTelemetry:
+                typeof settings.getEnableInstallTelemetry === "function"
+                    ? settings.getEnableInstallTelemetry()
+                    : false,
             doubleEscapeAction: settings.getDoubleEscapeAction(),
             treeFilterMode: settings.getTreeFilterMode(),
             showHardwareCursor: settings.getShowHardwareCursor(),
@@ -578,10 +581,15 @@ export class PiSettingsTab implements PiSettingsPane {
                 this.persist(["collapseChangelog"], collapsed, () =>
                     settings.setCollapseChangelog(collapsed),
                 ),
-            onEnableInstallTelemetryChange: (enabled) =>
+            onEnableInstallTelemetryChange: (enabled) => {
+                if (typeof settings.setEnableInstallTelemetry !== "function") {
+                    return;
+                }
+
                 this.persist(["enableInstallTelemetry"], enabled, () =>
                     settings.setEnableInstallTelemetry(enabled),
-                ),
+                );
+            },
             onDoubleEscapeActionChange: (action) =>
                 this.persist(["doubleEscapeAction"], action, () =>
                     settings.setDoubleEscapeAction(action),
