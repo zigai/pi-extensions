@@ -155,10 +155,14 @@ test("changed reference/script, missing/extra files, unreadable entries and nest
     show(mode);
     assert.match(render(), /collision/);
     rmSync(join(loser, "extra"));
-    chmodSync(reference, 0);
-    show(mode);
-    assert.match(render(), /collision/);
-    chmodSync(reference, 0o644);
+
+    if (process.platform !== "win32") {
+        chmodSync(reference, 0);
+        show(mode);
+        assert.match(render(), /collision/);
+        chmodSync(reference, 0o644);
+    }
+
     rmSync(reference);
     show(mode);
     assert.match(render(), /collision/);

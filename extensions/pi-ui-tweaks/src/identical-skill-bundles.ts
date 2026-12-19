@@ -29,12 +29,17 @@ function readBundle(root: string, budget: SkillComparisonBudget): Map<string, Bu
 
         // Root aliases are resolved before traversal. Never follow nested symlinks,
         // special files, or directories/files without ordinary read permissions.
-        if ((stat.mode & 0o444) === 0) throw new Error("Unreadable skill entry");
+        if (process.platform !== "win32" && (stat.mode & 0o444) === 0)
+            throw new Error("Unreadable skill entry");
 
         if (stat.isDirectory()) {
-            if ((stat.mode & 0o111) === 0) throw new Error("Unsearchable skill directory");
+            if (process.platform !== "win32" && (stat.mode & 0o111) === 0)
+                throw new Error("Unsearchable skill directory");
 
-            entries.set(relative, { executable: stat.mode & 0o111 });
+            let executable = 0;
+            if (process.platform !== "win32") executable = stat.mode & 0o111;
+
+            entries.set(relative, { executable });
 
             const dir = opendirSync(path);
 
@@ -83,7 +88,10 @@ function readBundle(root: string, budget: SkillComparisonBudget): Map<string, Bu
                 )
                     throw new Error("Skill changed during comparison");
 
-                entries.set(relative, { bytes, executable: stat.mode & 0o111 });
+                let executable = 0;
+                if (process.platform !== "win32") executable = stat.mode & 0o111;
+
+                entries.set(relative, { bytes, executable });
             } finally {
                 closeSync(fd);
             }
