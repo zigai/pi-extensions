@@ -43,14 +43,23 @@ async function fileIdentity(path: string): Promise<string | undefined> {
 }
 
 async function executableIdentity(executable: string): Promise<string | undefined> {
-    if (isAbsolute(executable) || executable.includes("/"))
+    if (isAbsolute(executable) || executable.includes("/") || executable.includes("\\"))
         return fileIdentity(resolve(executable));
+
+    const extensions = [""];
+    if (process.platform === "win32") {
+        for (const ext of (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(delimiter)) {
+            if (ext.length > 0) extensions.push(ext.toLowerCase());
+        }
+    }
 
     for (const directory of (process.env.PATH ?? "").split(delimiter)) {
         if (directory.length === 0) continue;
 
-        const identity = await fileIdentity(join(directory, executable));
-        if (identity !== undefined) return identity;
+        for (const ext of extensions) {
+            const identity = await fileIdentity(join(directory, `${executable}${ext}`));
+            if (identity !== undefined) return identity;
+        }
     }
 
     return undefined;
