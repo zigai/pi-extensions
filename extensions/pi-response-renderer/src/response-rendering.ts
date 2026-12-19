@@ -72,7 +72,10 @@ function contentIsAppendOnly(previous: ContentSnapshot[], current: ContentSnapsh
         if (next === undefined || next.kind !== item.kind) return false;
         if (next.value === item.value) return true;
         return (
-            index === previous.length - 1 && item.appendable && next.value.startsWith(item.value)
+            index === previous.length - 1 &&
+            item.appendable &&
+            next.value.length > item.value.length &&
+            next.value.startsWith(item.value)
         );
     });
 }
@@ -95,10 +98,11 @@ function sameRenderFrame(frame: RenderFrame, width: number, lines: readonly stri
     );
 }
 
-type ForeignMarkdownPatch = {
-    component: Component;
-    handle: LinkedMethodPatchHandle<Component, [width: number], readonly string[]>;
-};
+type ForeignMarkdownPatchHandle = LinkedMethodPatchHandle<
+    Component,
+    [width: number],
+    readonly string[]
+>;
 
 function hasForeignMarkdownContract(component: Component): boolean {
     return (
@@ -112,8 +116,7 @@ function hasForeignMarkdownContract(component: Component): boolean {
 }
 
 function hideForeignMarkdownFences(patch: MarkdownFencesPatchRecord, component: Component): void {
-    const foreignMarkdownPatches = patch.foreignMarkdownPatches;
-    if (foreignMarkdownPatches.some((entry) => entry.component === component)) return;
+    if (patch.foreignMarkdownHandles.has(component)) return;
 
     const handle = installLinkedRenderPatch(component, (predecessor) => {
         let frame: RenderFrame | undefined;
@@ -127,7 +130,11 @@ function hideForeignMarkdownFences(patch: MarkdownFencesPatchRecord, component: 
         };
     });
 
-    foreignMarkdownPatches.push({ component, handle });
+    const ref = new WeakRef(component);
+
+    patch.foreignMarkdownHandles.set(component, handle);
+    patch.foreignMarkdownRefs.add(ref);
+    patch.foreignMarkdownRegistry.register(component, ref, ref);
 }
 
 function hideAssistantMarkdownFences(patch: MarkdownFencesPatchRecord, component: Component): void {
@@ -159,7 +166,9 @@ type MarkdownFencesPatchRecord = {
     markdownRenderPatch?: LinkedMethodPatchHandle<Markdown, [width: number], readonly string[]>;
     markdownInvalidatePatch?: LinkedMethodPatchHandle<Markdown, [], void>;
     markdownSetTextPatch?: LinkedMethodPatchHandle<Markdown, [text: string], void>;
-    foreignMarkdownPatches: ForeignMarkdownPatch[];
+    foreignMarkdownHandles: WeakMap<Component, ForeignMarkdownPatchHandle>;
+    foreignMarkdownRefs: Set<WeakRef<Component>>;
+    foreignMarkdownRegistry: FinalizationRegistry<WeakRef<Component>>;
     assistantRenderPatch?: AssistantRenderPatchHandle;
 
     assistantUpdatePatch?: LinkedMethodPatchHandle<
@@ -183,8 +192,16 @@ function restoreMarkdownFencesPatch(patch: MarkdownFencesPatchRecord, owner: sym
     patch.markdownInvalidatePatch?.dispose();
     patch.markdownSetTextPatch?.dispose();
 
-    for (const foreignPatch of patch.foreignMarkdownPatches) foreignPatch.handle.dispose();
-    patch.foreignMarkdownPatches.length = 0;
+    for (const ref of patch.foreignMarkdownRefs) {
+        patch.foreignMarkdownRegistry.unregister(ref);
+
+        const component = ref.deref();
+        if (component === undefined) continue;
+        patch.foreignMarkdownHandles.get(component)?.dispose();
+        patch.foreignMarkdownHandles.delete(component);
+    }
+
+    patch.foreignMarkdownRefs.clear();
 
     patch.assistantRenderPatch?.dispose();
 
@@ -209,9 +226,15 @@ async function patchMarkdownFences(owner: symbol): Promise<MarkdownFencesPatchRe
         return existing;
     }
 
+    const foreignMarkdownRefs = new Set<WeakRef<Component>>();
+    const foreignMarkdownRegistry = new FinalizationRegistry<WeakRef<Component>>((ref) => {
+        foreignMarkdownRefs.delete(ref);
+    });
     const patch: MarkdownFencesPatchRecord = {
         owners: new Set([owner]),
-        foreignMarkdownPatches: [],
+        foreignMarkdownHandles: new WeakMap(),
+        foreignMarkdownRefs,
+        foreignMarkdownRegistry,
     };
     const markdownFrames = new WeakMap<Markdown, MarkdownFrame>();
     const assistantFrames = new WeakMap<AssistantMessageComponentInstance, RenderFrame>();
@@ -293,10 +316,30 @@ async function patchMarkdownFences(owner: symbol): Promise<MarkdownFencesPatchRe
                 if (frame !== undefined && sameRenderFrame(frame, width, source))
                     return frame.output;
 
-                const output = source.map(stripItalicAnsi);
-                assistantFrames.set(this, { width, source: [...source], output });
+                let output: readonly string[] = source;
 
-                return output;
+                for (const [index, line] of source.entries()) {
+                    const stripped = stripItalicAnsi(line);
+                    if (stripped !== line) {
+                        const copy = [...source];
+                        copy[index] = stripped;
+
+                        for (let next = index + 1; next < source.length; next += 1) {
+                            const remaining = source.at(next);
+                            if (remaining !== undefined) copy[next] = stripItalicAnsi(remaining);
+                        }
+
+                        output = copy;
+                        break;
+                    }
+                }
+
+                const sourceSnapshot = [...source];
+                let cachedOutput: readonly string[] = output;
+                if (output === source) cachedOutput = sourceSnapshot;
+                assistantFrames.set(this, { width, source: sourceSnapshot, output: cachedOutput });
+
+                return cachedOutput;
             },
     );
     patch.assistantUpdatePatch = installLinkedMethodPatch(

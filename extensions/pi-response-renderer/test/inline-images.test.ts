@@ -70,6 +70,65 @@ describe("pi-response-renderer inline images", () => {
         }
     });
 
+    it.each(["kitty", "iterm2"] as const)(
+        "opens only %s thumbnail and caption clicks at the visible gallery index",
+        (images) => {
+            setCapabilities({ images, trueColor: true, hyperlinks: true });
+            const root = join(homedir(), ".cache", "agents");
+            mkdirSync(root, { recursive: true });
+            const dir = mkdtempSync(join(root, "preview-"));
+            try {
+                const paths = [join(dir, "first.png"), join(dir, "second shot.png")];
+                for (const path of paths) writeFileSync(path, PNG_1X1);
+                const opened: number[] = [];
+                const gallery = renderInlineMediaEntry(
+                    { paths: [join(dir, "missing.png"), ...paths] },
+                    { fg: (_color, text) => text },
+                    (files, index) => {
+                        expect(files).toEqual(paths);
+                        opened.push(index);
+                    },
+                );
+                if (!gallery) throw new Error("Missing inline media");
+
+                const width = 72;
+                const lines = gallery.render(width);
+                const second = lines.findIndex((line) => line.includes("second shot.png"));
+                expect(second).toBeGreaterThan(1);
+                const event = {
+                    type: "click",
+                    button: "left",
+                    x: 2,
+                    y: second,
+                    screenX: 2,
+                    screenY: second,
+                    width,
+                    height: lines.length,
+                    shift: false,
+                    alt: false,
+                    ctrl: false,
+                } as const;
+                for (const change of [
+                    { type: "press" },
+                    { type: "drag" },
+                    { shift: true },
+                    { button: "right" },
+                    { x: 60 },
+                    { y: 0, x: 60 },
+                ] as const)
+                    gallery.handleMouse({ ...event, ...change });
+
+                expect(opened).toEqual([]);
+                gallery.handleMouse({ ...event, x: 0, y: 0 });
+                gallery.handleMouse({ ...event, x: 0, y: second - 1 });
+                gallery.handleMouse(event);
+                expect(opened).toEqual([0, 1, 1]);
+            } finally {
+                rmSync(dir, { recursive: true, force: true });
+            }
+        },
+    );
+
     it("stays silent when terminal lacks image protocol support", () => {
         const cacheRoot = join(homedir(), ".cache");
         mkdirSync(cacheRoot, { recursive: true });

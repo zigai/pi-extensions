@@ -465,3 +465,49 @@ test("keeps the same-width preparation guard during foreign render reentrancy", 
         handle.dispose();
     }
 });
+
+test("ignores empty streaming heading prefixes when ranking and preserving folds", () => {
+    const handle = installHeadingRendering();
+    assert.ok(handle);
+    try {
+        const styledTheme = { ...theme, bold: (text: string) => `<bold>${text}</bold>` };
+        const base = "## Summary\n\nBody.\n\n### Details\n\nMore.\n\n";
+        const markdown = new Markdown(base, 0, 0, styledTheme);
+        markFencesHidden(markdown);
+        const collapsed = new Set<number>([1]);
+
+        const history = {};
+        const group = createHeadingGroup(new Map([[0, collapsed]]), history);
+        let child = foldableMarkdown(markdown, collapsed, group);
+        prepareHeadingGroup(group, 80);
+
+        const render = () =>
+            child
+                .render(80)
+                .map((line) => stripTerminalSequences(line).trim())
+                .filter((line) => line.length > 0);
+        const initial = render();
+        assert.ok(initial.includes("<bold>Summary</bold>"));
+        assert.ok(initial.includes("▸ Details"));
+        assert.ok(collapsed.has(1));
+
+        for (const prefix of ["#", "##", "###", "### "]) {
+            markdown.setText(base + prefix);
+
+            const next = createHeadingGroup(new Map([[0, collapsed]]), history, group);
+            child = foldableMarkdown(markdown, collapsed, next);
+            prepareHeadingGroup(next, 80);
+
+            const lines = render();
+            assert.ok(lines.includes("<bold>Summary</bold>"), `Summary shifted for ${prefix}`);
+            assert.ok(lines.includes("▸ Details"), `Details shifted for ${prefix}`);
+            assert.ok(
+                !lines.some((line) => line.startsWith("#")),
+                `empty prefix ${JSON.stringify(prefix)} rendered`,
+            );
+            assert.ok(collapsed.has(1), `fold cleared for ${prefix}`);
+        }
+    } finally {
+        handle.dispose();
+    }
+});

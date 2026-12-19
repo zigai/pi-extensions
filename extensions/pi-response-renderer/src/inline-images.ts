@@ -2,7 +2,16 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, resolve } from "node:path";
 import type { ExtensionAPI, MessageEndEvent } from "@earendil-works/pi-coding-agent";
-import { Container, getCapabilities, Image, Text } from "@earendil-works/pi-tui";
+import {
+    Container,
+    getCapabilities,
+    Image,
+    Text,
+    MouseRegion,
+    visibleWidth,
+    type Component,
+} from "@earendil-works/pi-tui";
+import { registerImageViewer } from "./image-viewer.ts";
 
 const ENTRY_TYPE = "inline-media";
 const MAX_IMAGES = 4;
@@ -148,9 +157,34 @@ function readEncodedImage(imgPath: string, mtimeMs: number, size: number): strin
     return base64;
 }
 
+function clickable(component: Image | Text, open: () => void): Component {
+    return new MouseRegion(component, (event) => {
+        if (event.button !== "left" || event.shift || event.ctrl || event.alt) return undefined;
+        if (event.type !== "click" && event.type !== "press") return undefined;
+
+        const lines = component.render(event.width);
+        let width: number;
+        if (component instanceof Image) {
+            // Kitty puts the placement on the first row, iTerm2 on the last. Both specify cell width.
+            const header = lines.find((line) => line.length > 0);
+            const columns = header?.match(/[,;](?:c|width)=(\d+)/u)?.[1];
+            if (columns === undefined) return undefined;
+
+            width = Number(columns);
+        } else {
+            width = visibleWidth((lines[event.y] ?? "").trimEnd());
+        }
+
+        if (event.x < 0 || event.x >= width) return undefined;
+        if (event.type === "click") open();
+        return { handled: true, render: false };
+    });
+}
+
 export function renderInlineMediaEntry(
     data: InlineMediaEntryData | undefined,
     theme: InlineMediaTheme,
+    open?: (paths: readonly string[], index: number) => void,
 ): Container | undefined {
     if (getCapabilities().images === null || data === undefined || data.paths.length === 0) {
         return undefined;
@@ -160,7 +194,10 @@ export function renderInlineMediaEntry(
     let maxHeightCells = MULTI_MAX_HEIGHT_CELLS;
     if (data.paths.length === 1) maxHeightCells = SINGLE_MAX_HEIGHT_CELLS;
 
+    const paths: string[] = [];
     for (const imgPath of data.paths) {
+        if (!isAbsolute(imgPath)) continue;
+
         const mime = MIME_BY_EXT.get(extname(imgPath).toLowerCase());
         if (mime === undefined) continue;
 
@@ -176,27 +213,39 @@ export function renderInlineMediaEntry(
 
         const label = basename(imgPath);
 
-        container.addChild(
-            new Image(
-                base64,
-                mime,
-                { fallbackColor: (text) => theme.fg("dim", text) },
-                {
-                    maxWidthCells: SINGLE_MAX_WIDTH_CELLS,
-                    maxHeightCells,
-                    filename: label,
-                },
-            ),
+        const image = new Image(
+            base64,
+            mime,
+            { fallbackColor: (text) => theme.fg("dim", text) },
+            {
+                maxWidthCells: SINGLE_MAX_WIDTH_CELLS,
+                maxHeightCells,
+                filename: label,
+            },
         );
-        container.addChild(new Text(theme.fg("dim", ` ${label}`), 0, 0));
+        const caption = new Text(theme.fg("dim", ` ${label}`), 0, 0);
+        if (!open) {
+            container.addChild(image);
+            container.addChild(caption);
+            continue;
+        }
+
+        const index = paths.length;
+        paths.push(imgPath);
+
+        const show = () => open(paths, index);
+        container.addChild(clickable(image, show));
+        container.addChild(clickable(caption, show));
     }
 
     return container;
 }
 
 export function registerInlineImages(pi: ExtensionAPI): void {
+    const open = registerImageViewer(pi);
+
     pi.registerEntryRenderer<InlineMediaEntryData>(ENTRY_TYPE, (entry, _options, theme) =>
-        renderInlineMediaEntry(entry.data, theme),
+        renderInlineMediaEntry(entry.data, theme, open),
     );
 
     pi.on("message_end", (event, ctx) => {

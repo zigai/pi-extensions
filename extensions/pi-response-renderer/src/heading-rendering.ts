@@ -17,7 +17,7 @@ type HeadingToken = { type: "heading"; depth: number; text: string };
 type TokenCache = { tokens: unknown[] };
 
 // Token and theme guards run per rendered token; keep them as plain property checks.
-function isHeadingToken(value: unknown): value is HeadingToken {
+function isAnyHeadingToken(value: unknown): value is HeadingToken {
     return (
         typeof value === "object" &&
         value !== null &&
@@ -30,6 +30,10 @@ function isHeadingToken(value: unknown): value is HeadingToken {
         "text" in value &&
         typeof value.text === "string"
     );
+}
+
+function isHeadingToken(value: unknown): value is HeadingToken {
+    return isAnyHeadingToken(value) && value.text.trim().length > 0;
 }
 
 function isTokenCache(value: unknown): value is TokenCache {
@@ -65,38 +69,36 @@ type HeadingTheme = {
 function isHeadingTheme(value: unknown): value is HeadingTheme {
     if (typeof value !== "object" || value === null) return false;
 
-    if (
-        !(
-            "heading" in value &&
-            typeof value.heading === "function" &&
-            "link" in value &&
-            typeof value.link === "function" &&
-            "linkUrl" in value &&
-            typeof value.linkUrl === "function" &&
-            "code" in value &&
-            typeof value.code === "function" &&
-            "codeBlock" in value &&
-            typeof value.codeBlock === "function" &&
-            "codeBlockBorder" in value &&
-            typeof value.codeBlockBorder === "function" &&
-            "quote" in value &&
-            typeof value.quote === "function" &&
-            "quoteBorder" in value &&
-            typeof value.quoteBorder === "function" &&
-            "hr" in value &&
-            typeof value.hr === "function" &&
-            "listBullet" in value &&
-            typeof value.listBullet === "function" &&
-            "bold" in value &&
-            typeof value.bold === "function" &&
-            "italic" in value &&
-            typeof value.italic === "function" &&
-            "strikethrough" in value &&
-            typeof value.strikethrough === "function" &&
-            "underline" in value &&
-            typeof value.underline === "function"
-        )
-    ) {
+    if (!(
+        "heading" in value &&
+        typeof value.heading === "function" &&
+        "link" in value &&
+        typeof value.link === "function" &&
+        "linkUrl" in value &&
+        typeof value.linkUrl === "function" &&
+        "code" in value &&
+        typeof value.code === "function" &&
+        "codeBlock" in value &&
+        typeof value.codeBlock === "function" &&
+        "codeBlockBorder" in value &&
+        typeof value.codeBlockBorder === "function" &&
+        "quote" in value &&
+        typeof value.quote === "function" &&
+        "quoteBorder" in value &&
+        typeof value.quoteBorder === "function" &&
+        "hr" in value &&
+        typeof value.hr === "function" &&
+        "listBullet" in value &&
+        typeof value.listBullet === "function" &&
+        "bold" in value &&
+        typeof value.bold === "function" &&
+        "italic" in value &&
+        typeof value.italic === "function" &&
+        "strikethrough" in value &&
+        typeof value.strikethrough === "function" &&
+        "underline" in value &&
+        typeof value.underline === "function"
+    )) {
         return false;
     }
 
@@ -360,9 +362,11 @@ export function installHeadingRendering(): { dispose(): void } | undefined {
             "renderToken",
             (predecessor) =>
                 function (this: HeadingHost, token, width, next, context) {
-                    if (!shouldHideFences(this) || !isHeadingToken(token)) {
+                    if (!shouldHideFences(this) || !isAnyHeadingToken(token)) {
                         return predecessor.call(this, token, width, next, context);
                     }
+
+                    if (token.text.trim().length === 0) return [];
 
                     const cache: unknown = Object.getOwnPropertyDescriptor(
                         this,

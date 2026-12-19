@@ -12,6 +12,7 @@ It applies a few small rendering tweaks:
 - keeps thinking text monochrome, with bold inline code and no code-block syntax colors
 - styles headings by their relative level and folds sections when clicked in fullscreen
 - renders tables with accent-colored headers, open column gaps and segmented row rules
+- opens inline image previews in Kiv when you click the thumbnail or filename in fullscreen (requires tmux with `new-pane` support); use `←` and `→` to browse images from the same reply or pan when zoomed in
 
 ## Install
 
