@@ -5,7 +5,11 @@ import { installCodexRequestTierWrapper } from "./codex/request-tier.ts";
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 
-import { codexCoreActivationDecisions, syncCodexCoreTools } from "./activation.ts";
+import {
+    codexCoreActivationDecisions,
+    shouldExposeCodexTools,
+    syncCodexCoreTools,
+} from "./activation.ts";
 import { isModelWithStringApi } from "./codex/auth.ts";
 import { codexModelRequestProfile } from "./codex/models.ts";
 import {
@@ -32,6 +36,7 @@ import { CodexRecoveryCoordinator, supportsInteractiveRecovery } from "./recover
 import { registerCodexCommand } from "./settings/command.ts";
 import { registerCodexSettingsHost } from "./settings/integration.ts";
 import { registerApplyPatchTool } from "./tools/apply-patch/tool.ts";
+import { registerContextRemainingTool } from "./tools/context-remaining.ts";
 import { registerImagegenTool } from "./tools/imagegen.ts";
 import { registerViewImageTool } from "./tools/view-image/tool.ts";
 import { WebRunPageIndex } from "./tools/web-run/pages.ts";
@@ -54,17 +59,16 @@ type CompactionModule = typeof import("./compaction/service.ts");
 
 let compactionModulePromise: Promise<CompactionModule> | undefined;
 const activatedApis = new WeakSet<ExtensionAPI>();
-const thinkingLevelValidator = Compile(
-    Type.Enum({
-        off: "off",
-        minimal: "minimal",
-        low: "low",
-        medium: "medium",
-        high: "high",
-        xhigh: "xhigh",
-        max: "max",
-    } satisfies { [Level in ModelThinkingLevel]: Level }),
-);
+const thinkingLevelSchema = Type.Enum({
+    off: "off",
+    minimal: "minimal",
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: "max",
+} satisfies { [Level in ModelThinkingLevel]: Level });
+let thinkingLevelValidator: ReturnType<typeof Compile<typeof thinkingLevelSchema>> | undefined;
 
 async function loadCompactionModule(): Promise<CompactionModule> {
     compactionModulePromise ??= import("./compaction/service.ts");
@@ -96,6 +100,12 @@ export default function extension(pi: ExtensionAPI): void {
     const unregisterCodexSettingsHost = registerCodexSettingsHost(packageName);
     const getConfig = (): CodexCoreConfig => config;
     const syncToolActivation = (ctx: Parameters<typeof syncCodexCoreTools>[1]): void => {
+        if (config.tools.webSearch && shouldExposeCodexTools(ctx, config)) {
+            let searchModel: string | undefined = config.openai.webSearchModel;
+            if (searchModel === "current") searchModel = ctx.model?.id;
+            syncWebRun(searchModel);
+        }
+
         const activation = togglesActivation.update(
             ctx.sessionManager.getSessionId(),
             codexCoreActivationDecisions(ctx, config),
@@ -113,10 +123,12 @@ export default function extension(pi: ExtensionAPI): void {
         syncToolActivation(ctx);
     };
 
-    registerWebRunTool(pi, { getConfig, tokenizer, pages: webRunPages });
+    const syncWebRun = registerWebRunTool(pi, { getConfig, tokenizer, pages: webRunPages });
+
     registerImagegenTool(pi, { getConfig });
     registerViewImageTool(pi, { getConfig });
     registerApplyPatchTool(pi);
+    registerContextRemainingTool(pi, getConfig);
     registerNativeCompactionDisplay(pi);
     registerCodexCommand(pi, { getConfig, applyConfig });
 
@@ -268,6 +280,7 @@ export default function extension(pi: ExtensionAPI): void {
                             role.model.modelId,
                         );
 
+                    thinkingLevelValidator ??= Compile(thinkingLevelSchema);
                     if (!targetModel || !thinkingLevelValidator.Check(thinkingLevel))
                         return { cancel: true };
 

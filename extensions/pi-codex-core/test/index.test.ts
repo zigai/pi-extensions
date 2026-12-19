@@ -203,7 +203,33 @@ test("model selection resynchronizes tool activation for the newly selected mode
             value: DEFAULT_TEST_EXTENSION_MODEL,
         });
         await harness.selectModel(ctx);
-        assert.deepEqual(harness.activeTools, ["web_run", "imagegen", "view_image", "apply_patch"]);
+        assert.deepEqual(harness.activeTools, [
+            "web_run",
+            "imagegen",
+            "view_image",
+            "get_context_remaining",
+            "apply_patch",
+        ]);
+
+        for (const [id, supported] of [
+            ["gpt-6.3-astra", true],
+            ["gpt-6.1-sol", false],
+        ] as const) {
+            Object.defineProperty(ctx, "model", { value: { ...DEFAULT_TEST_EXTENSION_MODEL, id } });
+            await harness.selectModel(ctx);
+            const parameters = harness.tools.get("web_run")?.parameters;
+            assert.ok(isRecord(parameters));
+            const properties = parameters.properties;
+            assert.ok(isRecord(properties));
+            assert.equal(Object.hasOwn(properties, "literature_search_query"), supported);
+            assert.deepEqual(harness.activeTools, [
+                "web_run",
+                "imagegen",
+                "view_image",
+                "get_context_remaining",
+                "apply_patch",
+            ]);
+        }
     } finally {
         if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
         else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
@@ -371,6 +397,76 @@ test("session shutdown releases Pi Toggles lifecycle subscriptions", async () =>
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test("get_context_remaining reads fresh Pi usage and reports unknown usage after compaction", async () => {
+    const harness = makeExtensionHarness([]);
+    extension(harness.api);
+    const tool = harness.tools.get("get_context_remaining");
+    assert.ok(tool);
+    const ctx = makeExtensionContext("/workspace", false);
+    for (const [tokens, expected] of [
+        [200_000, 17_600],
+        [220_000, 0],
+        [null, null],
+        [undefined, null],
+    ] as const) {
+        const getContextUsage = () => {
+            if (tokens === undefined) return undefined;
+
+            return { tokens, contextWindow: 272_000, percent: null };
+        };
+
+        const result = await tool.execute("usage", {}, undefined, undefined, {
+            ...ctx,
+            getContextUsage,
+        });
+        assert.deepEqual(result.structuredContent, { tokens_left: expected });
+        assert.deepEqual(result.content, [
+            {
+                type: "text",
+                text: `You have ${expected ?? "unknown"} tokens left in this context window.`,
+            },
+        ]);
+    }
+});
+
+test.each([
+    { enabled: true, auto: true, thresholdPercent: 60, expected: 40_000 },
+    { enabled: true, auto: true, thresholdPercent: 99, expected: 75_000 },
+    { enabled: true, auto: false, thresholdPercent: 80, expected: 75_000 },
+    { enabled: false, auto: true, thresholdPercent: 80, expected: 75_000 },
+])(
+    "get_context_remaining uses the current budget with enabled=$enabled auto=$auto threshold=$thresholdPercent",
+    async ({ enabled, auto, thresholdPercent, expected }) => {
+        const root = await mkdtemp(join(tmpdir(), "pi-context-remaining-"));
+        const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+        try {
+            process.env.PI_CODING_AGENT_DIR = root;
+            const configPath = getCodexCoreConfigPath(root);
+            await mkdir(dirname(configPath), { recursive: true });
+            await writeFile(
+                configPath,
+                JSON.stringify({ compaction: { enabled, auto, thresholdPercent } }),
+            );
+            const harness = makeExtensionHarness([]);
+            extension(harness.api);
+            const ctx = makeExtensionContext(root, false);
+            await harness.startSession(ctx);
+            const tool = harness.tools.get("get_context_remaining");
+            assert.ok(tool);
+            const result = await tool.execute("usage", {}, undefined, undefined, {
+                ...ctx,
+                getContextUsage: () => ({ contextWindow: 100_000, tokens: 20_000, percent: 20 }),
+            });
+            assert.deepEqual(result.structuredContent, { tokens_left: expected });
+        } finally {
+            if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+            else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+
+            await rm(root, { recursive: true, force: true });
+        }
+    },
+);
 
 test("apply_patch replaces edit when enabled for OpenAI-like models", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-codex-core-apply-patch-tools-"));

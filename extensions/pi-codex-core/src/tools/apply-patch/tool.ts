@@ -1,4 +1,5 @@
 import { diffPatchLines, longestCommonSubsequenceLength, type PatchLineEdit } from "./line-diff.ts";
+import { readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -29,6 +30,8 @@ import {
 import { compileSchema, NodeErrorCodeDecoder, StringDecoder } from "../../schema-parsing.ts";
 
 export const APPLY_PATCH_TOOL_NAME = "apply_patch";
+
+const patchGrammar = readFileSync(new URL("./apply_patch.lark", import.meta.url), "utf8");
 
 const APPLY_PATCH_PARAMETERS = obj({
     patch: str({
@@ -114,7 +117,8 @@ export function createApplyPatchTool(): ToolDefinition<
             name: APPLY_PATCH_TOOL_NAME,
             label: "Apply Patch",
             description:
-                "The `apply_patch` tool can be used to edit files. Provide a complete patch body in the `patch` argument.",
+                "The `apply_patch` tool can be used to edit files. Provide the complete patch from *** Begin Patch through *** End Patch.",
+            constrainedSampling: { type: "grammar", variants: { openai_lark: patchGrammar } },
             promptSnippet: "Edit files with apply_patch patches.",
             promptGuidelines: [
                 "Use apply_patch to edit files.",

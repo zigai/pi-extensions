@@ -14,6 +14,10 @@ indent_size = 2
 [*.md]
 trim_trailing_whitespace = false
 
+# Preserve the pinned upstream prompt byte for byte.
+[src/prompt/codex-gpt-6.3-astra.md]
+insert_final_newline = false
+
 [*.go]
 indent_style = tab
 

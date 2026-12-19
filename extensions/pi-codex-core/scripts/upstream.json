@@ -1,0 +1,22 @@
+{
+  "tag": "rust-v0.178.0",
+  "commit": "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d",
+  "hashes": {
+    "models-manager/models.json": "46a084eb29fd60c0c70794695f30cf0a427f02622e5c5888001bd010de64d8cb",
+    "core/src/tools/handlers/apply_patch_spec.rs": "d024ebb925f64bcc34420d4db8376798c8e8bc4518e220bce47a7ebee44a345f",
+    "core/src/tools/handlers/get_context_remaining_spec.rs": "a58038670d200b45f7b608e4d913b72401e39873228a4571c247808e23ab53d9",
+    "core/src/tools/handlers/get_context_remaining.rs": "611855d5eb5f80ddd91856847538596523d0a1b450383d2f3d736f29a687d509",
+    "core/src/compact_remote_v2.rs": "04d0a61b427819b6c0f1b1973832d551b50ef03a64b053f5e9987f92466e5061",
+    "core/src/compact_remote_v2_attempt.rs": "8f408ccc5439c61395127d0114e9773d0ad2744aa95f0b647363147f5fee08f8",
+    "core/src/compact_remote_history.rs": "21e015675b215a8b5e361d7e3ad2f95469e1c35eea55cd3ccf988321cd40f634",
+    "core/src/context_manager/history.rs": "ec11e9f3eb533e92f2e0e72c33929ff2bc2cc11e29454124a5dc469aefa5db0e",
+    "core/src/client.rs": "78672ea7086b316dce7ae7b4d5af25376ebd2af0fe9cd86adfd76a40a79a55f6",
+    "core/src/responses_metadata.rs": "f1998b87e82c8c14a442ef24635cc8f85ceeab4d9284b512b9c013b7516e36ae",
+    "protocol/src/openai_models.rs": "b1ce417ea6d592b73a8fdc0be7ac004024f4b71f3b3a5f159d352b9dd26328eb",
+    "protocol/src/protocol.rs": "c124cadd47079416c2645759ede03cbd0c2a1594b9115330d8b7b57aaf050adf",
+    "codex-api/src/sse/responses.rs": "d1889556220b866f049796d3c7bfc17d601d24a80c181abcf9c474e952201e41",
+    "codex-api/src/search.rs": "b93d58df19b0bc31773d16b326fb988176e9b0d2f80a82c727b847576ef2a5c4",
+    "ext/web-search/src/schema.rs": "a6d273bdfd06ece84241b481d567cf7d45d189da6d9017348a11ce9a4ab642f8",
+    "ext/web-search/src/tool.rs": "98ef3298895b37aafd0a37078f03553c09975642949ce71b1ae25bbab716787b"
+  }
+}

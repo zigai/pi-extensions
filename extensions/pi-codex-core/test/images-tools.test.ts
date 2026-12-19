@@ -32,12 +32,12 @@ import {
     testDouble,
 } from "./helpers.ts";
 
-test("model-facing Codex tool guidance includes v0.163.0 image transparency", async () => {
+test("model-facing Codex tool guidance includes v0.178.0 image transparency", async () => {
     const webDescriptionSource = await readFile("src/tools/web-run/web-run-description.md");
     const imagegenDescriptionSource = await readFile("src/tools/imagegen-description.md");
     assert.equal(
         createHash("sha256").update(webDescriptionSource).digest("hex"),
-        "1f3879b44690eb7aad9ba97351acda16c4d0c26847bcb4af2964d5989404407e",
+        "dbdaaf0dfa1fbb164f7f4516be147576baa3b0fa23d37f0921158a09393b0f8a",
     );
     assert.equal(
         createHash("sha256").update(imagegenDescriptionSource).digest("hex"),
@@ -996,6 +996,30 @@ test("web_run names pages from earlier calls by their URL", async () => {
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test("web_run advertises literature queries only for capable search models", () => {
+    const tool = createWebRunTool({
+        getConfig: () => DEFAULT_CODEX_CORE_CONFIG,
+        modelId: "gpt-6.3-astra",
+    });
+    assert.ok(isRecord(tool.parameters.properties));
+    assert.ok(Object.hasOwn(tool.parameters.properties, "literature_search_query"));
+    assert.equal(Object.hasOwn(tool.parameters.properties, "finance"), false);
+    const query = { literature_search_query: [{ q: "groundwater" }] };
+    assert.deepEqual(tool.prepareArguments?.(query), query);
+    assert.ok(tool.renderCall);
+    assert.equal(
+        renderUnpadded(tool.renderCall(query, TEST_THEME, makeRenderContext(query))),
+        'Searched papers for "groundwater"',
+    );
+    const basic = createWebRunTool({
+        getConfig: () => DEFAULT_CODEX_CORE_CONFIG,
+        modelId: "gpt-5.5",
+    });
+    assert.ok(isRecord(basic.parameters.properties));
+    assert.equal(Object.hasOwn(basic.parameters.properties, "literature_search_query"), false);
+    assert.throws(() => basic.prepareArguments?.(query), /unavailable/);
 });
 
 test("web_run maps standalone search modes at the request boundary", async () => {

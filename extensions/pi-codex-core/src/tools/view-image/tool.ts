@@ -43,20 +43,19 @@ import {
     prepareCodexPromptImageContent,
     type ImageDetail,
 } from "../../images/codex-prompt.ts";
-import {
-    loadImageContent,
-    normalizeImageReferencePath,
-    type LoadedImage,
-} from "../../images/file-artifacts.ts";
+import type { LoadedImage } from "../../images/file-artifacts.ts";
 import { defaultCodexRuntime, type CodexRuntime } from "../../runtime.ts";
 import {
     CODEX_RESPONSES_LITE_HEADER,
     rewriteCodexResponsesPayload,
 } from "../../codex/responses-compat.ts";
 import { codexModelRequestProfile } from "../../codex/models.ts";
-import { fetchTextWithRetries } from "../../codex/http-retry.ts";
 import { imageDetailMarker, isImageDetailMarker } from "../../images/detail.ts";
 import { viewImageGlowupRendering } from "./glowup-rendering.ts";
+
+function stripLeadingAt(path: string): string {
+    return path.startsWith("@") ? path.slice(1) : path;
+}
 
 const IMAGE_DESCRIPTION_PROMPT =
     "Describe this image in detail. Output only the image description, no other commentary.";
@@ -227,6 +226,7 @@ export function createViewImageTool(options: ViewImageToolOptions): ToolDefiniti
             if (!parsed.ok) throw new Error("Invalid view_image arguments.");
 
             const params = parsed.value;
+            const { loadImageContent } = await import("../../images/file-artifacts.ts");
             const image = await loadImageContent(params.path, ctx.cwd, {
                 signal,
                 allowOutsideWorkspace: true,
@@ -303,9 +303,7 @@ export function prepareViewImageArguments(args: unknown): ViewImageParams {
     const input = ViewImageArgumentsSchema.decode(args);
     if (!input) throw new Error("Invalid view_image arguments.");
 
-    const path = normalizeImageReferencePath(
-        input.path ?? input.file_path ?? input.image_path ?? "",
-    );
+    const path = stripLeadingAt(input.path ?? input.file_path ?? input.image_path ?? "");
     if (path.trim().length === 0) throw new Error("view_image requires a path.");
     return input.detail ? { path, detail: input.detail } : { path };
 }
@@ -390,6 +388,7 @@ async function describeImage(
     let responseText: string;
 
     try {
+        const { fetchTextWithRetries } = await import("../../codex/http-retry.ts");
         const fetched = await fetchTextWithRetries(
             runtime,
             resolveCodexResponsesUrl(provider.value.baseUrl),

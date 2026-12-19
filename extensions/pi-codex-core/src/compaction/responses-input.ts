@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Message, Tool } from "@earendil-works/pi-ai";
 import type { createGrammarToolInputProperties } from "@earendil-works/pi-ai/api/constrained-sampling";
-import type { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
+import type {
+    convertResponsesMessages,
+    convertResponsesTools,
+} from "@earendil-works/pi-ai/api/openai-responses-shared";
 import type {
     getDeclaredTools,
     normalizeContext,
@@ -14,6 +17,7 @@ import {
     buildSessionProjection,
     convertToLlm,
     getPackageDir,
+    type ExtensionAPI,
     type ExtensionContext,
     type SessionBeforeCompactEvent,
     type SessionEntry,
@@ -30,12 +34,16 @@ import type {
     JsonValue,
     ResponsesInputItem,
     ResponsesPayload,
+    ResponsesTool,
 } from "./types.ts";
 
 const CODEX_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
 const HostProviderModulesDecoder = compileSchema(
     Type.Tuple([
         Type.Object({
+            convertResponsesTools: Type.Unsafe<typeof convertResponsesTools>(
+                Type.Function([], Type.Unknown()),
+            ),
             convertResponsesMessages: Type.Unsafe<typeof convertResponsesMessages>(
                 Type.Function([], Type.Unknown()),
             ),
@@ -200,30 +208,28 @@ export function buildRemoteCompactionPromptInput(
     model: ExtensionContext["model"] | undefined,
     latestNativeCompaction: FoundNativeCompactionEntry | undefined,
 ): BuildPromptInputResult {
-    if (latestNativeCompaction) {
-        return {
-            input: [
-                ...latestNativeCompaction.entry.details.compactedWindow,
-                ...serializeEntriesToResponsesInput(
-                    model,
-                    event.branchEntries.slice(latestNativeCompaction.index + 1),
-                    event.branchEntries,
-                ),
-            ],
-            previousCompactionEntryId: latestNativeCompaction.entry.id,
-        };
-    }
+    let entries = event.branchEntries;
+    if (latestNativeCompaction) entries = entries.slice(latestNativeCompaction.index + 1);
+    const prompt = serializeEntriesToResponsesInput(model, entries, event.branchEntries);
+    if (!latestNativeCompaction) return prompt;
 
     return {
-        input: serializeEntriesToResponsesInput(model, event.branchEntries, event.branchEntries),
+        ...prompt,
+        input: [...latestNativeCompaction.entry.details.compactedWindow, ...prompt.input],
+        previousCompactionEntryId: latestNativeCompaction.entry.id,
     };
 }
+
+type SerializedTranscript = {
+    readonly input: ResponsesInputItem[];
+    readonly declaredTools: readonly Tool[];
+};
 
 export function serializeEntriesToResponsesInput(
     model: ExtensionContext["model"] | undefined,
     entries: readonly SessionEntry[],
     contextEntries: readonly SessionEntry[],
-): ResponsesInputItem[] {
+): SerializedTranscript {
     const selectedIds = new Set(entries.map((entry) => entry.id));
     const projection = buildSessionProjection([...contextEntries]);
     const messages = convertToLlm(
@@ -233,33 +239,66 @@ export function serializeEntriesToResponsesInput(
     );
     const [, , transcriptApi] = loadHostProviderModules();
     const declaredTools = transcriptApi.getDeclaredTools(convertToLlm(projection.messages));
-    return serializeMessagesToResponsesInput(
-        model,
-        messages,
-        entries[0]?.parentId === null,
+
+    if (entries[0]?.parentId !== null) {
+        // Seed only declarations preceding the slice. Later updates must stay at their original positions.
+        const first = projection.entries.findIndex((entry) =>
+            selectedIds.has(entry.sourceEntry.id),
+        );
+        let prior = projection.entries;
+        if (first >= 0) prior = prior.slice(0, first);
+        const toolsAdded = transcriptApi.getDeclaredTools(
+            convertToLlm(prior.flatMap((entry) => entry.messages)),
+        );
+        messages.unshift({ role: "system", content: "", toolsAdded, timestamp: 0 });
+    }
+
+    return {
+        input: serializeMessagesToResponsesInput(model, messages, declaredTools),
         declaredTools,
-    );
+    };
+}
+
+export function buildCompactionTools(
+    pi: ExtensionAPI,
+    modelCompat: NonNullable<ExtensionContext["model"]>["compat"],
+    declaredTools: readonly Tool[],
+): ResponsesTool[] | undefined {
+    const active = new Set(pi.getActiveTools());
+
+    // Pi omits constrainedSampling from getAllTools(), but persists it on transcript declarations.
+    const sampling = new Map(declaredTools.map((tool) => [tool.name, tool.constrainedSampling]));
+    const tools = pi
+        .getAllTools()
+        .filter((tool) => active.has(tool.name))
+        .map((tool) => {
+            const constrainedSampling = sampling.get(tool.name);
+            if (constrainedSampling && constrainedSampling.type === "grammar")
+                return { ...tool, constrainedSampling };
+
+            return tool;
+        });
+    if (tools.length === 0) return undefined;
+
+    const [responsesApi] = loadHostProviderModules();
+    const compat = JsonObjectDecoder.decode(modelCompat);
+    const converted = responsesApi.convertResponsesTools(tools, {
+        strict: null,
+        supportsStrictMode: compat?.supportsStrictMode !== false,
+        supportsOpenAIGrammarTools: compat?.supportsOpenAIGrammarTools === true,
+    });
+    const parsed = parseResponsesInputItems(converted);
+    if (!parsed) throw new Error("Pi produced invalid Responses tool declarations.");
+    return parsed;
 }
 
 function serializeMessagesToResponsesInput(
     model: ExtensionContext["model"] | undefined,
     messages: Message[],
-    initialTranscript: boolean,
     declaredTools: Tool[],
 ): ResponsesInputItem[] {
     if (!isModelWithStringApi(model)) {
         throw new Error("Codex compaction requires a registered Responses model.");
-    }
-
-    let transcriptMessages = messages;
-    if (!initialTranscript) {
-        // The checkpoint tail may contain calls whose declarations preceded it.
-        // Pi emits additional_tools from transcript declarations, not the
-        // grammar-property lookup alone, so carry the projected tool loadout.
-        transcriptMessages = [
-            { role: "system", content: "", toolsAdded: declaredTools, timestamp: 0 },
-            ...messages,
-        ];
     }
 
     const [responsesApi, grammarApi, transcriptApi] = loadHostProviderModules();
@@ -268,7 +307,7 @@ function serializeMessagesToResponsesInput(
     const supportsMidConvoSystemMessages = compat?.supportsMidConvoSystemMessages === true;
     const supportsAdditionalTools = compat?.supportsAdditionalTools === true;
     let context = transcriptApi.resolveTranscript(
-        transcriptApi.normalizeContext({ messages: transcriptMessages }),
+        transcriptApi.normalizeContext({ messages }),
         supportsMidConvoSystemMessages,
     );
 

@@ -33,12 +33,12 @@ export function guardValidator<TValue>(
 }
 
 export function compileSchema<const T extends TSchema>(schema: T): SchemaValidator<Static<T>> {
-    const validator = Compile(schema);
+    let validator: ReturnType<typeof Compile<T>> | undefined;
 
     return createSchemaValidator((value): Static<T> => {
+        validator ??= Compile(schema);
         if (!validator.Check(value)) throw new Error("Value does not match schema.");
 
-        // oxlint-disable-next-line typescript/no-unsafe-return -- SAFETY: TypeBox's compiled validator checked the value against the schema that defines Static<T>.
         return value;
     });
 }

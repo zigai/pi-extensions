@@ -316,6 +316,13 @@ test("web_run keeps operation-specific lifecycle labels even in static label mod
             "Web search failed for",
         ],
         [
+            { literature_search_query: [{ q: "estuary ecology" }] },
+            "Search papers for",
+            "Searching papers for",
+            "Searched papers for",
+            "Paper search failed for",
+        ],
+        [
             { image_query: [{ q: "terminal UI" }] },
             "Search images for",
             "Searching images for",

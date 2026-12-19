@@ -276,50 +276,68 @@ test("removes unavailable shell and editing assumptions from Codex prompts", () 
     assert.match(toolLessPrompt, /Available tools:\n\(none\)/);
 });
 
-test("adapts Astra code-mode and question guidance to active Pi capabilities", () => {
-    const config = parseCodexCoreConfig({ prompt: { mode: "codex" } });
-    const render = (selectedTools: string[]) =>
-        buildCodexCoreSystemPrompt(
-            "Pi prompt",
-            config,
-            {
-                cwd: "/workspace",
-                selectedTools,
-                appendSystemPrompt: "Custom functions.exec instruction must survive.",
-            },
-            { modelId: "gpt-6-astra" },
+test.each(["gpt-6-astra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"])(
+    "adapts %s code-mode and question guidance to active Pi capabilities",
+    (modelId) => {
+        const config = parseCodexCoreConfig({ prompt: { mode: "codex" } });
+        const render = (selectedTools: string[]) =>
+            buildCodexCoreSystemPrompt(
+                "Pi prompt",
+                config,
+                {
+                    cwd: "/workspace",
+                    selectedTools,
+                    appendSystemPrompt: "Custom functions.exec instruction must survive.",
+                },
+                { modelId },
+            );
+        const questionPrompt = render(["read", "bash", "ask_user_question"]);
+        assert.match(questionPrompt, /^You are Codex, an agent based on GPT-6\./);
+        assert.match(questionPrompt, /Use `ask_user_question` with its declared schema/);
+        assert.match(questionPrompt, /This tool waits for the user's response/);
+        assert.match(questionPrompt, /Elapsed time is not an answer or approval/);
+
+        if (modelId !== "gpt-6.3-astra") {
+            assert.match(
+                questionPrompt,
+                /Batch independent searches and reads using Pi's tool interface/,
+            );
+            assert.match(questionPrompt, /`command` argument/);
+        }
+
+        if (modelId === "gpt-6-astra" || modelId === "gpt-6.1-terra") {
+            assert.match(questionPrompt, /explicitly-invoked skill or plugin/);
+        } else {
+            assert.match(questionPrompt, /unless explicit authorization is already provided/);
+        }
+
+        assert.doesNotMatch(
+            questionPrompt,
+            /functions\.request_user_input_async|Promise\.allSettled|When calling `functions\.exec`|exec_command/,
         );
-    const questionPrompt = render(["read", "bash", "ask_user_question"]);
-    assert.match(questionPrompt, /^You are Codex, an agent based on GPT-6\./);
-    assert.match(questionPrompt, /Use `ask_user_question` with its declared schema/);
-    assert.match(questionPrompt, /This tool waits for the user's response/);
-    assert.match(questionPrompt, /Elapsed time is not an answer or approval/);
-    assert.match(questionPrompt, /Batch independent searches and reads using Pi's tool interface/);
-    assert.match(questionPrompt, /`command` argument/);
-    assert.match(questionPrompt, /explicitly-invoked skill or plugin/);
-    assert.doesNotMatch(
-        questionPrompt,
-        /functions\.request_user_input_async|Promise\.allSettled|When calling `functions\.exec`|exec_command/,
-    );
-    assert.equal(questionPrompt.split("functions.exec").length - 1, 1);
-    assert.doesNotMatch(questionPrompt, /skills\.(?:list|read)|tool_search|codex_apps|# Plugins/);
-    const asyncPrompt = render(["read", "request_user_input_async"]);
-    assert.match(asyncPrompt, /`request_user_input_async` tool/);
-    assert.match(
-        asyncPrompt,
-        /continue useful work that does not depend on the answer while waiting/,
-    );
-    assert.match(asyncPrompt, /Elapsed time is not an answer or approval/);
-    assert.doesNotMatch(asyncPrompt, /ask_user_question|exec_command/);
-    const noQuestionTool = render([]);
-    assert.match(noQuestionTool, /Ask the user directly for missing information/);
-    assert.match(noQuestionTool, /Elapsed time is not an answer or approval/);
-    assert.doesNotMatch(
-        noQuestionTool,
-        /request_user_input_async|ask_user_question|exec_command|`rg`/,
-    );
-    assert.equal(supportsCodexPromptPersonality("gpt-6-astra"), false);
-});
+        assert.equal(questionPrompt.split("functions.exec").length - 1, 1);
+        assert.doesNotMatch(
+            questionPrompt,
+            /skills\.(?:list|read)|tool_search|codex_apps|# Plugins/,
+        );
+        const asyncPrompt = render(["read", "request_user_input_async"]);
+        assert.match(asyncPrompt, /`request_user_input_async` tool/);
+        assert.match(
+            asyncPrompt,
+            /continue useful work that does not depend on the answer while waiting/i,
+        );
+        assert.match(asyncPrompt, /Elapsed time is not an answer or approval/);
+        assert.doesNotMatch(asyncPrompt, /ask_user_question|exec_command/);
+        const noQuestionTool = render([]);
+        assert.match(noQuestionTool, /Ask the user directly for missing information/);
+        assert.match(noQuestionTool, /Elapsed time is not an answer or approval/);
+        assert.doesNotMatch(
+            noQuestionTool,
+            /request_user_input_async|ask_user_question|exec_command|`rg`/,
+        );
+        assert.equal(supportsCodexPromptPersonality("gpt-6-astra"), false);
+    },
+);
 
 test.each([
     { modelId: "gpt-6-sol", personality: /simple, clear communicator/ },
@@ -358,20 +376,28 @@ test.each([
 test("bundled Codex prompts match the pinned upstream content", async () => {
     const prompts = [
         [
+            new URL("../src/prompt/codex-gpt-6.3-astra.md", import.meta.url),
+            "6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655",
+        ],
+        [
+            new URL("../src/prompt/codex-gpt-6.2-astra.md", import.meta.url),
+            "aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623",
+        ],
+        [
             new URL("../src/prompt/codex-gpt-6.1-sol.md", import.meta.url),
-            "e1bdd4f8f0df4b20f4a0ffc8a861ce819df45325d8cecdfb92e80379cf8d142e",
+            "d12e6dbdfd4a4ddb26a1f6048b69a32b8b32f74e4add9791d1dff7f4cac0b032",
         ],
         [
             new URL("../src/prompt/codex-gpt-6-sol.md", import.meta.url),
-            "b1dd8718c037906c53a305c5cbccb4a4be35ccbb7837461ec349bfc495412f0d",
+            "a8567d97e0fb03f19942650430e0905fd2e092f102e8d98c03fc1b89995619c2",
         ],
         [
             new URL("../src/prompt/codex-gpt-6-luna.md", import.meta.url),
-            "b707476816bfe5e571a1bd2179f130fff2b132da5ab8e61063acdb7fd24daf12",
+            "e52174f354e3970ad8de5935fff8d04ddf2890a35659283d163befb56490198c",
         ],
         [
             new URL("../src/prompt/codex-gpt-6-astra.md", import.meta.url),
-            "35bd51b5f577cb7b24cd5f4629e49e37cb724ab57754ce6f8f202001635bab8a",
+            "4ddce5803b638f01342f657002289d1307634c677df840eeefdd4bc5b451276d",
         ],
         [
             new URL("../src/prompt/codex-gpt-5.6-sol.md", import.meta.url),

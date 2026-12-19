@@ -1,35 +1,35 @@
 import type { BuildSystemPromptOptions, EventBus } from "@earendil-works/pi-coding-agent";
-import { Compile } from "typebox/compile";
 import { Type, type Static } from "typebox";
+import { compileSchema } from "./schema-parsing.ts";
 
-const roleResultValidator = Compile(
-    Type.Union([
-        Type.Object(
-            {
-                status: Type.Literal("resolved"),
-                model: Type.Object(
-                    {
-                        provider: Type.String(),
-                        modelId: Type.String(),
-                        thinkingLevel: Type.Optional(Type.String()),
-                    },
-                    { additionalProperties: false },
-                ),
-            },
-            { additionalProperties: false },
-        ),
-        Type.Object(
-            { status: Type.Enum(["missing", "invalid"] as const), reason: Type.String() },
-            { additionalProperties: false },
-        ),
-    ]),
-);
+const roleResultSchema = Type.Union([
+    Type.Object(
+        {
+            status: Type.Literal("resolved"),
+            model: Type.Object(
+                {
+                    provider: Type.String(),
+                    modelId: Type.String(),
+                    thinkingLevel: Type.Optional(Type.String()),
+                },
+                { additionalProperties: false },
+            ),
+        },
+        { additionalProperties: false },
+    ),
+    Type.Object(
+        { status: Type.Enum(["missing", "invalid"] as const), reason: Type.String() },
+        { additionalProperties: false },
+    ),
+]);
+
+const roleResultValidator = compileSchema(roleResultSchema);
 
 export function resolveTogglesModelRole(
     events: EventBus,
     role: string,
-): ReturnType<typeof roleResultValidator.Parse> | undefined {
-    let result: ReturnType<typeof roleResultValidator.Parse> | undefined;
+): Static<typeof roleResultSchema> | undefined {
+    let result: Static<typeof roleResultSchema> | undefined;
 
     events.emit("pi-toggles:model-role", {
         version: 1,
@@ -43,16 +43,16 @@ export function resolveTogglesModelRole(
     return result;
 }
 
-const promptPreparationValidator = Compile(
-    Type.Object(
-        {
-            prepare: Type.Function([], Type.Unknown()),
-        },
-        { additionalProperties: false },
-    ),
+const promptPreparationSchema = Type.Object(
+    {
+        prepare: Type.Function([], Type.Unknown()),
+    },
+    { additionalProperties: false },
 );
 
-const promptCompositionValidator = Compile(
+const promptPreparationValidator = compileSchema(promptPreparationSchema);
+
+const promptCompositionValidator = compileSchema(
     Type.Object(
         {
             basePrompt: Type.String(),
@@ -61,7 +61,7 @@ const promptCompositionValidator = Compile(
         { additionalProperties: false },
     ),
 );
-const promptOutputValidator = Compile(Type.String());
+const promptOutputValidator = compileSchema(Type.String());
 
 type PromptComposition = { basePrompt: string; compose(prompt: string): Promise<string> };
 
@@ -73,7 +73,7 @@ export async function prepareTogglesPrompt(
         options: BuildSystemPromptOptions;
     },
 ): Promise<PromptComposition | undefined> {
-    let preparation: ReturnType<typeof promptPreparationValidator.Parse> | undefined;
+    let preparation: Static<typeof promptPreparationSchema> | undefined;
 
     events.emit("pi-toggles:prompt-composer", {
         version: 1,
@@ -116,8 +116,8 @@ const activationProposalAcceptedSchema = Type.Object(
     { additionalProperties: false },
 );
 
-const activationReadyValidator = Compile(activationReadySchema);
-const activationProposalAcceptedValidator = Compile(activationProposalAcceptedSchema);
+const activationReadyValidator = compileSchema(activationReadySchema);
+const activationProposalAcceptedValidator = compileSchema(activationProposalAcceptedSchema);
 
 type ActivationReady = Static<typeof activationReadySchema>;
 type ActivationProposalAccepted = Static<typeof activationProposalAcceptedSchema>;
@@ -148,15 +148,16 @@ function parseEvent<T>(value: unknown, validator: { Parse(input: unknown): T }):
  */
 export class OptionalTogglesActivation {
     readonly #unsubscribers: Array<() => void>;
+    private readonly events: EventBus;
+    private readonly owner: string;
     #sessionId: string | undefined;
     #readySessionId: string | undefined;
     #delegatedSessionId: string | undefined;
     #decisions: readonly ToolActivationDecision[] = [];
 
-    constructor(
-        private readonly events: EventBus,
-        private readonly owner: string,
-    ) {
+    constructor(events: EventBus, owner: string) {
+        this.events = events;
+        this.owner = owner;
         this.#unsubscribers = [
             events.on(ACTIVATION_READY_EVENT, (value) => {
                 const ready = parseEvent<ActivationReady>(value, activationReadyValidator);

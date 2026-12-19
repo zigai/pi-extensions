@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { CodexCoreConfig } from "./config/config.ts";
 import { StringDecoder } from "./schema-parsing.ts";
 import { APPLY_PATCH_TOOL_NAME } from "./tools/apply-patch/tool.ts";
+import { GET_CONTEXT_REMAINING_TOOL_NAME } from "./tools/context-remaining.ts";
 import { IMAGEGEN_TOOL_NAME } from "./tools/imagegen.ts";
 import { VIEW_IMAGE_TOOL_NAME } from "./tools/view-image/tool.ts";
 import { WEB_RUN_TOOL_NAME } from "./tools/web-run/tool.ts";
@@ -13,6 +14,7 @@ export const CODEX_CORE_TOOL_NAMES = [
     WEB_RUN_TOOL_NAME,
     IMAGEGEN_TOOL_NAME,
     VIEW_IMAGE_TOOL_NAME,
+    GET_CONTEXT_REMAINING_TOOL_NAME,
     APPLY_PATCH_TOOL_NAME,
 ] as const;
 
@@ -80,6 +82,8 @@ export function enabledCodexToolNames(
             (modelSupportsImages(ctx.model) || config.tools.viewImageDescriptions)
         )
             toolNames.push(VIEW_IMAGE_TOOL_NAME);
+
+        toolNames.push(GET_CONTEXT_REMAINING_TOOL_NAME);
     }
 
     if (shouldExposeApplyPatch(ctx, config)) toolNames.push(APPLY_PATCH_TOOL_NAME);

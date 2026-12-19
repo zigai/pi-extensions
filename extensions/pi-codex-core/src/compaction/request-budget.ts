@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { codexModelRequestProfile, codexReasoningEffortForRequest } from "../codex/models.ts";
 import { buildResponsesLitePrefix } from "../codex/responses-lite-prefix.ts";
 import { imageDimensionsFromBytes } from "../images/metadata.ts";
@@ -7,41 +7,32 @@ import type { CodexCoreConfig } from "../config/config.ts";
 import {
     isJsonArray,
     isRemoteCompactionOutputItem,
-    JsonNumberDecoder,
     JsonObjectDecoder,
     JsonStringDecoder,
-    JsonValueDecoder,
     sanitizeSurrogates,
     textFromResponsesContent,
 } from "./responses-input.ts";
+import { usableContextWindow } from "./context-window.ts";
 import type { CodexTokenizer } from "./tokenizer.ts";
 import { NATIVE_COMPACTION_SHIM_SUMMARY } from "./messages.ts";
 import type {
     JsonObject,
     JsonValue,
-    RemoteCompactionPreflightResult,
     ProviderRequestTemplate,
     RemoteCompactionReasoning,
-    RemoteCompactionRequestParts,
     RemoteCompactionV2Request,
     ResponsesInputItem,
     ResponsesTool,
     ShrinkRemoteCompactionRequestResult,
-    TokenCacheKey,
     TokenEstimateCache,
 } from "./types.ts";
 
 const RETAINED_MESSAGE_TOKEN_BUDGET = 64_000;
 
-// Codex ModelInfo::usable_context_window defaults to 95%, independently of
-// auto_compact_token_limit. Pi exposes no per-model effective-window percentage,
-// so keep Codex's default headroom.
-const COMPACTION_USABLE_CONTEXT_PERCENT = 95;
 const TRUNCATED_TOOL_OUTPUT_MESSAGE =
     "Output exceeded the available model context and was truncated";
-const TOKEN_ESTIMATE_CHUNK_CHARS = 512 * 1024;
+
 const TOKEN_ESTIMATE_CACHE_TEXT_MAX_CHARS = 8 * 1024;
-const INLINE_IMAGE_TOKEN_ESTIMATE_TEXT = "(inline image data omitted for token estimate)";
 const APPROX_BYTES_PER_TOKEN = 4;
 const REASONING_ENCRYPTION_OVERHEAD_BYTES = 650;
 const RESIZED_IMAGE_BYTES_ESTIMATE = 7_373;
@@ -94,7 +85,14 @@ export function buildRemoteCompactionV2Request(input: {
         (input.fast || requestTemplate?.serviceTier === "priority") &&
         (profile?.supportsPriorityServiceTier ?? true);
     const serviceTier = usePriorityServiceTier ? { service_tier: "priority" as const } : {};
+    const prefixIndex = input.input.findIndex(isRemoteCompactionOutputItem) + 1;
+    const prefix = input.input[prefixIndex];
     const tools = input.tools ?? requestTemplate?.tools;
+    let declaredTools: readonly JsonValue[] | undefined;
+    if (prefix?.type === "additional_tools" && isJsonArray(prefix.tools)) {
+        declaredTools = prefix.tools;
+    }
+
     const promptCacheKey = requestTemplate?.promptCacheKey ?? input.promptCacheKey;
     const include = ["reasoning.encrypted_content"];
     const text = { verbosity: input.verbosity };
@@ -104,7 +102,7 @@ export function buildRemoteCompactionV2Request(input: {
         const instructions = sanitizeSurrogates(input.instructions);
         const [additionalToolsItem, ...instructionItems] = buildResponsesLitePrefix(
             input.sessionId,
-            tools ?? [],
+            declaredTools ?? tools ?? [],
             instructions,
         );
 
@@ -113,9 +111,9 @@ export function buildRemoteCompactionV2Request(input: {
             input: [
                 buildLiteAdditionalToolsItem(requestTemplate, additionalToolsItem),
                 ...buildLiteInstructionItems(requestTemplate, instructions, instructionItems),
-                ...input.input.map((item) =>
-                    stripResponsesLiteImageDetails(stripResponseItemId(item)),
-                ),
+                ...input.input
+                    .filter((_, index) => !declaredTools || index !== prefixIndex)
+                    .map(stripResponseItemId),
                 { type: "compaction_trigger" },
             ],
             tool_choice: "auto",
@@ -148,7 +146,7 @@ export function buildRemoteCompactionV2Request(input: {
         ...serviceTier,
         reasoning,
     };
-    if (tools && tools.length > 0) request.tools = tools;
+    if (!declaredTools && tools && tools.length > 0) request.tools = tools;
     if (Object.keys(clientMetadata).length > 0) request.client_metadata = clientMetadata;
 
     return request;
@@ -185,143 +183,67 @@ function buildLiteInstructionItems(
     return generated;
 }
 
-export function buildCompactionTools(pi: ExtensionAPI): ResponsesTool[] | undefined {
-    const activeToolNames = new Set(pi.getActiveTools());
-    const tools = pi
-        .getAllTools()
-        .filter((tool) => activeToolNames.has(tool.name))
-        .map(toolInfoToResponsesTool);
-    return tools.length > 0 ? tools : undefined;
-}
-
-function toolInfoToResponsesTool(tool: ToolInfo): ResponsesTool {
-    return {
-        type: "function",
-        name: tool.name,
-        description: tool.description,
-        parameters: parseToolParameterValue(tool.parameters) ?? {},
-        strict: null,
-    };
-}
-
-function parseToolParameterValue(value: unknown): JsonValue | undefined {
-    return JsonValueDecoder.decode(value);
-}
-
-export async function rewriteRemoteCompactionToolOutputsForContextWindow(
-    input: readonly ResponsesInputItem[],
-    requestParts: RemoteCompactionRequestParts,
-    contextWindow: number | null | undefined,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<RemoteCompactionPreflightResult> {
-    options.signal?.throwIfAborted();
-    const request = buildRemoteCompactionV2Request({ ...requestParts, input });
-    const estimatedTokensBefore =
-        (await estimateRemoteCompactionRequestTokens(request, cache, options)) +
-        Math.max(0, nestedInputImageTokenCount(input) - nestedInputImageTokenCount(request.input));
-    const budgetTokens = compactRequestBudget(contextWindow);
-    if (budgetTokens === undefined || estimatedTokensBefore <= budgetTokens) {
-        return {
-            input,
-            rewrittenToolOutputs: 0,
-            estimatedTokensBefore,
-            estimatedTokensAfter: estimatedTokensBefore,
-        };
-    }
-
-    const rewrittenInput = [...input];
-    let rewrittenToolOutputs = 0;
-    let estimatedTokensAfter = estimatedTokensBefore;
-    for (
-        let index = rewrittenInput.length - 1;
-        index >= 0 && estimatedTokensAfter > budgetTokens;
-        index -= 1
-    ) {
-        const item = rewrittenInput[index];
-        if (!item || !isRewritableToolOutputItem(item)) continue;
-
-        const rewrittenItem = rewriteToolOutputItem(item);
-        rewrittenInput[index] = rewrittenItem;
-        rewrittenToolOutputs += 1;
-
-        const [beforeTokens, afterTokens] = await Promise.all([
-            estimateResponsesInputItemTokens(item, cache, options),
-            estimateResponsesInputItemTokens(rewrittenItem, cache, options),
-        ]);
-        estimatedTokensAfter += afterTokens - beforeTokens;
-    }
-
-    return {
-        input: rewrittenToolOutputs === 0 ? input : rewrittenInput,
-        rewrittenToolOutputs,
-        estimatedTokensBefore,
-        estimatedTokensAfter,
-    };
-}
-
-export async function shrinkRemoteCompactionRequestForContextWindow(
+export function shrinkRemoteCompactionRequestForContextWindow(
     request: RemoteCompactionV2Request,
     contextWindow: number | null | undefined,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions & {
-        readonly preflight?: RemoteCompactionPreflightResult | undefined;
-    },
-): Promise<ShrinkRemoteCompactionRequestResult> {
-    options.signal?.throwIfAborted();
-    const { preflight } = options;
-    const budgetTokens = compactRequestBudget(contextWindow);
-    const estimatedTokensBefore =
-        preflight?.estimatedTokensBefore ??
-        (await estimateRemoteCompactionRequestTokens(request, cache, options));
-    let rewrittenToolOutputs = preflight?.rewrittenToolOutputs ?? 0;
-    let estimatedTokensAfter = preflight?.estimatedTokensAfter ?? estimatedTokensBefore;
-    const promptInput = request.input.filter((item) => item.type !== "compaction_trigger");
+): ShrinkRemoteCompactionRequestResult {
+    const budgetTokens = usableContextWindow(contextWindow);
+    const costs = request.input.map(estimateItemTokens);
+    let estimatedTokensBefore = tokensForBytes(textBytes(request.instructions));
+    if (request.tools) estimatedTokensBefore += tokensForBytes(jsonBytes(request.tools));
 
-    if (budgetTokens === undefined || estimatedTokensAfter <= budgetTokens) {
-        return {
-            kind: "ok",
-            request,
-            promptInput,
-            rewrittenToolOutputs,
-            estimatedTokensBefore,
-            estimatedTokensAfter,
-            budgetTokens,
-        };
+    for (const cost of costs) estimatedTokensBefore += cost;
+
+    let estimatedTokensAfter = estimatedTokensBefore;
+    let rewrittenToolOutputs = 0;
+    let input = request.input;
+    if (budgetTokens !== undefined && estimatedTokensBefore > budgetTokens) {
+        const candidates = [];
+        let available = 0;
+
+        // Find the oldest prefix that can cover the deficit, then replace as few results as possible.
+        for (const [index, item] of input.entries()) {
+            const rewritten = truncatedOutput(item);
+            if (!rewritten) continue;
+
+            const savings = (costs[index] ?? 0) - estimateItemTokens(rewritten);
+            if (savings <= 0) continue;
+            candidates.push({ index, rewritten, savings });
+            available += savings;
+            if (estimatedTokensBefore - available <= budgetTokens) break;
+        }
+
+        const trimmed = [...input];
+        for (const candidate of candidates.sort((a, b) => b.savings - a.savings)) {
+            trimmed[candidate.index] = candidate.rewritten;
+            estimatedTokensAfter -= candidate.savings;
+            rewrittenToolOutputs++;
+
+            if (estimatedTokensAfter <= budgetTokens) break;
+        }
+
+        if (estimatedTokensAfter > budgetTokens) {
+            return {
+                kind: "too_large",
+                rewrittenToolOutputs,
+                estimatedTokensBefore,
+                estimatedTokensAfter,
+                budgetTokens,
+            };
+        }
+
+        input = trimmed;
     }
 
-    const input = [...request.input];
-    for (let index = 0; index < input.length && estimatedTokensAfter > budgetTokens; index += 1) {
-        const item = input[index];
-        if (!item || !isRewritableToolOutputItem(item)) continue;
-
-        const rewrittenItem = rewriteToolOutputItem(item);
-        input[index] = rewrittenItem;
-        rewrittenToolOutputs += 1;
-
-        const [beforeTokens, afterTokens] = await Promise.all([
-            estimateResponsesInputItemTokens(item, cache, options),
-            estimateResponsesInputItemTokens(rewrittenItem, cache, options),
-        ]);
-        estimatedTokensAfter += afterTokens - beforeTokens;
+    // Original-detail images must be charged before the Lite wire projection.
+    if (codexModelRequestProfile(request.model)?.useResponsesLite) {
+        input = input.map(stripResponsesLiteImageDetails);
     }
-
-    if (estimatedTokensAfter > budgetTokens) {
-        return {
-            kind: "too_large",
-            rewrittenToolOutputs,
-            estimatedTokensBefore,
-            estimatedTokensAfter,
-            budgetTokens,
-        };
-    }
-
-    const shrunkRequest = { ...request, input };
 
     return {
         kind: "ok",
-        request: shrunkRequest,
-        promptInput: shrunkRequest.input.filter((item) => item.type !== "compaction_trigger"),
+        request: { ...request, input },
+        promptInput: input.filter((item) => item.type !== "compaction_trigger"),
         rewrittenToolOutputs,
         estimatedTokensBefore,
         estimatedTokensAfter,
@@ -436,7 +358,7 @@ async function retainedContentPartTokenCount(
     const text = JsonStringDecoder.decode(object?.text);
     if (text !== undefined) return estimateTextTokens(text, cache, options);
     if (object?.type === "input_image") return inputImageTokenCount(object);
-    return estimateTokenCount(part, cache, options);
+    return estimateTextTokens(JSON.stringify(part), cache, options);
 }
 
 function inputImageTokenCount(part: ResponsesInputItem): number {
@@ -520,7 +442,7 @@ async function truncateMessageTextToTokenBudget(
             continue;
         }
 
-        const tokenCount = await estimateTokenCount(part, cache, options);
+        const tokenCount = await estimateTextTokens(JSON.stringify(part), cache, options);
         if (tokenCount <= remaining) {
             retainedReversed.push(part);
             remaining -= tokenCount;
@@ -616,183 +538,107 @@ function hasInputImageDetail(item: ResponsesInputItem): boolean {
     });
 }
 
-function compactRequestBudget(contextWindow: number | null | undefined): number | undefined {
-    const parsed = JsonNumberDecoder.decode(contextWindow);
-    if (parsed === undefined || !Number.isFinite(parsed) || parsed <= 0) return undefined;
-    return Math.floor((parsed * COMPACTION_USABLE_CONTEXT_PERCENT) / 100);
+function truncatedOutput(item: ResponsesInputItem): ResponsesInputItem | undefined {
+    switch (JsonStringDecoder.decode(item.type)) {
+        case undefined:
+            return undefined;
+        case "function_call_output":
+        case "custom_tool_call_output":
+            return { ...item, output: TRUNCATED_TOOL_OUTPUT_MESSAGE };
+        case "tool_search_output":
+            return { ...item, tools: [] };
+        default:
+            return undefined;
+    }
 }
 
-function isRewritableToolOutputItem(item: ResponsesInputItem): boolean {
-    return item.type === "function_call_output" && item.output !== TRUNCATED_TOOL_OUTPUT_MESSAGE;
+function tokensForBytes(bytes: number): number {
+    return Math.ceil(bytes / APPROX_BYTES_PER_TOKEN);
 }
 
-function rewriteToolOutputItem(item: ResponsesInputItem): ResponsesInputItem {
-    return { ...item, output: TRUNCATED_TOOL_OUTPUT_MESSAGE };
+function textBytes(value: JsonValue | undefined): number {
+    return Buffer.byteLength(JsonStringDecoder.decode(value) ?? "");
+}
+
+function jsonBytes(value: JsonValue | undefined): number {
+    if (value === undefined) return 0;
+    return Buffer.byteLength(JSON.stringify(value));
+}
+
+function contentBytes(content: JsonValue | undefined): number {
+    const text = JsonStringDecoder.decode(content);
+    if (text !== undefined) return Buffer.byteLength(text);
+    if (!isJsonArray(content)) return jsonBytes(content);
+
+    let bytes = 0;
+    for (const part of content) {
+        const object = JsonObjectDecoder.decode(part);
+        const partText = JsonStringDecoder.decode(object?.text);
+        const encrypted = JsonStringDecoder.decode(object?.encrypted_content);
+        if (object?.type === "input_image") {
+            bytes += inputImageTokenCount(object) * APPROX_BYTES_PER_TOKEN;
+        } else if (partText !== undefined) {
+            bytes += Buffer.byteLength(partText);
+        } else if (encrypted !== undefined) {
+            bytes += Math.ceil((Buffer.byteLength(encrypted) * 9) / 16);
+        } else {
+            bytes += jsonBytes(part);
+        }
+    }
+
+    return bytes;
+}
+
+function estimateItemTokens(item: ResponsesInputItem): number {
+    const type = JsonStringDecoder.decode(item.type);
+    if (type === undefined && item.type !== undefined) return tokensForBytes(jsonBytes(item));
+
+    switch (type) {
+        case "reasoning":
+            return tokensForBytes(
+                Math.max(
+                    0,
+                    Math.floor((textBytes(item.encrypted_content) * 3) / 4) -
+                        REASONING_ENCRYPTION_OVERHEAD_BYTES,
+                ),
+            );
+        case "compaction":
+        case "compaction_summary":
+        case "context_compaction":
+            return Math.ceil(textBytes(item.encrypted_content) / 12);
+        case "configuration_update":
+        case "compaction_trigger":
+            return 0;
+        case "function_call":
+        case "custom_tool_call":
+            return tokensForBytes(
+                textBytes(item.name) +
+                    textBytes(item.namespace ?? "functions") +
+                    textBytes(item.arguments ?? item.input),
+            );
+        case "function_call_output":
+        case "custom_tool_call_output":
+            return tokensForBytes(
+                textBytes(item.call_id) +
+                    textBytes(item.name) +
+                    textBytes(item.namespace) +
+                    contentBytes(item.output),
+            );
+        case "additional_tools":
+        case "tool_search_output":
+            return tokensForBytes(jsonBytes(item.tools));
+        case "tool_search_call":
+            return tokensForBytes(jsonBytes(item.arguments));
+        case "message":
+        case undefined:
+            return tokensForBytes(contentBytes(item.content));
+        default:
+            return tokensForBytes(jsonBytes(item));
+    }
 }
 
 export function createTokenEstimateCache(): TokenEstimateCache {
-    return { objectTokens: new WeakMap(), textTokens: new Map() };
-}
-
-async function estimateTokenCount(
-    value: JsonValue,
-    cache: TokenEstimateCache | undefined,
-    options: TokenWorkOptions,
-): Promise<number> {
-    const object = JsonObjectDecoder.decode(value) ?? (Array.isArray(value) ? value : undefined);
-    if (cache && object !== undefined) {
-        return cachedObjectTokenCount(object, cache, async () => {
-            const serialized = JSON.stringify(sanitizeForTokenEstimate(value));
-            return estimateTextTokens(serialized, cache, options);
-        });
-    }
-
-    const serialized =
-        JsonStringDecoder.decode(value) ?? JSON.stringify(sanitizeForTokenEstimate(value));
-    return estimateTextTokens(serialized, cache, options);
-}
-
-async function estimateRemoteCompactionRequestTokens(
-    request: RemoteCompactionV2Request,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<number> {
-    let total = await estimateTextTokens(JSON.stringify({ ...request, input: [] }), cache, options);
-    for (const item of request.input) {
-        total += await estimateResponsesInputItemTokens(item, cache, options);
-    }
-
-    return total;
-}
-
-async function estimateResponsesInputItemTokens(
-    item: ResponsesInputItem,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<number> {
-    return cachedObjectTokenCount(item, cache, async () => {
-        const encryptedContent = JsonStringDecoder.decode(item.encrypted_content);
-        if (item.type === "reasoning") {
-            // Codex history.rs approximates base64-decoded bytes minus encryption
-            // overhead, not ciphertext tokens. Summaries/plaintext are not replay
-            // costs; checkpoint ciphertext below uses a different heuristic.
-            if (encryptedContent === undefined) return 0;
-
-            const decodedBytes = Math.floor((Buffer.byteLength(encryptedContent, "utf8") * 3) / 4);
-            return Math.ceil(
-                Math.max(0, decodedBytes - REASONING_ENCRYPTION_OVERHEAD_BYTES) /
-                    APPROX_BYTES_PER_TOKEN,
-            );
-        }
-
-        let framing = item;
-        let encryptedTokens = 0;
-        if (
-            encryptedContent !== undefined &&
-            (item.type === "compaction" ||
-                item.type === "compaction_summary" ||
-                item.type === "context_compaction")
-        ) {
-            framing = { ...item, encrypted_content: "" };
-            encryptedTokens = Math.ceil(Buffer.byteLength(encryptedContent, "utf8") / 12);
-        }
-
-        const serializedTokens = await estimateTokenParts(
-            responsesInputItemTokenParts(framing),
-            cache,
-            options,
-        );
-        return serializedTokens + encryptedTokens + nestedInputImageTokenCount(item);
-    });
-}
-
-function* responsesInputItemTokenParts(item: ResponsesInputItem): Generator<string> {
-    const output = JsonStringDecoder.decode(item.output);
-    if (item.type === "function_call_output" && output !== undefined) {
-        yield JSON.stringify(sanitizeForTokenEstimate({ ...item, output: "" }));
-        yield output;
-        return;
-    }
-
-    yield JSON.stringify(sanitizeForTokenEstimate(item));
-}
-
-function nestedInputImageTokenCount(value: JsonValue | undefined): number {
-    if (isJsonArray(value)) {
-        let total = 0;
-        for (const nested of value) total += nestedInputImageTokenCount(nested);
-
-        return total;
-    }
-
-    const object = JsonObjectDecoder.decode(value);
-    if (object === undefined) return 0;
-
-    let total = object.type === "input_image" ? inputImageTokenCount(object) : 0;
-    for (const nested of Object.values(object)) total += nestedInputImageTokenCount(nested);
-
-    return total;
-}
-
-function sanitizeForTokenEstimate(value: JsonValue): JsonValue {
-    if (Array.isArray(value)) return value.map(sanitizeForTokenEstimate);
-
-    const object = JsonObjectDecoder.decode(value);
-    if (object === undefined) return value;
-
-    const next: Record<string, JsonValue> = {};
-    for (const [key, nested] of Object.entries(object)) {
-        if (nested === undefined) continue;
-        next[key] =
-            key === "image_url" && JsonStringDecoder.decode(nested)?.startsWith("data:") === true
-                ? INLINE_IMAGE_TOKEN_ESTIMATE_TEXT
-                : sanitizeForTokenEstimate(nested);
-    }
-
-    return next;
-}
-
-async function estimateTokenParts(
-    parts: Iterable<string>,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<number> {
-    let total = 0;
-    let chunk = "";
-    for (const part of parts) {
-        if (part.length >= TOKEN_ESTIMATE_CHUNK_CHARS) {
-            if (chunk.length > 0) {
-                total += await estimateTextTokens(chunk, cache, options);
-                chunk = "";
-            }
-
-            total += await estimateTextTokens(part, cache, options);
-            continue;
-        }
-
-        if (chunk.length + part.length > TOKEN_ESTIMATE_CHUNK_CHARS) {
-            total += await estimateTextTokens(chunk, cache, options);
-            chunk = "";
-        }
-
-        chunk += part;
-    }
-
-    return chunk.length > 0 ? total + (await estimateTextTokens(chunk, cache, options)) : total;
-}
-
-async function cachedObjectTokenCount(
-    value: TokenCacheKey,
-    cache: TokenEstimateCache,
-    compute: () => Promise<number>,
-): Promise<number> {
-    const cached = cache.objectTokens.get(value);
-    if (cached !== undefined) return cached;
-
-    const count = await compute();
-    cache.objectTokens.set(value, count);
-
-    return count;
+    return { textTokens: new Map() };
 }
 
 async function estimateTextTokens(

@@ -80,6 +80,16 @@ const ACTIONS: readonly ActionSpec[] = [
         target: (record) => quoted(field(record, "q")),
     },
     {
+        key: "literature_search_query",
+        labels: {
+            static: "Search papers for",
+            running: "Searching papers for",
+            completed: "Searched papers for",
+            failed: "Paper search failed for",
+        },
+        target: (record) => quoted(field(record, "q")),
+    },
+    {
         key: "image_query",
         labels: {
             static: "Search images for",
@@ -232,6 +242,7 @@ function webRunActions(args: GlowupWireRecord, pageUrl: WebRunPageUrl): WebRunAc
                     isUrl:
                         action.key !== "search_query" &&
                         action.key !== "image_query" &&
+                        action.key !== "literature_search_query" &&
                         /https?:\/\//u.test(target),
                     reference: action.reference?.(record),
                 },

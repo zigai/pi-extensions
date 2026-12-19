@@ -1,5 +1,5 @@
 import type { CompactionEntry, CompactionResult } from "@earendil-works/pi-coding-agent";
-import type { Usage } from "@earendil-works/pi-ai";
+import type { Tool, Usage } from "@earendil-works/pi-ai";
 
 import type { ScheduledTask } from "../runtime.ts";
 import { NATIVE_COMPACTION_STRATEGY } from "./messages.ts";
@@ -120,34 +120,12 @@ export type FoundNativeCompactionEntry = {
 };
 
 export type BuildPromptInputResult = {
+    readonly declaredTools: readonly Tool[];
     readonly input: readonly ResponsesInputItem[];
     readonly previousCompactionEntryId?: string | undefined;
 };
 
-export type RemoteCompactionRequestParts = {
-    readonly sessionId: string;
-    readonly model: string;
-    readonly instructions: string;
-    readonly promptCacheKey: string;
-    readonly verbosity: string;
-    readonly fast: boolean;
-    readonly reasoning?: RemoteCompactionReasoning | undefined;
-    readonly tools?: readonly ResponsesTool[] | undefined;
-    readonly clientMetadata?: Readonly<Record<string, string>> | undefined;
-    readonly requestTemplate?: ProviderRequestTemplate | undefined;
-};
-
-export type RemoteCompactionPreflightResult = {
-    readonly input: readonly ResponsesInputItem[];
-    readonly rewrittenToolOutputs: number;
-    readonly estimatedTokensBefore: number;
-    readonly estimatedTokensAfter: number;
-};
-
-export type TokenCacheKey = JsonObject | readonly JsonValue[];
-
 export type TokenEstimateCache = {
-    readonly objectTokens: WeakMap<TokenCacheKey, number>;
     readonly textTokens: Map<string, number>;
 };
 

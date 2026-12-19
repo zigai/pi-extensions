@@ -25,6 +25,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 import { resolveCodexRequestModel, type CodexCoreConfig } from "../../config/config.ts";
+import { codexModelRequestProfile } from "../../codex/models.ts";
 import { codexToolProviderHeaders, resolveCodexToolProvider } from "../../codex/auth.ts";
 import { resolveCodexCoreArtifactPath, sanitizeArtifactPathPart } from "../../artifacts.ts";
 import {
@@ -72,37 +73,56 @@ const SearchQueryParameters = obj(
     { open: true },
 );
 
+const visibleCommands = {
+    search_query: opt(arr(SearchQueryParameters, { description: "Internet search queries." })),
+    image_query: opt(arr(SearchQueryParameters, { description: "Image search queries." })),
+    open: opt(
+        arr(
+            obj(
+                {
+                    ref_id: str(),
+                    lineno: opt(int({ minimum: 0 })),
+                },
+                { open: true },
+            ),
+            { description: "Open pages by ref id or URL." },
+        ),
+    ),
+    click: opt(
+        arr(obj({ ref_id: str(), id: int({ minimum: 0 }) }, { open: true }), {
+            description: "Open numbered links from previously opened pages.",
+        }),
+    ),
+    find: opt(
+        arr(obj({ ref_id: str(), pattern: str() }, { open: true }), {
+            description: "Find text in an opened page.",
+        }),
+    ),
+    screenshot: opt(
+        arr(obj({ ref_id: str(), pageno: int({ minimum: 0 }) }, { open: true }), {
+            description: "Take screenshots of PDF pages.",
+        }),
+    ),
+    response_length: opt(
+        oneOf(["short", "medium", "long"], {
+            description: "Length of returned response.",
+        }),
+    ),
+};
+
+const literatureCommand = {
+    literature_search_query: opt(
+        arr(SearchQueryParameters, {
+            description:
+                "Search for scientific papers. Open relevant papers and cite the primary sources you use.",
+        }),
+    ),
+};
+
 const WEB_RUN_PARAMETERS = obj(
     {
-        search_query: opt(arr(SearchQueryParameters, { description: "Internet search queries." })),
-        image_query: opt(arr(SearchQueryParameters, { description: "Image search queries." })),
-        open: opt(
-            arr(
-                obj(
-                    {
-                        ref_id: str(),
-                        lineno: opt(int({ minimum: 0 })),
-                    },
-                    { open: true },
-                ),
-                { description: "Open pages by ref id or URL." },
-            ),
-        ),
-        click: opt(
-            arr(obj({ ref_id: str(), id: int({ minimum: 0 }) }, { open: true }), {
-                description: "Open numbered links from previously opened pages.",
-            }),
-        ),
-        find: opt(
-            arr(obj({ ref_id: str(), pattern: str() }, { open: true }), {
-                description: "Find text in an opened page.",
-            }),
-        ),
-        screenshot: opt(
-            arr(obj({ ref_id: str(), pageno: int({ minimum: 0 }) }, { open: true }), {
-                description: "Take screenshots of PDF pages.",
-            }),
-        ),
+        ...visibleCommands,
+        ...literatureCommand,
         finance: opt(
             arr(
                 obj(
@@ -156,17 +176,13 @@ const WEB_RUN_PARAMETERS = obj(
             ),
         ),
         time: opt(arr(obj({ utc_offset: str() }, { open: true }))),
-        response_length: opt(
-            oneOf(["short", "medium", "long"], {
-                description: "Length of returned response.",
-            }),
-        ),
     },
     { open: true },
 );
 
 const WEB_RUN_COMMAND_KEYS = [
     "search_query",
+    "literature_search_query",
     "image_query",
     "open",
     "click",
@@ -217,6 +233,7 @@ type WebRunDetails = {
 };
 
 type WebRunOptions = {
+    readonly modelId?: string | undefined;
     readonly getConfig: () => CodexCoreConfig;
     readonly runtime?: CodexRuntime | undefined;
     readonly tokenizer?: CodexTokenizer | undefined;
@@ -224,8 +241,20 @@ type WebRunOptions = {
     readonly pages?: WebRunPageIndex | undefined;
 };
 
-export function registerWebRunTool(pi: ExtensionAPI, options: WebRunOptions): void {
+export function registerWebRunTool(
+    pi: ExtensionAPI,
+    options: WebRunOptions,
+): (modelId: string | undefined) => void {
     pi.registerTool(createWebRunTool(options));
+
+    let literature = codexModelRequestProfile(options.modelId)?.supportsLiteratureSearch === true;
+    return (modelId) => {
+        const enabled = codexModelRequestProfile(modelId)?.supportsLiteratureSearch === true;
+        if (enabled === literature) return;
+
+        pi.registerTool(createWebRunTool({ ...options, modelId }));
+        literature = enabled;
+    };
 }
 
 /** Text of every web_run result in the session, including other branches and compacted history. */
@@ -255,6 +284,10 @@ export function createWebRunTool(options: WebRunOptions): ToolDefinition<
 } {
     const pages = options.pages ?? new WebRunPageIndex();
     const pageUrl = (refId: string) => pages.url(refId);
+    let parameters: typeof WEB_RUN_PARAMETERS = obj(visibleCommands, { open: true });
+    if (codexModelRequestProfile(options.modelId)?.supportsLiteratureSearch) {
+        parameters = obj({ ...visibleCommands, ...literatureCommand }, { open: true });
+    }
 
     return {
         name: WEB_RUN_TOOL_NAME,
@@ -266,8 +299,12 @@ export function createWebRunTool(options: WebRunOptions): ToolDefinition<
             "Use web_run open/click/find with returned ref ids instead of repeating broad searches when drilling into a result.",
         ],
         glowupRendering: createWebRunGlowupRendering(pageUrl),
-        parameters: WEB_RUN_PARAMETERS,
-        prepareArguments: prepareWebRunArguments,
+        parameters,
+        prepareArguments(args) {
+            const params = prepareWebRunArguments(args);
+            checkLiteratureQuery(params, options.modelId);
+            return params;
+        },
         renderCall(args, theme, context) {
             const phase: WebRunPhase = !context.isPartial
                 ? "complete"
@@ -400,6 +437,15 @@ const prepareWebRunArguments = ((args): WebRunParams => {
     return parsed.value;
 }) satisfies NonNullable<ToolDefinition["prepareArguments"]>;
 
+function checkLiteratureQuery(params: WebRunParams, modelId: string | undefined): void {
+    if (
+        params.literature_search_query &&
+        !codexModelRequestProfile(modelId)?.supportsLiteratureSearch
+    ) {
+        throw new Error("literature_search_query is unavailable for this model.");
+    }
+}
+
 async function executeWebRun(
     params: WebRunParams,
     ctx: ExtensionContext,
@@ -415,8 +461,10 @@ async function executeWebRun(
     headers.set("accept", "application/json");
 
     const commands = splitSearchRequest(params);
-    const input = await recentWebSearchInput(ctx, tokenizer, { signal });
     const model = resolveCodexRequestModel(config.openai.webSearchModel, provider.value.model);
+    checkLiteratureQuery(params, model);
+
+    const input = await recentWebSearchInput(ctx, tokenizer, { signal });
     const id = ctx.sessionManager.getSessionId();
     const settings = {
         allowed_callers: ["direct"],

@@ -239,11 +239,20 @@ export function rewriteResponsesPayloadWithNativeReplay(input: {
     );
     if (shimIndex < 0) return { ok: false, reason: "compaction-shim-not-found" };
 
-    const preCompactionKeptInput = serializeEntriesToResponsesInput(
+    const { input: preCompactionKeptInput } = serializeEntriesToResponsesInput(
         input.model,
         input.branchEntries.slice(firstKeptEntryIndex, boundaryIndex),
         input.branchEntries,
     );
+
+    // Pi emits the tool loadout before the shim, not again at the start of the kept slice.
+    if (
+        preCompactionKeptInput[0]?.type === "additional_tools" &&
+        inputItems.slice(0, shimIndex).some((item) => item.type === "additional_tools")
+    ) {
+        preCompactionKeptInput.shift();
+    }
+
     const afterShimIndex = shimIndex + 1;
     let keptReplayIndex = afterShimIndex;
     let afterKeptReplayIndex = afterShimIndex;

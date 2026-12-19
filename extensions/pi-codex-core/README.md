@@ -25,10 +25,11 @@ Tool activation follows model and scope settings; authentication is checked when
 
 ### Tools
 
-- `web_run` — Codex-backed web search using the OpenAI Codex search endpoint, supporting cached, indexed, and live modes.
+- `web_run` — Codex-backed web search using the OpenAI Codex search endpoint, supporting cached, indexed, and live modes. GPT-6.3 Astra and GPT-6.2 Astra/Sol also support literature search.
 - `imagegen` — Codex image generation and editing.
 - `view_image` — Native local image viewing.
-- `apply_patch` — Optional port of the Codex native `apply_patch` editing tool. Enabling it replaces Pi's standard `edit` tool.
+- `apply_patch` — Optionally replaces Pi’s `edit` with Codex patches. Uses the native patch grammar on supported models and a JSON `patch` argument elsewhere.
+- `get_context_remaining` — Estimates tokens left until automatic compaction, capped at 95% of the window. With automatic compaction off, it uses the 95% limit alone.
 
 ### System prompt
 
@@ -38,7 +39,7 @@ Model-aware Codex prompt mode adapts bundled GPT prompts to Pi's active tools an
 
 The selectable `codex-native` handler preserves remote compaction v2 checkpoints, replay, chaining, fallbacks, and token-aware shrinking. Toggles can select it per model or preset; a preset's compaction role supplies its model and optional reasoning.
 
-Automatic compaction defaults to an early 80% trigger. The separate native-compaction request budget is 95% of the compaction model's registered context window, matching Codex CLI's default usable-context headroom. Tool outputs are only truncated when that request budget is exceeded. If protected context still exceeds the local estimate budget, Pi compaction runs instead; this warning is not a server context-limit rejection.
+Automatic compaction defaults to an early 80% trigger. The separate native-compaction request budget is 95% of the compaction model's registered context window, matching Codex CLI's default usable-context headroom. If the estimate exceeds that budget, Core trims older tool results, including `codemode` output, before recent ones. If protected context still exceeds the local estimate budget, Pi compaction runs instead; this warning is not a server context-limit rejection.
 
 ### Turn recovery
 
@@ -54,7 +55,7 @@ Use the `/codex` slash command to manage extension settings and usage:
 
 ### Additional capabilities
 
-- Compatibility for GPT-6 Astra/Sol/Luna and GPT-5.6 Responses Lite during standard turns, image descriptions, and native compaction.
+- Compatibility for GPT-6 through GPT-6.3 Astra and GPT-5.6 Responses Lite during standard turns, image descriptions, and native compaction.
 - Streamed reasoning trace controls for GPT Responses models.
 - Fast mode option to prioritize response speed.
 

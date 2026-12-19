@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import { compileSchema, StringDecoder } from "../schema-parsing.ts";
 
 const TOKENIZER_WORKER_URL = new URL("./tokenizer-worker.js", import.meta.url);
+const WORKER_IDLE_TIMEOUT_MS = 120_000;
 
 type TokenizerWorkerRequest =
     | { readonly id: number; readonly op: "count"; readonly text: string }
@@ -62,21 +63,30 @@ export type TokenizerOperationOptions = {
 
 export class CodexTokenizer {
     private workerState: TokenizerWorkerState | undefined;
+    private idleTimer: ReturnType<typeof setTimeout> | undefined;
     private nextRequestId = 1;
     private warmupPromise: Promise<void> | undefined;
     private mainEncodingPromise: Promise<TokenEncoding> | undefined;
 
+    private readonly options: {
+        readonly createWorker?: (url: URL) => TokenizerWorker;
+    };
+
     constructor(
-        private readonly options: {
+        options: {
             readonly createWorker?: (url: URL) => TokenizerWorker;
         } = {},
-    ) {}
+    ) {
+        this.options = options;
+    }
 
     warm(): void {
         this.warmupPromise ??= this.ensureWorkerState().ready.catch(() => undefined);
     }
 
     async shutdown(): Promise<void> {
+        this.clearIdleTimer();
+
         const state = this.workerState;
         this.workerState = undefined;
         this.warmupPromise = undefined;
@@ -86,6 +96,27 @@ export class CodexTokenizer {
 
         rejectPendingRequests(state, new Error("Codex tokenizer worker was shut down."));
         await state.worker.terminate();
+    }
+
+    private clearIdleTimer(): void {
+        if (this.idleTimer !== undefined) {
+            clearTimeout(this.idleTimer);
+            this.idleTimer = undefined;
+        }
+    }
+
+    private scheduleIdleShutdown(state: TokenizerWorkerState): void {
+        this.clearIdleTimer();
+
+        if (this.workerState !== state || state.pending.size > 0) return;
+
+        this.idleTimer = setTimeout(() => {
+            this.idleTimer = undefined;
+            if (this.workerState === state && state.pending.size === 0) {
+                void this.shutdown();
+            }
+        }, WORKER_IDLE_TIMEOUT_MS);
+        this.idleTimer.unref();
     }
 
     async count(text: string, options: TokenizerOperationOptions = {}): Promise<number> {
@@ -134,6 +165,7 @@ export class CodexTokenizer {
     ): Promise<TokenizerWorkerResult> {
         const { signal } = options;
         signal?.throwIfAborted();
+        this.clearIdleTimer();
         const state = this.ensureWorkerState();
         await waitForPromise(state.ready, options);
         signal?.throwIfAborted();
@@ -144,6 +176,7 @@ export class CodexTokenizer {
 
                 state.pending.delete(request.id);
                 pending.disposeAbort();
+                this.scheduleIdleShutdown(state);
 
                 const abortReason =
                     signal?.reason instanceof Error
@@ -166,6 +199,7 @@ export class CodexTokenizer {
             } catch (cause: unknown) {
                 state.pending.delete(request.id);
                 disposeAbort();
+                this.scheduleIdleShutdown(state);
                 reject(cause instanceof Error ? cause : new Error(String(cause)));
             }
         });
@@ -220,6 +254,7 @@ export class CodexTokenizer {
             state.readyResolve?.();
             state.readyResolve = undefined;
             state.readyReject = undefined;
+            this.scheduleIdleShutdown(state);
             return;
         }
 
@@ -228,6 +263,7 @@ export class CodexTokenizer {
 
         state.pending.delete(message.id);
         pendingRequest.disposeAbort();
+        this.scheduleIdleShutdown(state);
 
         if (message.type === "error") {
             pendingRequest.reject(new Error(message.error));
@@ -239,6 +275,7 @@ export class CodexTokenizer {
 
     private markWorkerFailed(state: TokenizerWorkerState, cause: Error): void {
         if (this.workerState === state) {
+            this.clearIdleTimer();
             this.workerState = undefined;
             this.warmupPromise = undefined;
         }

@@ -29,7 +29,6 @@ import {
     buildRemoteCompactionV2Request,
     buildRemoteCompactionV2Window,
     createTokenEstimateCache,
-    rewriteRemoteCompactionToolOutputsForContextWindow,
     shrinkRemoteCompactionRequestForContextWindow,
 } from "../src/compaction/request-budget.ts";
 import type { JsonObject, JsonValue, ResponsesInputItem } from "../src/compaction/types.ts";
@@ -40,6 +39,7 @@ import {
     JsonStringDecoder,
     JsonValueDecoder,
     serializeEntriesToResponsesInput,
+    buildCompactionTools,
     buildRemoteCompactionPromptInput,
 } from "../src/compaction/responses-input.ts";
 import {
@@ -51,6 +51,7 @@ import {
     CODEX_RESPONSES_LITE_HEADER,
 } from "../src/codex/responses-compat.ts";
 import type { CodexRuntime, ScheduledTask } from "../src/runtime.ts";
+import { createApplyPatchTool } from "../src/tools/apply-patch/tool.ts";
 import { CodexTokenizer } from "../src/compaction/tokenizer.ts";
 import { makeTestRuntime, messageEntry, testDouble } from "./helpers.ts";
 
@@ -248,15 +249,9 @@ test.each([
             description: "Read a file.",
             parameters: Type.Object({ path: Type.String() }),
         };
-        const grammarTool = {
-            name: "patch_file",
-            description: "Apply a change.",
-            parameters: Type.Object({ patch: Type.String() }),
-            constrainedSampling: {
-                type: "grammar",
-                variants: { openai_lark: 'start: "change"' },
-            },
-        } as const;
+        const grammarTool = createApplyPatchTool();
+        const patch = "*** Begin Patch\n*** Add File: sample.txt\n+change\n*** End Patch";
+
         const model: Model<"openai-codex-responses"> = {
             id: "gpt-6.1-sol",
             name: "Reasoning model",
@@ -323,9 +318,8 @@ test.each([
                     {
                         type: "toolCall",
                         id: "call_patch|ctc_patch",
-                        name: "patch_file",
-                        namespace: "files",
-                        arguments: { patch: "change" },
+                        name: "apply_patch",
+                        arguments: { patch },
                     },
                 ],
                 usage: {
@@ -350,7 +344,7 @@ test.each([
             {
                 role: "toolResult",
                 toolCallId: "call_patch|ctc_patch",
-                toolName: "patch_file",
+                toolName: "apply_patch",
                 content: [{ type: "text", text: "changed" }],
                 isError: false,
                 timestamp: 5,
@@ -411,7 +405,7 @@ test.each([
 
         let input: readonly ResponsesInputItem[];
         if (afterCheckpoint) {
-            input = serializeEntriesToResponsesInput(model, selectedEntries, entries);
+            input = serializeEntriesToResponsesInput(model, selectedEntries, entries).input;
         } else {
             const baseEvent = makeBeforeCompactEvent();
             const event: SessionBeforeCompactEvent = {
@@ -435,18 +429,41 @@ test.each([
         );
         assert.equal(input.find((item) => item.type === "message")?.phase, "commentary");
         assert.equal(input.find((item) => item.type === "function_call")?.namespace, "files");
-        assert.equal(input.find((item) => item.type === "custom_tool_call")?.input, "change");
+        assert.equal(input.find((item) => item.type === "custom_tool_call")?.input, patch);
         assert.equal(input.filter((item) => item.type === "custom_tool_call_output").length, 1);
         const transcript = JSON.stringify(input);
         assert.doesNotMatch(transcript, /base instructions|base project rules/);
 
         if (!afterCheckpoint && supportsMidConvoSystemMessages) {
             assert.match(transcript, /updated project rules/);
+            const { input: tail } = serializeEntriesToResponsesInput(
+                model,
+                entries.slice(1),
+                entries,
+            );
+            assert.deepEqual(
+                tail.filter((item) => item.type === "additional_tools"),
+                input.filter((item) => item.type === "additional_tools"),
+            );
         } else {
             assert.doesNotMatch(transcript, /updated project rules/);
         }
     },
 );
+
+test("compaction without a cached request restores the patch format from the transcript for the target model", () => {
+    const patch = createApplyPatchTool();
+    const pi = testDouble<ExtensionAPI>({
+        getActiveTools: () => ["apply_patch"],
+        getAllTools: () => [
+            { name: patch.name, description: patch.description, parameters: patch.parameters },
+        ],
+    });
+    const [custom] = buildCompactionTools(pi, { supportsOpenAIGrammarTools: true }, [patch]) ?? [];
+    assert.equal(custom?.type, "custom");
+    const [json] = buildCompactionTools(pi, { supportsOpenAIGrammarTools: false }, [patch]) ?? [];
+    assert.equal(json?.type, "function");
+});
 
 test("remote compaction requests always preserve encrypted reasoning context", () => {
     const liteRequest = buildRemoteCompactionV2Request({
@@ -1352,6 +1369,89 @@ test("cancels remote compaction streams with oversized pending SSE events", asyn
     assert.equal(streamCancelled, true);
 });
 
+test.each(["custom_tool_call_output", "tool_search_output", "function_call_output"])(
+    "shrinks old %s without dropping a checkpoint, incremental tools or recent evidence",
+    (type) => {
+        const tools = [{ type: "function", name: "read", parameters: {} }];
+        const initial = { type: "additional_tools", role: "developer", tools };
+        const delta = {
+            type: "additional_tools",
+            role: "developer",
+            tools: [{ type: "function", name: "inspect" }],
+        };
+        const checkpoint = { type: "compaction", encrypted_content: "opaque" };
+        const recent = {
+            type: "custom_tool_call_output",
+            call_id: "recent",
+            output: "fresh ".repeat(1100),
+        };
+        const old: ResponsesInputItem = { type, call_id: "old", output: "large ".repeat(1000) };
+        let output = old;
+
+        if (type === "tool_search_output")
+            output = {
+                type,
+                call_id: "old",
+                tools: [{ name: "load", description: "large ".repeat(1000) }],
+            };
+
+        const request = buildRemoteCompactionV2Request({
+            sessionId: "session",
+            model: "gpt-6.3-astra",
+            promptCacheKey: "cache",
+            verbosity: "low",
+            fast: false,
+            instructions: "rules",
+            tools,
+            input: [checkpoint, initial, output, delta, recent],
+        });
+        const result = shrinkRemoteCompactionRequestForContextWindow(request, 2100);
+        assert.equal(result.kind, "ok");
+        assert.equal(result.rewrittenToolOutputs, 1);
+        assert.equal(result.request.tools, undefined);
+        const declarations = result.promptInput.filter((item) => item.type === "additional_tools");
+        assert.deepEqual(
+            declarations.map((item) => item.tools),
+            [tools, delta.tools],
+        );
+        assert.deepEqual(result.promptInput.slice(-4, -3), [checkpoint]);
+        const rewritten = result.promptInput.at(-3);
+        assert.equal(rewritten?.call_id, "old");
+
+        if (type === "tool_search_output") assert.deepEqual(rewritten.tools, []);
+        else
+            assert.equal(
+                rewritten.output,
+                "Output exceeded the available model context and was truncated",
+            );
+
+        assert.deepEqual(result.promptInput.slice(-2), [delta, recent]);
+        assert.equal(request.input.at(-4)?.call_id, "old");
+    },
+);
+
+test("estimates visible UTF-8 bytes without metadata, outer escaping or transport IDs", () => {
+    const request = buildRemoteCompactionV2Request({
+        sessionId: "s",
+        model: "gpt-5.5",
+        promptCacheKey: "cache".repeat(500),
+        verbosity: "low",
+        fast: false,
+        instructions: "abcd",
+        input: [
+            {
+                role: "user",
+                content: [{ type: "input_text", text: 'é\n"' }],
+                metadata: { extra: "hidden".repeat(300) },
+            },
+            { type: "configuration_update", reasoning: { effort: "high" } },
+        ],
+    });
+    const result = shrinkRemoteCompactionRequestForContextWindow(request, 100);
+    assert.equal(result.estimatedTokensBefore, 2);
+    assert.equal(result.kind, "ok");
+});
+
 test("chains previous native compaction into the next remote v2 request", async () => {
     let requestBody: unknown;
     const runtime = makeTestRuntime(async (_input, init) => {
@@ -1592,7 +1692,7 @@ test.each([
     { encryptedContent: "é".repeat(434), expectedTokens: 1 },
 ])(
     "uses upstream reasoning byte accounting ($expectedTokens tokens, case %#)",
-    async ({ encryptedContent, expectedTokens }) => {
+    ({ encryptedContent, expectedTokens }) => {
         const reasoningItem = {
             type: "reasoning",
             id: "rs_budget",
@@ -1614,31 +1714,17 @@ test.each([
             ...requestParts,
             input: [reasoningItem],
         });
-        const cache = createTokenEstimateCache();
-        const empty = await shrinkRemoteCompactionRequestForContextWindow(
-            emptyRequest,
-            undefined,
-            cache,
-            { tokenizer: compactionTokenizer },
-        );
-        const result = await shrinkRemoteCompactionRequestForContextWindow(
-            request,
-            undefined,
-            cache,
-            { tokenizer: compactionTokenizer },
-        );
+        const empty = shrinkRemoteCompactionRequestForContextWindow(emptyRequest, undefined);
+        const result = shrinkRemoteCompactionRequestForContextWindow(request, undefined);
         assert.equal(result.estimatedTokensAfter - empty.estimatedTokensAfter, expectedTokens);
         assert.equal(result.rewrittenToolOutputs, 0);
         assert.equal(reasoningItem.encrypted_content, encryptedContent);
         assert.equal(result.kind, "ok");
-
-        if (result.kind === "ok") {
-            const { id: _id, ...expectedItem } = reasoningItem;
-            assert.deepEqual(
-                result.promptInput.find((item) => item.type === "reasoning"),
-                expectedItem,
-            );
-        }
+        const { id: _id, ...expectedItem } = reasoningItem;
+        assert.deepEqual(
+            result.promptInput.find((item) => item.type === "reasoning"),
+            expectedItem,
+        );
     },
 );
 
@@ -1653,7 +1739,7 @@ test.each([
     { contextWindow: 2_000.5, expectedBudget: 1_900 },
 ])(
     "handles unknown or fractional request context windows ($contextWindow)",
-    async ({ contextWindow, expectedBudget }) => {
+    ({ contextWindow, expectedBudget }) => {
         const request = buildRemoteCompactionV2Request({
             sessionId: "context-window-validation",
             model: "gpt-5.5",
@@ -1663,12 +1749,7 @@ test.each([
             verbosity: "low",
             fast: false,
         });
-        const result = await shrinkRemoteCompactionRequestForContextWindow(
-            request,
-            contextWindow,
-            createTokenEstimateCache(),
-            { tokenizer: compactionTokenizer },
-        );
+        const result = shrinkRemoteCompactionRequestForContextWindow(request, contextWindow);
         assert.equal(result.kind, "ok");
         assert.equal(result.budgetTokens, expectedBudget);
         assert.equal(result.rewrittenToolOutputs, 0);
@@ -1684,7 +1765,7 @@ test.each([
     { model: "gpt-6.1-sol", estimatedTokens: 475_001, expected: "too_large" },
 ])(
     "uses a separate usable-context budget for $model at $estimatedTokens tokens",
-    async ({ model, estimatedTokens, expected }) => {
+    ({ model, estimatedTokens, expected }) => {
         const parts = {
             sessionId: "separate-compaction-budgets",
             model,
@@ -1693,50 +1774,28 @@ test.each([
             verbosity: "low",
             fast: false,
         };
-        const cache = createTokenEstimateCache();
-        const empty = await shrinkRemoteCompactionRequestForContextWindow(
+        const empty = shrinkRemoteCompactionRequestForContextWindow(
             buildRemoteCompactionV2Request({ ...parts, input: [] }),
             undefined,
-            cache,
-            { tokenizer: compactionTokenizer },
         );
 
         // Match Codex's encrypted-reasoning estimate without tokenizing ciphertext.
         const reasoningTokens = estimatedTokens - empty.estimatedTokensAfter;
         const encryptedContent = "x".repeat(Math.ceil(((reasoningTokens * 4 + 650) * 4) / 3));
         const input = [{ type: "reasoning", encrypted_content: encryptedContent, summary: [] }];
-        const preflight = await rewriteRemoteCompactionToolOutputsForContextWindow(
-            input,
-            parts,
-            500_000,
-            cache,
-            { tokenizer: compactionTokenizer },
-        );
-        const request = buildRemoteCompactionV2Request({ ...parts, input: preflight.input });
+        const request = buildRemoteCompactionV2Request({ ...parts, input });
+        const result = shrinkRemoteCompactionRequestForContextWindow(request, 500_000);
+        assert.equal(result.estimatedTokensAfter, estimatedTokens);
+        assert.equal(result.kind, expected);
+        assert.equal(result.budgetTokens, 475_000);
+        assert.equal(result.rewrittenToolOutputs, 0);
 
-        for (const options of [
-            { tokenizer: compactionTokenizer },
-            { tokenizer: compactionTokenizer, preflight },
-        ]) {
-            const result = await shrinkRemoteCompactionRequestForContextWindow(
-                request,
-                500_000,
-                cache,
-                options,
+        if (result.kind === "ok") {
+            assert.deepEqual(result.request, request);
+            assert.equal(
+                result.promptInput.find((item) => item.type === "reasoning")?.encrypted_content,
+                encryptedContent,
             );
-            assert.equal(result.estimatedTokensAfter, estimatedTokens);
-            assert.equal(result.kind, expected);
-            assert.equal(result.budgetTokens, 475_000);
-            assert.equal(result.rewrittenToolOutputs, 0);
-            assert.equal(preflight.input, input);
-
-            if (result.kind === "ok") {
-                assert.equal(result.request, request);
-                assert.equal(
-                    result.promptInput.find((item) => item.type === "reasoning")?.encrypted_content,
-                    encryptedContent,
-                );
-            }
         }
     },
 );
@@ -1865,7 +1924,7 @@ test.each(["gpt-5.5", "gpt-6.1-sol"])(
     },
 );
 
-test("still rejects reasoning that exceeds the budget after ciphertext-aware estimation", async () => {
+test("still rejects reasoning that exceeds the budget after ciphertext-aware estimation", () => {
     const reasoningItem = {
         type: "reasoning",
         encrypted_content: "q7X9".repeat(6000),
@@ -1880,12 +1939,7 @@ test("still rejects reasoning that exceeds the budget after ciphertext-aware est
         verbosity: "low",
         fast: false,
     });
-    const result = await shrinkRemoteCompactionRequestForContextWindow(
-        request,
-        2_000,
-        createTokenEstimateCache(),
-        { tokenizer: compactionTokenizer },
-    );
+    const result = shrinkRemoteCompactionRequestForContextWindow(request, 2_000);
     assert.equal(result.kind, "too_large");
     assert.ok(result.estimatedTokensAfter >= 4_338);
     assert.equal(result.budgetTokens, 1_900);
@@ -1981,7 +2035,7 @@ test.each([
     { type: "compaction", repeats: 6000, expected: "too_large" },
 ])(
     "budgets encrypted $type checkpoints without tokenizing ciphertext ($repeats)",
-    async ({ type, repeats, expected }) => {
+    ({ type, repeats, expected }) => {
         const checkpoint = { type, encrypted_content: "q7X9".repeat(repeats) };
         const request = buildRemoteCompactionV2Request({
             model: "gpt-6-sol",
@@ -1993,12 +2047,7 @@ test.each([
             fast: false,
             reasoning: { effort: "medium" },
         });
-        const result = await shrinkRemoteCompactionRequestForContextWindow(
-            request,
-            2000,
-            createTokenEstimateCache(),
-            { tokenizer: compactionTokenizer },
-        );
+        const result = shrinkRemoteCompactionRequestForContextWindow(request, 2000);
         assert.equal(result.kind, expected);
         assert.equal(result.rewrittenToolOutputs, 0);
         assert.equal(checkpoint.encrypted_content, "q7X9".repeat(repeats));
@@ -2362,7 +2411,7 @@ test("Responses Lite retains original-detail images by capped patch budget", asy
     assert.doesNotMatch(JSON.stringify(compactedWindow), /"detail"/);
 });
 
-test("Responses Lite preflight charges original images before detail projection", async () => {
+test("Responses Lite preflight charges original images before detail projection", () => {
     const input: ResponsesInputItem[] = [
         {
             role: "user",
@@ -2384,23 +2433,9 @@ test("Responses Lite preflight charges original images before detail projection"
         verbosity: "medium",
         fast: false,
     };
-    const tokenCache = createTokenEstimateCache();
-    const preflight = await rewriteRemoteCompactionToolOutputsForContextWindow(
-        input,
-        requestParts,
-        10_000,
-        tokenCache,
-        { tokenizer: compactionTokenizer },
-    );
     const request = buildRemoteCompactionV2Request({ ...requestParts, input });
-    const result = await shrinkRemoteCompactionRequestForContextWindow(
-        request,
-        10_000,
-        tokenCache,
-        { tokenizer: compactionTokenizer, preflight },
-    );
-
-    assert.ok(preflight.estimatedTokensAfter > 10_000);
+    const result = shrinkRemoteCompactionRequestForContextWindow(request, 10_000);
+    assert.ok(result.estimatedTokensAfter > 10_000);
     assert.equal(result.kind, "too_large");
 });
 
@@ -3157,6 +3192,70 @@ test("handles native replay fallback mismatch silently", async () => {
     );
 
     assert.deepEqual(warnings, []);
+});
+
+test("Astra replay keeps the provider tool prefix and removes the already compacted tail", async () => {
+    const modelId = "gpt-6.3-astra";
+
+    const tool = {
+        name: "read",
+        description: "Read",
+        parameters: { type: "object", properties: {} },
+    };
+    const checkpoint = {
+        ...nativeCompactionEntry({
+            id: "checkpoint",
+            firstKeptEntryId: "kept",
+            parentId: "kept",
+            model: modelId,
+        }),
+        systemMessage: { role: "system", content: "rules", timestamp: 0, toolsAdded: [tool] },
+    };
+
+    const branchEntries = [
+        messageEntry("start", null, userMessage("earlier work")),
+        messageEntry("kept", "start", userMessage("already summarized")),
+        checkpoint,
+        messageEntry("new", "checkpoint", userMessage("new work")),
+    ];
+
+    const ctx = makeCompactionContext({ modelId, branchEntries });
+    const prefix = {
+        type: "additional_tools",
+        role: "developer",
+        tools: [{ type: "function", ...tool, strict: null }],
+    };
+    const tail = { role: "user", content: [{ type: "input_text", text: "new work" }] };
+    const payload = {
+        model: modelId,
+        input: [
+            prefix,
+            { role: "developer", content: "rules" },
+            { role: "user", content: NATIVE_COMPACTION_SHIM_SUMMARY },
+            { role: "user", content: [{ type: "input_text", text: "already summarized" }] },
+            tail,
+        ],
+    };
+    const result = await rewriteProviderRequestWithNativeCompaction(
+        payload,
+        testDouble<ExtensionContext>({
+            ...ctx,
+            model: {
+                ...ctx.model,
+                compat: { supportsAdditionalTools: true, supportsMidConvoSystemMessages: true },
+            },
+        }),
+        DEFAULT_CODEX_CORE_CONFIG,
+        makeCompactionApi(),
+    );
+    const input = responseInput(result);
+    assert.deepEqual(input.slice(0, 3), [
+        prefix,
+        payload.input[1],
+        ...checkpoint.details.compactedWindow,
+    ]);
+    assert.match(worldStateText(input[3]), /<codex_core_world_state>/);
+    assert.deepEqual(input.slice(4), [tail]);
 });
 
 test("rewrites native compaction replay when new-session context is inserted", async () => {

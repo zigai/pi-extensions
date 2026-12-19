@@ -19,7 +19,6 @@ import {
     resolveCodexToolProvider,
     type CodexToolProvider,
 } from "../codex/auth.ts";
-import { fetchTextWithRetries } from "../codex/http-retry.ts";
 import { imageDetailMarker } from "../images/detail.ts";
 import {
     CodexHttpRequestFailed,
@@ -35,14 +34,12 @@ import {
 } from "../codex/failures.ts";
 import { defaultCodexRuntime, type CodexRuntime } from "../runtime.ts";
 import { imageContentToDataUrl, prepareCodexPromptImageContent } from "../images/codex-prompt.ts";
-import {
-    decodeGeneratedPng,
-    loadImageContent,
-    normalizeImageReferencePath,
-    saveGeneratedImage,
-} from "../images/file-artifacts.ts";
-import { recentImageContents } from "../images/recent-session.ts";
+import type { saveGeneratedImage } from "../images/file-artifacts.ts";
 import { imagegenGlowupRendering } from "./imagegen-glowup-rendering.ts";
+
+function stripLeadingAt(path: string): string {
+    return path.startsWith("@") ? path.slice(1) : path;
+}
 
 export const IMAGEGEN_TOOL_NAME = "imagegen";
 
@@ -201,6 +198,8 @@ export function createImagegenTool(options: ImagegenOptions) {
             );
             if (response.isErr()) throw codexFailureToError(response.error);
 
+            const { decodeGeneratedPng, saveGeneratedImage } =
+                await import("../images/file-artifacts.ts");
             const saveImage = options.saveImage ?? saveGeneratedImage;
             const savedImages: SavedImage[] = [];
             const saveErrors: string[] = [];
@@ -275,9 +274,7 @@ export const prepareImagegenArguments = ((args): ImagegenParams => {
     }
 
     if (input.referenced_image_paths) {
-        prepared.referenced_image_paths = input.referenced_image_paths.map(
-            normalizeImageReferencePath,
-        );
+        prepared.referenced_image_paths = input.referenced_image_paths.map(stripLeadingAt);
     }
 
     if (input.num_last_images_to_include !== undefined) {
@@ -331,6 +328,8 @@ async function resolveEditImages(
     if (paths.length > 5) throw new Error("imagegen supports at most 5 edit images.");
 
     if (paths.length > 0) {
+        const { loadImageContent } = await import("../images/file-artifacts.ts");
+
         return Promise.all(
             paths.map(async (path) => {
                 const image = await loadImageContent(path, ctx.cwd, {
@@ -348,6 +347,7 @@ async function resolveEditImages(
     if (count < 1 || count > 5)
         throw new Error("num_last_images_to_include must be between 1 and 5.");
 
+    const { recentImageContents } = await import("../images/recent-session.ts");
     const recent = await recentImageContents(ctx, count, options);
     if (recent.length !== count)
         throw new Error(`Requested ${count} recent image(s), but only found ${recent.length}.`);
@@ -403,6 +403,7 @@ async function requestImageGeneration(
     let responseText: string;
 
     try {
+        const { fetchTextWithRetries } = await import("../codex/http-retry.ts");
         const fetched = await fetchTextWithRetries(
             runtime,
             `${provider.value.baseUrl}/${path}`,

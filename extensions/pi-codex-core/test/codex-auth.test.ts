@@ -122,6 +122,7 @@ test("new OpenAI login does not authorize legacy Codex tools or native compactio
             "web_run",
             "imagegen",
             "view_image",
+            "get_context_remaining",
         ]);
         const provider = await resolveCodexToolProvider(ctx);
         assert.ok(provider.isErr());

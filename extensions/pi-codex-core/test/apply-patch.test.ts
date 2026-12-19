@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { convertResponsesTools } from "@earendil-works/pi-ai/api/openai-responses-shared";
+import { createGrammarToolInputProperties } from "@earendil-works/pi-ai/api/constrained-sampling";
 import {
     lstat,
     mkdir,
@@ -544,6 +547,21 @@ test("reports a failed write as uncertain even when no mutation was confirmed", 
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test("Pi exposes the pinned freeform patch grammar only on supporting transports", () => {
+    const tool = createApplyPatchTool();
+    const [custom] = convertResponsesTools([tool], { supportsOpenAIGrammarTools: true });
+    assert.ok(custom?.type === "custom" && custom.format?.type === "grammar");
+    assert.equal(custom.format.syntax, "lark");
+    assert.equal(
+        createHash("sha256").update(custom.format.definition).digest("hex"),
+        "d6367f4826ed608c424b0a308f3d6163527df63c22513d089b91863552f8bfeb",
+    );
+    assert.equal(createGrammarToolInputProperties([tool], true).get("apply_patch"), "patch");
+    const [json] = convertResponsesTools([tool], { supportsOpenAIGrammarTools: false });
+    assert.ok(json?.type === "function");
+    assert.deepEqual(json.parameters?.required, ["patch"]);
 });
 
 test("apply_patch tool executes patch argument and formats parser errors", async () => {

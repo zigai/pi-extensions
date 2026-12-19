@@ -28,16 +28,15 @@ import {
 } from "./provider-request-template.ts";
 import {
     buildCompactionInstructions,
-    buildCompactionTools,
     buildReasoning,
     buildRemoteCompactionV2Request,
     buildRemoteCompactionV2Window,
     createTokenEstimateCache,
     resolveCompactionTargetModel,
-    rewriteRemoteCompactionToolOutputsForContextWindow,
     shrinkRemoteCompactionRequestForContextWindow,
 } from "./request-budget.ts";
 import {
+    buildCompactionTools,
     buildRemoteCompactionPromptInput,
     JsonNumberDecoder,
     JsonStringDecoder,
@@ -168,41 +167,28 @@ export async function handleCodexNativeCompaction(
         reason: event.reason,
         startedAtMs: runtimeServices.clock.nowMs(),
     });
-    let promptInput = buildRemoteCompactionPromptInput(event, targetModel, latestNativeCompaction);
+    const promptInput = buildRemoteCompactionPromptInput(
+        event,
+        targetModel,
+        latestNativeCompaction,
+    );
     if (promptInput.input.length === 0) return undefined;
 
     const instructions = buildCompactionInstructions(
         requestTemplate?.instructions ?? ctx.getSystemPrompt(),
         event.customInstructions,
     );
-    const tools = requestTemplate ? requestTemplate.tools : buildCompactionTools(pi);
+    const tools = requestTemplate
+        ? requestTemplate.tools
+        : buildCompactionTools(pi, targetModel.compat, promptInput.declaredTools);
     const promptCacheKey = requestTemplate?.promptCacheKey ?? safePromptCacheKey(sessionId);
     const configuredReasoning = buildReasoning(config, compactionModel).reasoning;
     const reasoning =
         config.openai.compactionReasoning === "current" && requestTemplate?.reasoning
             ? requestTemplate.reasoning
             : configuredReasoning;
-    let tokenCache = createTokenEstimateCache();
-    const preflight = await rewriteRemoteCompactionToolOutputsForContextWindow(
-        promptInput.input,
-        {
-            sessionId,
-            model: compactionModel,
-            instructions,
-            promptCacheKey,
-            verbosity: config.openai.verbosity,
-            fast: config.openai.fast,
-            reasoning,
-            tools,
-            clientMetadata: transportMetadata.clientMetadata,
-            requestTemplate,
-        },
-        contextWindow,
-        tokenCache,
-        { tokenizer: options.tokenizer, signal: event.signal },
-    );
 
-    promptInput = { ...promptInput, input: preflight.input };
+    event.signal.throwIfAborted();
 
     const request = buildRemoteCompactionV2Request({
         sessionId,
@@ -217,21 +203,14 @@ export async function handleCodexNativeCompaction(
         clientMetadata: transportMetadata.clientMetadata,
         requestTemplate,
     });
-    const shrink = await shrinkRemoteCompactionRequestForContextWindow(
-        request,
-        contextWindow,
-        tokenCache,
-        { tokenizer: options.tokenizer, signal: event.signal, preflight },
-    );
+    const shrink = shrinkRemoteCompactionRequestForContextWindow(request, contextWindow);
     if (shrink.kind === "too_large") {
         notifyCompactionFallback(
             ctx,
-            `Codex remote compaction v2 skipped locally: estimated request size ${shrink.estimatedTokensAfter} tokens exceeds the usable-context budget of ${shrink.budgetTokens} tokens (95% of the ${contextWindow}-token model context window), even after tool-output trimming.`,
+            `Codex remote compaction v2 skipped locally: estimated request size ${shrink.estimatedTokensAfter} tokens exceeds the usable-context budget of ${shrink.budgetTokens} tokens (95% of the ${contextWindow}-token model context window), even after tool-output trimming`,
         );
         return undefined;
     }
-
-    tokenCache = createTokenEstimateCache();
 
     try {
         const headers = new Headers(runtime.value.headers);
@@ -266,7 +245,7 @@ export async function handleCodexNativeCompaction(
         const compactedWindow = await buildRemoteCompactionV2Window(
             shrink.promptInput,
             response.compactionOutput,
-            tokenCache,
+            createTokenEstimateCache(),
             {
                 tokenizer: options.tokenizer,
                 signal: event.signal,

@@ -1,3 +1,4 @@
+import { codexPromptAsset } from "../codex/models.ts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -16,30 +17,13 @@ import { defaultCodexRuntime, type Clock } from "../runtime.ts";
 const FALLBACK_CODEX_PROMPT_PATH = fileURLToPath(
     new URL("./codex-fallback-prompt.md", import.meta.url),
 );
-const GPT_5_5_CODEX_PROMPT_PATH = fileURLToPath(new URL("./codex-gpt-5.5.md", import.meta.url));
-const GPT_5_6_SOL_CODEX_PROMPT_PATH = fileURLToPath(
-    new URL("./codex-gpt-5.6-sol.md", import.meta.url),
-);
-const GPT_5_6_TERRA_LUNA_CODEX_PROMPT_PATH = fileURLToPath(
-    new URL("./codex-gpt-5.6-terra-luna.md", import.meta.url),
-);
+
 const GPT_5_5_FRIENDLY_PERSONALITY_PATH = fileURLToPath(
     new URL("./codex-gpt-5.5-personality-friendly.md", import.meta.url),
 );
 const GPT_5_5_PRAGMATIC_PERSONALITY_PATH = fileURLToPath(
     new URL("./codex-gpt-5.5-personality-pragmatic.md", import.meta.url),
 );
-
-const CODEX_PROMPT_PATHS_BY_MODEL = new Map<string, string>([
-    ["gpt-6.1-sol", fileURLToPath(new URL("./codex-gpt-6.1-sol.md", import.meta.url))],
-    ["gpt-6-astra", fileURLToPath(new URL("./codex-gpt-6-astra.md", import.meta.url))],
-    ["gpt-6-sol", fileURLToPath(new URL("./codex-gpt-6-sol.md", import.meta.url))],
-    ["gpt-6-luna", fileURLToPath(new URL("./codex-gpt-6-luna.md", import.meta.url))],
-    ["gpt-5.5", GPT_5_5_CODEX_PROMPT_PATH],
-    ["gpt-5.6-sol", GPT_5_6_SOL_CODEX_PROMPT_PATH],
-    ["gpt-5.6-terra", GPT_5_6_TERRA_LUNA_CODEX_PROMPT_PATH],
-    ["gpt-5.6-luna", GPT_5_6_TERRA_LUNA_CODEX_PROMPT_PATH],
-]);
 
 const cachedCodexPromptsByPath = new Map<string, string>();
 
@@ -109,11 +93,9 @@ function isGptPromptModel(modelId: string | undefined): boolean {
 }
 
 function readCodexPrompt(modelId: string | undefined): string {
-    const normalizedModelId = modelId?.trim().toLowerCase();
-    const promptPath =
-        (normalizedModelId ? CODEX_PROMPT_PATHS_BY_MODEL.get(normalizedModelId) : undefined) ??
-        FALLBACK_CODEX_PROMPT_PATH;
-    return readPromptFile(promptPath);
+    const asset = codexPromptAsset(modelId?.trim().toLowerCase() ?? "");
+    if (!asset) return readPromptFile(FALLBACK_CODEX_PROMPT_PATH);
+    return readPromptFile(fileURLToPath(new URL(asset, import.meta.url)));
 }
 
 function renderCodexPrompt(
@@ -226,12 +208,12 @@ function adaptCodexInteractionGuidance(prompt: string, tools: readonly string[])
           ? "Use `ask_user_question` with its declared schema to ask for missing information, preferences, constraints, or clarification. Ask only for information that cannot be inferred from available context. This tool waits for the user's response; do not assume asynchronous delivery. If an answer or approval is required, do not proceed with dependent work until it arrives. Elapsed time is not an answer or approval."
           : "Ask the user directly for missing information, preferences, constraints, or clarification only when it cannot be inferred from available context. If an answer or approval is required, do not proceed with dependent work until it arrives. Elapsed time is not an answer or approval.";
     const questionToolGuidance =
-        /^(?:When available, you can use the `functions\.request_user_input_async` tool|You can use the `functions\.send_user_message_async` or `functions\.request_user_input_async` tool)[^\n]+/m;
+        /^(?:When available, you can use the `functions\.request_user_input_async` tool|(?:For user-facing questions, you|You) can use the `functions\.(?:send_user_message_async|send_message_to_user_async)` or `functions\.request_user_input_async` tool)[^\n]+/m;
     if (questionGuidance) return adapted.replace(questionToolGuidance, questionGuidance);
 
     return adapted
         .replaceAll(
-            "`functions.send_user_message_async` or `functions.request_user_input_async`",
+            /`functions\.(?:send_user_message_async|send_message_to_user_async)` or `functions\.request_user_input_async`/gu,
             "`request_user_input_async`",
         )
         .replaceAll("functions.request_user_input_async", "request_user_input_async");

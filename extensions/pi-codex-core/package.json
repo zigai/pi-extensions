@@ -38,6 +38,7 @@
     "access": "public"
   },
   "scripts": {
+    "upstream": "node scripts/upstream.ts",
     "config:generate": "pi-extension-settings generate",
     "config:check": "pi-extension-settings check",
     "lint": "node ../../scripts/tracked-check.ts lint",

@@ -10,7 +10,7 @@ import {
     type CodexCoreConfig,
     writeCodexCoreConfig,
 } from "../config/config.ts";
-import { openCodexSettingsScreen, type CodexSettingsSaveResult } from "./screen.ts";
+import type { CodexSettingsSaveResult } from "./screen.ts";
 import { getCodexCommandContributions, getCodexSettingsTabs } from "./integration.ts";
 
 type CodexCommandOptions = {
@@ -71,6 +71,7 @@ async function openCodexMenu(
         return;
     }
 
+    const { openCodexSettingsScreen } = await import("./screen.ts");
     const initialSettings = { initialConfig: options.getConfig(), additionalTabs };
     const onChange = (config: CodexCoreConfig) => saveAndApply(config, ctx, options);
     await openCodexSettingsScreen(
