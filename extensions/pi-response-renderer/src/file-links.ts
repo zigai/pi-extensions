@@ -6,7 +6,8 @@ import { Marked, type Token, type Tokens } from "@earendil-works/pi-tui";
 
 const markdown = new Marked();
 const PATH =
-    /(?<![\p{L}\p{N}_.~/:@-])(?:~\/|\.{1,2}\/|\/)?[\p{L}\p{N}_.@+-]+(?:\/[\p{L}\p{N}_.@+-]+)*(?::\d+(?::\d+)?)?(?![\p{L}\p{N}_/@-])/gu;
+    /(?<![\p{L}\p{N}_.~/:\\@-])(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|\/)?[\p{L}\p{N}_.@+-]+(?:[\\/][\p{L}\p{N}_.@+-]+)*(?::\d+(?::\d+)?)?(?![\p{L}\p{N}_/\\@-])/gu;
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
 const CACHE_TTL_MS = 2_000;
 const MAX_EXISTS_CACHE_ENTRIES = 512;
 const MAX_RESULT_CACHE_ENTRIES = 64;
@@ -67,7 +68,7 @@ function isToken<T extends InlineOrBlock["type"]>(
 }
 
 export function linkFiles(source: string): string {
-    if (!source.includes("/") && !source.includes(".")) return source;
+    if (!source.includes("/") && !source.includes("\\") && !source.includes(".")) return source;
 
     const now = Date.now();
     const cwd = process.cwd();
@@ -82,12 +83,14 @@ export function linkFiles(source: string): string {
 
     function target(value: string): string | undefined {
         const path = value.replace(/:\d+(?::\d+)?$/u, "");
-        if (!path.includes("/") && !/\.[\p{L}\p{N}]+$/u.test(path)) return undefined;
-        if (/^(?:\/\/|[a-z][\w+.-]*:)|\p{Cc}/iu.test(path)) return undefined;
+        const hasSeparator = path.includes("/") || path.includes("\\");
+        if (!hasSeparator && !/\.[\p{L}\p{N}]+$/u.test(path)) return undefined;
+        if (!WINDOWS_DRIVE_PATH.test(path) && /^(?:\/\/|[a-z][\w+.-]*:)|\p{Cc}/iu.test(path))
+            return undefined;
         if (targets.has(path)) return targets.get(path);
 
         let absolute: string;
-        if (path.startsWith("~/")) {
+        if (path.startsWith("~/") || path.startsWith("~\\")) {
             cachedHomedir ??= homedir();
             absolute = resolve(cachedHomedir, path.slice(2));
         } else {
