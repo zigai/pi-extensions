@@ -59,7 +59,6 @@ try {
                 "--legacy-peer-deps",
                 "--omit=dev",
                 "--package-lock=false",
-                "--prefer-offline",
             ],
             {
                 cwd: root,

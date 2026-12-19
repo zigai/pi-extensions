@@ -32,16 +32,40 @@ function check(files: readonly string[]): void {
     if (files.length === 0) return;
 
     let executable = path.join(root, "node_modules", ".bin", "oxlint");
-    const args = ["-c", path.join(root, "oxlint.config.ts"), ...files];
-    if (task === "lint:fix") args.push("--fix");
-
     if (process.platform === "win32") executable += ".cmd";
 
-    execFileSync(executable, [...args, ...process.argv.slice(3)], {
-        cwd: root,
-        stdio: "inherit",
-        shell: process.platform === "win32",
-    });
+    const extra = process.argv.slice(3);
+    const baseArgs = ["-c", path.join(root, "oxlint.config.ts")];
+    if (task === "lint:fix") baseArgs.push("--fix");
+
+    const batches: string[][] = [];
+    let current: string[] = [];
+    let currentLength = 0;
+    const maxBatchLength = 4000;
+    for (const file of files) {
+        if (
+            process.platform === "win32" &&
+            current.length > 0 &&
+            currentLength + file.length + 1 > maxBatchLength
+        ) {
+            batches.push(current);
+            current = [];
+            currentLength = 0;
+        }
+
+        current.push(file);
+        currentLength += file.length + 1;
+    }
+
+    if (current.length > 0) batches.push(current);
+
+    for (const batch of batches) {
+        execFileSync(executable, [...baseArgs, ...batch, ...extra], {
+            cwd: root,
+            stdio: "inherit",
+            shell: process.platform === "win32",
+        });
+    }
 }
 
 const inventory = loadWorkspacePackages(root, false);

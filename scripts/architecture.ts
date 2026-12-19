@@ -147,7 +147,7 @@ function checkSettingsClosure(
             if (!dependency.runtime) continue;
 
             const specifier = dependency.specifier;
-            const context = `settings authoring (${chain.map((entry) => path.relative(workspace.directory, entry)).join(" -> ")})`;
+            const context = `settings authoring (${chain.map((entry) => path.relative(workspace.directory, entry).replaceAll("\\", "/")).join(" -> ")})`;
             if (specifier === undefined) {
                 report(file, dependency, `Unverifiable dynamic runtime import in ${context}`);
             } else if (isLocalImport(specifier)) {

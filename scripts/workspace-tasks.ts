@@ -110,7 +110,7 @@ export function runWorkspaceTask(root: string, task: string, args: readonly stri
     }
 
     const isolated = inventory.packages.filter((workspace) =>
-        isolatedDirectories.has(path.relative(root, workspace.directory)),
+        isolatedDirectories.has(path.relative(root, workspace.directory).replaceAll("\\", "/")),
     );
     if (task === "check:code:workspaces") {
         for (const workspace of isolated)

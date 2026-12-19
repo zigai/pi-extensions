@@ -127,7 +127,13 @@ test("makes built workspace executables available after a clean install", () => 
         }),
     );
 
-    execFileSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: root });
+    let npm = "npm";
+    if (process.platform === "win32") npm = "npm.cmd";
+
+    execFileSync(npm, ["ci", "--no-audit", "--no-fund"], {
+        cwd: root,
+        shell: process.platform === "win32",
+    });
 
     runWorkspaceTask(root, "build");
     runWorkspaceTask(root, "check:code:workspaces");
