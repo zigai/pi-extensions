@@ -27,7 +27,6 @@ import {
     slashCommandMatch,
     type EditorTypedCommandInvocation,
 } from "./editor-invocation.ts";
-import { notifyDetailedHelp } from "./help.ts";
 import { resolveTypedCommandFormTitle } from "./form-title.ts";
 import { resolveGhostText, withGhostText } from "./ghost-text.ts";
 import { setCommandDescriptionWidget, setHelperWidget, WIDGET_KEY } from "./helper.ts";
@@ -36,11 +35,6 @@ import {
     registerSubmittedInvalidCommandHandler,
     stageExpandedFormArguments,
 } from "./session-state.ts";
-import {
-    loadTypedCommandPresets,
-    recordTypedCommandRecentValues,
-    saveTypedCommandPreset,
-} from "./presets.ts";
 import {
     resolvePiTypedCommandsConfigSnapshot,
     resolveTypedCommandUxOptions,
@@ -144,6 +138,12 @@ async function openEditorCommandForm(
 
     let parsed = parseTypedCommandArgs(selectedCommand, selectedRawArgs);
     if (selectedCommand.formPresets === true) {
+        const { loadTypedCommandPresets } = await import("./presets.ts");
+
+        if (!isCurrent()) {
+            return;
+        }
+
         const collection = loadTypedCommandPresets(ctx, selectedCommand);
         if (collection === undefined) {
             ctx.ui.notify("Typed command presets could not be read.", "warning");
@@ -217,6 +217,7 @@ async function openEditorCommandForm(
     }
 
     if (parsed.mode === "help") {
+        const { notifyDetailedHelp } = await import("./help.ts");
         if (isCurrent()) notifyDetailedHelp(ctx, selectedCommand, options.appearance);
         return;
     }
@@ -236,6 +237,13 @@ async function openEditorCommandForm(
     }
 
     if (selectedCommand.formPresets === true) {
+        const { recordTypedCommandRecentValues, saveTypedCommandPreset } =
+            await import("./presets.ts");
+
+        if (!isCurrent()) {
+            return;
+        }
+
         if (!recordTypedCommandRecentValues(ctx, selectedCommand, args)) {
             ctx.ui.notify("Typed command recent values could not be saved.", "warning");
         }
@@ -349,12 +357,18 @@ export class TypedCommandUxSession {
     private editorUxInstallation: EditorUxInstallation | undefined;
     private configSnapshot: ResolvedPiTypedCommandsConfigSnapshot | undefined;
     private options: ResolvedTypedCommandUxOptions;
+    private readonly pi: ExtensionAPI;
+    private configuredOptions: TypedCommandUxOptions;
+    private readonly registry: TypedCommandRegistry;
 
     constructor(
-        private readonly pi: ExtensionAPI,
-        private configuredOptions: TypedCommandUxOptions,
-        private readonly registry: TypedCommandRegistry,
+        pi: ExtensionAPI,
+        configuredOptions: TypedCommandUxOptions,
+        registry: TypedCommandRegistry,
     ) {
+        this.pi = pi;
+        this.configuredOptions = configuredOptions;
+        this.registry = registry;
         this.options = resolveTypedCommandUxOptions(configuredOptions);
     }
 

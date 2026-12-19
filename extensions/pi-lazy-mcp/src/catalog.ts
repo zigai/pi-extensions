@@ -27,13 +27,19 @@ export const catalogSchema = Type.Object({
 export type Catalog = StaticDecode<typeof catalogSchema>;
 export type CatalogTool = Catalog["tools"][number];
 
-const compiledToolSchema = Compile(toolSchema);
-const toolFieldValidators = new Map(
-    Object.entries(toolSchema.properties).map(([field, schema]) => [field, Compile(schema)]),
-);
-const catalogsFileValidator = Compile(Type.Record(Type.String(), parsedJsonValueSchema));
-const compiledCatalogSchema = Compile(catalogSchema);
+const catalogsFileSchema = Type.Record(Type.String(), parsedJsonValueSchema);
+let compiledToolSchema: ReturnType<typeof Compile<typeof toolSchema>> | undefined;
+let toolFieldValidators: Map<string, ReturnType<typeof Compile>> | undefined;
+let catalogsFileValidator: ReturnType<typeof Compile<typeof catalogsFileSchema>> | undefined;
+let compiledCatalogSchema: ReturnType<typeof Compile<typeof catalogSchema>> | undefined;
 const CATALOGS_FILE = "lazy-mcp-catalogs.json";
+
+function getToolFieldValidators(): Map<string, ReturnType<typeof Compile>> {
+    toolFieldValidators ??= new Map(
+        Object.entries(toolSchema.properties).map(([field, schema]) => [field, Compile(schema)]),
+    );
+    return toolFieldValidators;
+}
 
 export function catalogsPath(agentDir: string): string {
     return join(agentDir, CATALOGS_FILE);
@@ -53,11 +59,14 @@ function hasUniqueNames(tools: readonly CatalogTool[]): boolean {
 }
 
 function toCatalogTool(tool: Tool): CatalogTool {
+    const validators = getToolFieldValidators();
     const kept = Object.entries(tool).filter(([field, value]) => {
-        const validator = toolFieldValidators.get(field);
+        const validator = validators.get(field);
         return validator?.Check(value) === true;
     });
     const parsed = Object.fromEntries(kept);
+
+    compiledToolSchema ??= Compile(toolSchema);
     if (!compiledToolSchema.Check(parsed))
         throw new Error(`MCP tool "${tool.name}" has an invalid definition`);
 
@@ -75,6 +84,7 @@ export function toCatalog(instructions: string | undefined, tools: readonly Tool
 }
 
 function isCatalog(value: JsonValue): value is Catalog {
+    compiledCatalogSchema ??= Compile(catalogSchema);
     return compiledCatalogSchema.Check(value) && hasUniqueNames(value.tools);
 }
 
@@ -86,6 +96,7 @@ function readCatalogEntries(path: string): Map<string, JsonValue> {
         return new Map();
     }
 
+    catalogsFileValidator ??= Compile(catalogsFileSchema);
     if (!catalogsFileValidator.Check(parsed)) return new Map();
 
     return new Map(Object.entries(parsed));

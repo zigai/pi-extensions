@@ -1,7 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import lockfile from "proper-lockfile";
 import type { TObject, TSchema } from "typebox";
 
 import type { ExtensionSettingsDefinition, ExtensionSettingsLayer } from "./definition.ts";
@@ -209,6 +208,7 @@ async function withInterprocessLocks<Result>(
 
     await persistently(async () => mkdir(dirname(path), { recursive: true }));
 
+    const { default: lockfile } = await import("proper-lockfile");
     const release = await persistently(async () =>
         lockfile.lock(path, {
             realpath: false,

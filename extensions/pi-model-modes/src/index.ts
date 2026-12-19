@@ -19,17 +19,17 @@ import {
 import { isShortcutId } from "./shortcut-id.ts";
 import { ThinkingStatusPatchSession } from "./status-patch-session.ts";
 
-const modeSelectionQuery = Compile(
-    Type.Object(
-        {
-            version: Type.Literal(1),
-            sessionId: Type.String(),
-            mode: Type.String(),
-            accept: Type.Function([Type.Unknown()], Type.Void()),
-        },
-        { additionalProperties: false },
-    ),
+const modeSelectionQuerySchema = Type.Object(
+    {
+        version: Type.Literal(1),
+        sessionId: Type.String(),
+        mode: Type.String(),
+        accept: Type.Function([Type.Unknown()], Type.Void()),
+    },
+    { additionalProperties: false },
 );
+
+let modeSelectionQuery: ReturnType<typeof Compile<typeof modeSelectionQuerySchema>> | undefined;
 
 export default function (pi: ExtensionAPI) {
     let sessionGeneration = 0;
@@ -71,7 +71,10 @@ export default function (pi: ExtensionAPI) {
         if (currentContext !== undefined) publishMode(controller.currentMode);
     });
     const unsubscribeSelection = pi.events.on("pi-model-modes:select", (value) => {
-        if (currentContext === undefined || !modeSelectionQuery.Check(value)) return;
+        if (currentContext === undefined) return;
+
+        modeSelectionQuery ??= Compile(modeSelectionQuerySchema);
+        if (!modeSelectionQuery.Check(value)) return;
 
         const request = modeSelectionQuery.Parse(value);
         if (request.sessionId !== currentContext.sessionManager.getSessionId()) return;

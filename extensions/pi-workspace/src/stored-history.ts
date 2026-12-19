@@ -79,18 +79,22 @@ export class StoredHistory {
 
     constructor(session: ExtensionContext["sessionManager"]) {
         const branch = new Set(session.getBranch().map((entry) => entry.id));
-        for (const entry of session.getEntries()) {
-            const text = JSON.stringify(entry, null, 2);
-
-            this.entries.set(entry.id, {
-                entry: {
-                    id: entry.id,
-                    timestamp: entry.timestamp,
-                    kind: entry.type,
-                    text,
-                    onCurrentBranch: branch.has(entry.id),
+        for (const rawEntry of session.getEntries()) {
+            let formattedText: string | undefined;
+            const entry: StoredEntry = {
+                id: rawEntry.id,
+                timestamp: rawEntry.timestamp,
+                kind: rawEntry.type,
+                onCurrentBranch: branch.has(rawEntry.id),
+                get text(): string {
+                    formattedText ??= JSON.stringify(rawEntry, null, 2);
+                    return formattedText;
                 },
-                searchable: storedContent(entry).toLowerCase(),
+            };
+
+            this.entries.set(rawEntry.id, {
+                entry,
+                searchable: storedContent(rawEntry).toLowerCase(),
             });
         }
     }

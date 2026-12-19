@@ -6,11 +6,17 @@ interface IndexedPrompt {
     position: number;
 }
 
+function compareDescending(left: string, right: string): number {
+    if (right > left) return 1;
+    if (right < left) return -1;
+    return 0;
+}
+
 function newestFirst(a: Occurrence, b: Occurrence): number {
     return (
-        b.timestamp.localeCompare(a.timestamp) ||
-        b.session.localeCompare(a.session) ||
-        b.entry.localeCompare(a.entry)
+        compareDescending(a.timestamp, b.timestamp) ||
+        compareDescending(a.session, b.session) ||
+        compareDescending(a.entry, b.entry)
     );
 }
 

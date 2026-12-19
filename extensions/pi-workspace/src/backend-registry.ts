@@ -4,11 +4,13 @@ export class BackendRegistry<Backend> {
     private readonly entries = new Map<string, { backend: Backend }[]>();
     private readonly listeners = new Set<() => void>();
     private selected: string;
+    private readonly defaults: ReadonlyMap<string, Backend>;
+    private readonly initial: string;
 
-    constructor(
-        private readonly defaults: ReadonlyMap<string, Backend>,
-        private readonly initial: string,
-    ) {
+    constructor(defaults: ReadonlyMap<string, Backend>, initial: string) {
+        this.defaults = defaults;
+        this.initial = initial;
+
         if (!defaults.has(initial)) throw new Error("Initial backend is unavailable");
 
         this.selected = initial;

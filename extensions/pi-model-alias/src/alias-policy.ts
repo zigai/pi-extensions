@@ -26,7 +26,11 @@ export class AliasPolicy {
         settings: ModelAliasSettings;
     };
 
-    constructor(private readonly source: { loadSettings(): LoadedModelAliasSettings }) {}
+    private readonly source: { loadSettings(): LoadedModelAliasSettings };
+
+    constructor(source: { loadSettings(): LoadedModelAliasSettings }) {
+        this.source = source;
+    }
 
     load(
         nativeModels: () => readonly ModelLike[],

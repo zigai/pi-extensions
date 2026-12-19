@@ -117,8 +117,11 @@ type ViewportMount = {
 };
 
 class WorkingIndicator extends Text {
-    constructor(private readonly ctx: ExtensionContext) {
+    private readonly ctx: ExtensionContext;
+
+    constructor(ctx: ExtensionContext) {
         super("", 0, 0);
+        this.ctx = ctx;
     }
 
     override render(width: number): readonly string[] {
@@ -158,11 +161,12 @@ export class Workspace {
     private fullHistoryDepth = 0;
     private disposed = false;
     private readonly prototype = getHostPrototype();
+    private readonly ctx: ExtensionContext;
+    private settings: WorkspaceSettings;
 
-    constructor(
-        private readonly ctx: ExtensionContext,
-        private settings: WorkspaceSettings,
-    ) {
+    constructor(ctx: ExtensionContext, settings: WorkspaceSettings) {
+        this.ctx = ctx;
+        this.settings = settings;
         Workspace.assertAvailable();
 
         try {

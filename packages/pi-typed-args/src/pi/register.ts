@@ -28,7 +28,6 @@ import type {
     TypedCommandHandle,
     TypedSubcommandDefinitions,
 } from "./command-types.ts";
-import { recordTypedCommandRecentValues } from "./presets.ts";
 
 export function notifyIssues(ctx: ExtensionContext, messages: string[]): void {
     if (messages.length === 0) {
@@ -162,11 +161,11 @@ async function resolveCommandArguments<TDefinitions extends ArgumentDefinitions>
             return undefined;
         }
 
-        if (
-            selectedCommand.formPresets === true &&
-            !recordTypedCommandRecentValues(ctx, selectedCommand, collected)
-        ) {
-            ctx.ui.notify("Typed command recent values could not be saved.", "warning");
+        if (selectedCommand.formPresets === true) {
+            const { recordTypedCommandRecentValues } = await import("./presets.ts");
+            if (!recordTypedCommandRecentValues(ctx, selectedCommand, collected)) {
+                ctx.ui.notify("Typed command recent values could not be saved.", "warning");
+            }
         }
 
         return { command: selectedCommand, args: collected };

@@ -155,7 +155,7 @@ export function loadSettings<const Schema extends TObject>(
                   definition.id,
               );
 
-    const { layerSchema, layerSchemaText } = definitionSchemas(definition);
+    const { layerSchema, layerSchemaText, allowsDirectMerge } = definitionSchemas(definition);
     const sourceSchema = bundledSchemaContent(options.bundledSchema);
     let schemaStatus: LoadedSettings<Schema>["schemaStatus"] = "unavailable";
     let scaffoldedGlobalConfig = false;
@@ -216,6 +216,7 @@ export function loadSettings<const Schema extends TObject>(
         globalLayer,
         globalPaths.configPath,
         "global",
+        allowsDirectMerge,
     );
     if (globalApplied.diagnostic !== undefined) diagnostics.push(globalApplied.diagnostic);
 
@@ -238,6 +239,7 @@ export function loadSettings<const Schema extends TObject>(
             projectLayer,
             projectPaths.configPath,
             "project",
+            allowsDirectMerge,
         );
         if (projectApplied.diagnostic !== undefined) diagnostics.push(projectApplied.diagnostic);
 

@@ -130,13 +130,22 @@ export class TogglesPanel implements Component, Focusable {
         | { readonly category: PanelCategory; readonly query: string; readonly items: PanelItem[] }
         | undefined;
 
+    private readonly scope: string;
+    private readonly styles: TogglesPanelStyles;
+    private readonly onChange: (id: string, value: string) => void;
+    private readonly onCancel: () => void;
+
     constructor(
         items: readonly PanelItem[],
-        private readonly scope: string,
-        private readonly styles: TogglesPanelStyles,
-        private readonly onChange: (id: string, value: string) => void,
-        private readonly onCancel: () => void,
+        scope: string,
+        styles: TogglesPanelStyles,
+        onChange: (id: string, value: string) => void,
+        onCancel: () => void,
     ) {
+        this.scope = scope;
+        this.styles = styles;
+        this.onChange = onChange;
+        this.onCancel = onCancel;
         this.itemsByCategory = new Map(
             tabs.map(({ category }) => [
                 category,

@@ -218,10 +218,12 @@ export class TogglesService {
     #modeContextInitialized = false;
     #promptStarted = false;
 
-    constructor(
-        private readonly pi: ExtensionAPI,
-        private readonly ctx: ExtensionContext,
-    ) {
+    private readonly pi: ExtensionAPI;
+    private readonly ctx: ExtensionContext;
+
+    constructor(pi: ExtensionAPI, ctx: ExtensionContext) {
+        this.pi = pi;
+        this.ctx = ctx;
         this.#settingsStore = new SettingsStore(ctx);
         const restored = restoreSessionPolicy(ctx);
         this.#sessionPolicy = restored.policy;

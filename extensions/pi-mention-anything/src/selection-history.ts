@@ -37,11 +37,13 @@ function isNodeErrorWithCode(cause: unknown): cause is Error & { readonly code: 
 
 function parseHistory(text: string): Map<string, Selection> {
     const parsed: unknown = JSON.parse(text);
-    if (!Value.Check(selectionHistorySchema, parsed)) {
+    let history: SelectionHistoryFile;
+    try {
+        history = Value.Parse(selectionHistorySchema, parsed);
+    } catch {
         throw new Error("selection history has an invalid structure");
     }
 
-    const history = Value.Parse(selectionHistorySchema, parsed);
     return new Map(Object.entries(history.selections));
 }
 

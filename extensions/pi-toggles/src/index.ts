@@ -17,7 +17,6 @@ import {
     SET_ACTIVATION_PROPOSAL_EVENT,
 } from "./activation-coordination.ts";
 import { parseClearContext, parseRegisterContextKey, parseSetContext } from "./context-facts.ts";
-import { handleTogglesCommand } from "./toggles-command.ts";
 import { GOAL_POLICY_EVENT, parseGoalPolicy } from "./goal-policy.ts";
 import { TogglesService } from "./toggles-service.ts";
 
@@ -25,29 +24,29 @@ const CONTEXT_REGISTER_EVENT = "pi-toggles:register-context-key";
 const CONTEXT_SET_EVENT = "pi-toggles:set-context";
 const CONTEXT_CLEAR_EVENT = "pi-toggles:clear-context";
 const CONTEXT_READY_EVENT = "pi-toggles:context-ready";
-const modelRoleQuery = Compile(
-    Type.Object(
-        {
-            version: Type.Literal(1),
-            role: Type.String(),
-            accept: Type.Function([Type.Unknown()], Type.Void()),
-        },
-        { additionalProperties: false },
-    ),
+const modelRoleQuerySchema = Type.Object(
+    {
+        version: Type.Literal(1),
+        role: Type.String(),
+        accept: Type.Function([Type.Unknown()], Type.Void()),
+    },
+    { additionalProperties: false },
 );
-const promptQuery = Compile(
-    Type.Object(
-        {
-            version: Type.Literal(1),
-            getPrompt: Type.Function([], Type.Unknown()),
-            prompt: Type.Optional(Type.String()),
-            options: Type.Object({}, { additionalProperties: true }),
-            accept: Type.Function([Type.Unknown()], Type.Void()),
-        },
-        { additionalProperties: false },
-    ),
+const promptQuerySchema = Type.Object(
+    {
+        version: Type.Literal(1),
+        getPrompt: Type.Function([], Type.Unknown()),
+        prompt: Type.Optional(Type.String()),
+        options: Type.Object({}, { additionalProperties: true }),
+        accept: Type.Function([Type.Unknown()], Type.Void()),
+    },
+    { additionalProperties: false },
 );
-const promptValue = Compile(Type.String());
+const promptValueSchema = Type.String();
+
+let modelRoleQuery: ReturnType<typeof Compile<typeof modelRoleQuerySchema>> | undefined;
+let promptQuery: ReturnType<typeof Compile<typeof promptQuerySchema>> | undefined;
+let promptValue: ReturnType<typeof Compile<typeof promptValueSchema>> | undefined;
 const searchParameters = obj({
     query: str({
         minLength: 1,
@@ -83,22 +82,22 @@ export default function extension(pi: ExtensionAPI): void | Promise<void> {
 
     eventUnsubscribers.push(
         pi.events.on("pi-toggles:model-role", (value) => {
-            if (service === undefined || !modelRoleQuery.Check(value)) return;
+            if (service === undefined) return;
+            modelRoleQuery ??= Compile(modelRoleQuerySchema);
+            if (!modelRoleQuery.Check(value)) return;
             const request = modelRoleQuery.Parse(value);
             request.accept(service.getModelRole(request.role));
         }),
         pi.events.on("pi-toggles:prompt-composer", (value) => {
-            if (
-                service === undefined ||
-                !service.activationCoordinationEnabled ||
-                !promptQuery.Check(value)
-            )
-                return;
+            if (service === undefined || !service.activationCoordinationEnabled) return;
+            promptQuery ??= Compile(promptQuerySchema);
+            if (!promptQuery.Check(value)) return;
             const request = promptQuery.Parse(value);
             const current = service;
             request.accept({
                 prepare: async () => {
                     await current.preparePrompt(request.prompt, request.options);
+                    promptValue ??= Compile(promptValueSchema);
                     const basePrompt = promptValue.Parse(request.getPrompt());
                     return current.promptComposer(basePrompt, request.options);
                 },
@@ -171,6 +170,7 @@ export default function extension(pi: ExtensionAPI): void | Promise<void> {
                 return;
             }
             await service.refresh();
+            const { handleTogglesCommand } = await import("./toggles-command.ts");
             await handleTogglesCommand(args, ctx, service);
         },
     });

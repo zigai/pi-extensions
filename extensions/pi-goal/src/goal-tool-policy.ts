@@ -76,6 +76,17 @@ function setsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
   return left.size === right.size && [...left].every((name) => right.has(name));
 }
 
+const goalEnvelopeSchema = Type.Object(
+  { version: Type.Literal(1), sessionId: Type.String() },
+  { additionalProperties: false },
+);
+let goalEnvelopeValidator: ReturnType<typeof Compile<typeof goalEnvelopeSchema>> | undefined;
+
+function getGoalEnvelopeValidator() {
+  goalEnvelopeValidator ??= Compile(goalEnvelopeSchema);
+  return goalEnvelopeValidator;
+}
+
 export function createGoalToolPolicyController(
   host: ToolPolicyHost,
   events?: EventBus,
@@ -88,13 +99,6 @@ export function createGoalToolPolicyController(
   let declarationPublished = false;
   let publishedStatus: ThreadGoal["status"] | "absent" | undefined;
   let publishedTools: readonly string[] | undefined;
-
-  const envelope = Compile(
-    Type.Object(
-      { version: Type.Literal(1), sessionId: Type.String() },
-      { additionalProperties: false },
-    ),
-  );
 
   // Declarations belong to a session/ready handshake, not to every tool call.
   // Cache only our small protocol payload, never a runtime catalog snapshot.
@@ -252,12 +256,14 @@ export function createGoalToolPolicyController(
 
   const unsubscribers = [
     events?.on("pi-toggles:context-ready", (value) => {
+      const envelope = getGoalEnvelopeValidator();
       if (!envelope.Check(value)) return;
 
       const ready = envelope.Parse(value);
       if (ready.sessionId === sessionId) publish(true);
     }),
     events?.on("pi-goal:tool-policy-accepted", (value) => {
+      const envelope = getGoalEnvelopeValidator();
       if (!envelope.Check(value)) return;
 
       const accepted = envelope.Parse(value);
@@ -267,6 +273,7 @@ export function createGoalToolPolicyController(
       delegated = true;
     }),
     events?.on("pi-goal:tool-policy-released", (value) => {
+      const envelope = getGoalEnvelopeValidator();
       if (!envelope.Check(value)) return;
 
       const released = envelope.Parse(value);

@@ -53,8 +53,11 @@ const assistantEventSchema = Type.Object({
     message: Type.Object({ role: Type.Literal("assistant") }),
 });
 
-// Host events arrive for every stream delta; a compiled check rejects them at the type field.
-const assistantEvents = Compile(assistantEventSchema);
+// Host events arrive for every stream delta; compile lazily on first use.
+let assistantEvents: ReturnType<typeof Compile<typeof assistantEventSchema>> | undefined;
+let componentCheck: ReturnType<typeof Compile<typeof componentSchema>> | undefined;
+let hostCheck: ReturnType<typeof Compile<typeof hostSchema>> | undefined;
+let messageCheck: ReturnType<typeof Compile<typeof messageSchema>> | undefined;
 
 const detailSchema = Type.Object({
     model: Type.Optional(Type.String()),
@@ -69,13 +72,15 @@ const detailSchema = Type.Object({
         }),
     ),
 });
+let detailCheck: ReturnType<typeof Compile<typeof detailSchema>> | undefined;
 
 type MessageDetails = StaticDecode<typeof detailSchema>;
 type ChatMessage = StaticDecode<typeof messageSchema>;
 type AssistantEventMessage = StaticDecode<typeof assistantEventSchema>["message"];
 
 function messageDetails(message: ChatMessage | AssistantEventMessage): MessageDetails | undefined {
-    if (Value.Check(detailSchema, message)) return message;
+    detailCheck ??= Compile(detailSchema);
+    if (detailCheck.Check(message)) return message;
     return undefined;
 }
 
@@ -96,7 +101,8 @@ function formatDuration(milliseconds: number): string {
 type Host = StaticDecode<typeof hostSchema> & { chatContainer: { children: unknown[] } };
 
 function isHost(value: unknown): value is Host {
-    return Value.Check(hostSchema, value) && Array.isArray(value.chatContainer.children);
+    hostCheck ??= Compile(hostSchema);
+    return hostCheck.Check(value) && Array.isArray(value.chatContainer.children);
 }
 
 type Component = StaticDecode<typeof componentSchema>;
@@ -141,11 +147,10 @@ export class Timestamps {
     private readonly placement: MessageTimestampsSettings["assistantPlacement"];
     private disposed = false;
     private warned = false;
+    private readonly ctx: TimestampsContext;
 
-    constructor(
-        private readonly ctx: TimestampsContext,
-        settings: MessageTimestampsSettings,
-    ) {
+    constructor(ctx: TimestampsContext, settings: MessageTimestampsSettings) {
+        this.ctx = ctx;
         this.format = settings.format;
         this.placement = settings.assistantPlacement;
 
@@ -183,22 +188,23 @@ export class Timestamps {
                             else warnHost();
 
                             const count = host?.chatContainer.children.length;
+
                             previous.call(this, message, options);
 
-                            if (
-                                !host ||
-                                count === undefined ||
-                                !Value.Check(messageSchema, message)
-                            )
+                            messageCheck ??= Compile(messageSchema);
+                            if (!host || count === undefined || !messageCheck.Check(message))
                                 return;
 
-                            const added = host.chatContainer.children.slice(count);
-                            const row = added.at(-1);
+                            const children = host.chatContainer.children;
+                            if (children.length <= count) return;
+
+                            const row = children.at(-1);
                             if (row === undefined) return;
 
                             const timestamp = timestampFor(message);
                             if (timestamp !== undefined) {
-                                if (Value.Check(componentSchema, row))
+                                componentCheck ??= Compile(componentSchema);
+                                if (componentCheck.Check(row))
                                     attach(row, timestamp, message.role, messageDetails(message));
                                 else warnHost();
                             }
@@ -211,6 +217,7 @@ export class Timestamps {
                     "handleEvent",
                     (previous) =>
                         async function (event) {
+                            assistantEvents ??= Compile(assistantEventSchema);
                             if (!assistantEvents.Check(event)) {
                                 await previous.call(this, event);
                                 return;
@@ -240,12 +247,14 @@ export class Timestamps {
                             if (event.type === "message_start") {
                                 const started = host.streamingComponent;
                                 if (started !== undefined) {
-                                    if (Value.Check(componentSchema, started))
+                                    componentCheck ??= Compile(componentSchema);
+                                    if (componentCheck.Check(started))
                                         attach(started, undefined, "assistant");
                                     else warnHost();
                                 }
                             } else if (streaming !== undefined) {
-                                if (Value.Check(componentSchema, streaming))
+                                componentCheck ??= Compile(componentSchema);
+                                if (componentCheck.Check(streaming))
                                     complete(host, streaming, event.message, completed);
                                 else warnHost();
                             }

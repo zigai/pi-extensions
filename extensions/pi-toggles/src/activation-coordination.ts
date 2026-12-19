@@ -54,9 +54,13 @@ const activationProposalOwnerSchema = Type.Object(
     { additionalProperties: false },
 );
 
-const activationReadyValidator = Compile(activationReadySchema);
-const activationProposalValidator = Compile(activationProposalSchema);
-const activationProposalOwnerValidator = Compile(activationProposalOwnerSchema);
+let activationReadyValidator: ReturnType<typeof Compile<typeof activationReadySchema>> | undefined;
+let activationProposalValidator:
+    | ReturnType<typeof Compile<typeof activationProposalSchema>>
+    | undefined;
+let activationProposalOwnerValidator:
+    | ReturnType<typeof Compile<typeof activationProposalOwnerSchema>>
+    | undefined;
 
 export type ActivationReady = Static<typeof activationReadySchema>;
 export type ExtensionActivationProposal = Static<typeof activationProposalSchema>;
@@ -83,17 +87,20 @@ function parseWithValidator<T>(
 export function parseActivationReady(
     value: unknown,
 ): ActivationCoordinationParseResult<ActivationReady> {
+    activationReadyValidator ??= Compile(activationReadySchema);
     return parseWithValidator(value, activationReadyValidator);
 }
 
 export function parseExtensionActivationProposal(
     value: unknown,
 ): ActivationCoordinationParseResult<ExtensionActivationProposal> {
+    activationProposalValidator ??= Compile(activationProposalSchema);
     return parseWithValidator(value, activationProposalValidator);
 }
 
 export function parseActivationProposalOwner(
     value: unknown,
 ): ActivationCoordinationParseResult<ActivationProposalOwner> {
+    activationProposalOwnerValidator ??= Compile(activationProposalOwnerSchema);
     return parseWithValidator(value, activationProposalOwnerValidator);
 }

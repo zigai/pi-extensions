@@ -116,7 +116,10 @@ function applyPatch(document: SettingsDocument, patch: SettingsPatch): SettingsD
 export class SettingsStore {
     #snapshot: SettingsSnapshot;
 
-    constructor(private readonly context: PiSettingsContext) {
+    private readonly context: PiSettingsContext;
+
+    constructor(context: PiSettingsContext) {
+        this.context = context;
         this.#snapshot = snapshotFromLoaded(loadTogglesSettings(context));
     }
 

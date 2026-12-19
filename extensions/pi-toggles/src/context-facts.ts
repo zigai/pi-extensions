@@ -1,9 +1,23 @@
 import { existsSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve } from "node:path";
-import { Glob } from "glob";
+import type { Glob as GlobCtor } from "glob";
 import { Compile } from "typebox/compile";
 import { Type, type Static } from "typebox";
 import type { FactArguments, FactResolution, FactResolver, FactScalar } from "./condition.ts";
+
+const localRequire = createRequire(import.meta.url);
+let cachedGlobCtor: typeof GlobCtor | undefined;
+
+function loadGlobCtor(): typeof GlobCtor {
+    if (cachedGlobCtor === undefined) {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- glob is a declared dependency with typed exports.
+        const globModule = localRequire("glob") as typeof import("glob");
+        cachedGlobCtor = globModule.Glob;
+    }
+
+    return cachedGlobCtor;
+}
 
 const contextValueTypeSchema = Type.Enum(["string", "number", "boolean", "null"] as const);
 const contextScalarSchema = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
@@ -35,9 +49,11 @@ const clearContextSchema = Type.Object(
     { additionalProperties: false },
 );
 
-const registerContextKeyValidator = Compile(registerContextKeySchema);
-const setContextValidator = Compile(setContextSchema);
-const clearContextValidator = Compile(clearContextSchema);
+let registerContextKeyValidator:
+    | ReturnType<typeof Compile<typeof registerContextKeySchema>>
+    | undefined;
+let setContextValidator: ReturnType<typeof Compile<typeof setContextSchema>> | undefined;
+let clearContextValidator: ReturnType<typeof Compile<typeof clearContextSchema>> | undefined;
 const RESERVED_DYNAMIC_FACTS = new Set(["env.present", "project.fileExists", "project.hasAnyFile"]);
 
 export type RegisterContextKeyInput = Static<typeof registerContextKeySchema>;
@@ -72,14 +88,17 @@ function parseWithValidator<T>(
 export function parseRegisterContextKey(
     value: unknown,
 ): ContextEventParseResult<RegisterContextKeyInput> {
+    registerContextKeyValidator ??= Compile(registerContextKeySchema);
     return parseWithValidator(value, registerContextKeyValidator);
 }
 
 export function parseSetContext(value: unknown): ContextEventParseResult<SetContextInput> {
+    setContextValidator ??= Compile(setContextSchema);
     return parseWithValidator(value, setContextValidator);
 }
 
 export function parseClearContext(value: unknown): ContextEventParseResult<ClearContextInput> {
+    clearContextValidator ??= Compile(clearContextSchema);
     return parseWithValidator(value, clearContextValidator);
 }
 
@@ -317,7 +336,8 @@ export class ContextFacts {
                 reason: "project.hasAnyFile received no safe relative patterns.",
             };
         }
-        const matches = new Glob(globs, {
+        const GlobClass = loadGlobCtor();
+        const matches = new GlobClass(globs, {
             cwd: this.#cwd,
             nodir: true,
             dot: true,

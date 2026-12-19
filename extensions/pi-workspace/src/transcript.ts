@@ -45,11 +45,13 @@ export type TranscriptView = {
 export type TranscriptBackend = { create(source: TranscriptSource): TranscriptView };
 
 class MetadataBadge extends Text {
-    constructor(
-        private readonly source: TranscriptSource,
-        private readonly owner: Component,
-    ) {
+    private readonly source: TranscriptSource;
+    private readonly owner: Component;
+
+    constructor(source: TranscriptSource, owner: Component) {
         super("", 0, 0);
+        this.source = source;
+        this.owner = owner;
     }
 
     override render(width: number): readonly string[] {
@@ -84,9 +86,11 @@ class MetadataBadge extends Text {
 class LedgerTranscript extends VStack implements TranscriptView {
     readonly component: Component = this;
     private readonly cards = new WeakMap<Component, Component>();
+    private readonly source: TranscriptSource;
 
-    constructor(private readonly source: TranscriptSource) {
+    constructor(source: TranscriptSource) {
         super();
+        this.source = source;
         this.refresh();
     }
 

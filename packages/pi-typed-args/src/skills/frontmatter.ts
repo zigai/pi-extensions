@@ -1,6 +1,6 @@
+import { createRequire } from "node:module";
 import type { TLocalizedValidationError } from "typebox/error";
 import Schema from "../typebox-schema.ts";
-import YAML from "yaml";
 import { skillArgumentDiagnostic } from "./diagnostics.ts";
 import { SkillFrontmatterYamlSchema } from "./schema.ts";
 import type {
@@ -9,7 +9,106 @@ import type {
     SkillFrontmatter,
 } from "./types.ts";
 
+const localRequire = createRequire(import.meta.url);
+let cachedYamlModule: typeof import("yaml") | undefined;
+
+function loadYamlModule(): typeof import("yaml") {
+    // SAFETY: yaml is a declared dependency of pi-typed-args with typed exports.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: yaml is a declared dependency with typed exports.
+    cachedYamlModule ??= localRequire("yaml") as typeof import("yaml");
+    return cachedYamlModule;
+}
+
 const FRONTMATTER_PATTERN = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/;
+const SIMPLE_YAML_LINE_PATTERN = /^([A-Za-z0-9_-]+):[ \t]+(.+?)[ \t]*$/;
+const YAML_NON_STRING_SCALAR_PATTERN =
+    /^(?:true|false|yes|no|on|off|null|~|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+|[+-]?\.inf|\.nan)$/i;
+const YAML_SPECIAL_PLAIN_VALUE_PATTERN = /^[[{!&*>|%@`,?]|:[ \t]|#/;
+
+function parseSimpleYamlScalar(rawValue: string): string | undefined {
+    if (rawValue.length === 0) return undefined;
+
+    if (rawValue.startsWith('"')) {
+        if (!rawValue.endsWith('"') || rawValue.length < 2) return undefined;
+        try {
+            const parsed: unknown = JSON.parse(rawValue);
+            if (typeof parsed === "string") return parsed;
+            return undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    if (rawValue.startsWith("'")) {
+        if (!rawValue.endsWith("'") || rawValue.length < 2) return undefined;
+
+        const inner = rawValue.slice(1, -1);
+        if (inner.includes("'")) return undefined;
+        return inner;
+    }
+
+    if (YAML_SPECIAL_PLAIN_VALUE_PATTERN.test(rawValue)) return undefined;
+    if (YAML_NON_STRING_SCALAR_PATTERN.test(rawValue)) return undefined;
+
+    return rawValue;
+}
+
+/**
+ * Strictly parses flat single-line YAML frontmatter without `arguments`, `metadata`, or
+ * `form_title`, avoiding `yaml` and `typebox/schema` loads for ordinary skills. Returns
+ * `undefined` on any complex or potentially invalid YAML so the full parser handles it.
+ */
+export function tryParseSimpleFlatFrontmatter(yamlText: string): SkillFrontmatter | undefined {
+    const lines = yamlText.split(/\r?\n/);
+    const seenKeys = new Set<string>();
+
+    const frontmatter: SkillFrontmatter = {};
+    let keyCount = 0;
+
+    for (const line of lines) {
+        if (line.trim().length === 0 || line.startsWith("#")) continue;
+
+        const match = SIMPLE_YAML_LINE_PATTERN.exec(line);
+        if (match === null) return undefined;
+
+        const key = match[1];
+        const rawValue = match[2];
+        if (key === undefined || rawValue === undefined) return undefined;
+
+        if (
+            seenKeys.has(key) ||
+            key === "arguments" ||
+            key === "metadata" ||
+            key === "form_title"
+        ) {
+            return undefined;
+        }
+
+        seenKeys.add(key);
+        keyCount += 1;
+
+        if (key === "name") {
+            const parsed = parseSimpleYamlScalar(rawValue);
+            if (parsed === undefined) return undefined;
+
+            frontmatter.name = parsed;
+        } else if (key === "description") {
+            const parsed = parseSimpleYamlScalar(rawValue);
+            if (parsed === undefined) return undefined;
+
+            frontmatter.description = parsed;
+        } else if (
+            !YAML_NON_STRING_SCALAR_PATTERN.test(rawValue) &&
+            parseSimpleYamlScalar(rawValue) === undefined
+        ) {
+            return undefined;
+        }
+    }
+
+    if (keyCount === 0) return undefined;
+
+    return frontmatter;
+}
 
 function pointerSegments(pointer: string): string[] {
     if (pointer.length === 0) {
@@ -114,9 +213,14 @@ export function parseSkillMarkdown(content: string): ParseSkillMarkdownResult {
 
     const yamlText = match[1] ?? "";
     const body = (match[2] ?? "").trim();
+    const fastFrontmatter = tryParseSimpleFlatFrontmatter(yamlText);
+    if (fastFrontmatter !== undefined) {
+        return { status: "ok", frontmatter: fastFrontmatter, body };
+    }
+
     let parsed: unknown;
     try {
-        parsed = YAML.parse(yamlText);
+        parsed = loadYamlModule().parse(yamlText);
     } catch {
         return {
             status: "invalid",

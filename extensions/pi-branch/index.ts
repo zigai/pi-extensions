@@ -803,8 +803,11 @@ type ForkSessionSource = {
 class ForkSessionWriter {
     private source: ForkSessionSource | undefined;
     private directory: Promise<void> | undefined;
+    private readonly ctx: ExtensionCommandContext;
 
-    constructor(private readonly ctx: ExtensionCommandContext) {}
+    constructor(ctx: ExtensionCommandContext) {
+        this.ctx = ctx;
+    }
 
     async create(sessionName: string, targetCwd?: string): Promise<string | undefined> {
         const source = this.snapshot();

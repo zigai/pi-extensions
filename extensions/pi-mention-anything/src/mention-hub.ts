@@ -187,12 +187,26 @@ function createHub(ctx: ExtensionContext): MentionHub {
                             autocomplete?.reconcile(text);
                         },
                         onSubmitText: (text) => hub.input(text),
-                        isMentionContext: (line) =>
-                            parseMentions(line, sources).some((span) => span.end === line.length),
+                        isMentionContext: (line) => {
+                            if (!sources.some((source) => line.includes(source.trigger))) {
+                                return false;
+                            }
+
+                            return parseMentions(line, sources).some(
+                                (span) => span.end === line.length,
+                            );
+                        },
                         colorLine: (line) => {
+                            if (!sources.some((source) => line.includes(source.trigger))) {
+                                return line;
+                            }
+
+                            const spans = parseMentions(line, sources);
+                            if (spans.length === 0) return line;
+
                             let colored = "";
                             let offset = 0;
-                            for (const span of parseMentions(line, sources)) {
+                            for (const span of spans) {
                                 colored += line.slice(offset, span.start);
 
                                 let color: "accent" | "warning" = "accent";

@@ -37,8 +37,11 @@ export type WorkspaceLayout = {
 export type LayoutBackend = { create(source: WorkspaceLayoutSource): WorkspaceLayout };
 
 class SummaryPanel extends Text {
-    constructor(private readonly summary: () => WorkspaceSummary) {
+    private readonly summary: () => WorkspaceSummary;
+
+    constructor(summary: () => WorkspaceSummary) {
         super("", 0, 0);
+        this.summary = summary;
     }
 
     override render(width: number): readonly string[] {

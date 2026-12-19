@@ -14,7 +14,11 @@ import type { ArgumentDefinitions, TypedCompletionItem } from "../types.ts";
 import type { RegisteredTypedCommand } from "./command-types.ts";
 
 class PiCompletionScheduler implements CompletionScheduler {
-    constructor(private readonly parentSignal?: AbortSignal) {}
+    private readonly parentSignal: AbortSignal | undefined;
+
+    constructor(parentSignal?: AbortSignal) {
+        this.parentSignal = parentSignal;
+    }
 
     async run<T>(
         work: (signal: AbortSignal) => Promise<T>,

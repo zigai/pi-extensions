@@ -109,7 +109,11 @@ function errorMessage(cause: unknown): string {
 }
 
 export class ModePicker {
-    constructor(private readonly controller: ModeController) {}
+    private readonly controller: ModeController;
+
+    constructor(controller: ModeController) {
+        this.controller = controller;
+    }
 
     async select(ctx: ExtensionContext): Promise<void> {
         if (!ctx.hasUI) return;

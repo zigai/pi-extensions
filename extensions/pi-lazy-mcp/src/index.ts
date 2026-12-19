@@ -61,13 +61,24 @@ export default function extension(pi: ExtensionAPI): void {
     const withdrawnActive = new Map<string, boolean>();
     const toolOwners = new Map<string, string>();
     const serverTools = new Map<string, Set<string>>();
+    const realpathCache = new Map<string, string>();
     let identity: string | undefined;
     let generation = 0;
     let failure: string | undefined;
 
+    const resolveCwdRealpath = async (cwd: string): Promise<string> => {
+        const cached = realpathCache.get(cwd);
+        if (cached !== undefined) return cached;
+
+        const resolved = await realpath(cwd);
+        realpathCache.set(cwd, resolved);
+
+        return resolved;
+    };
+
     const sessionIdentity = async (ctx: ExtensionContext): Promise<string> =>
         JSON.stringify([
-            await realpath(ctx.cwd),
+            await resolveCwdRealpath(ctx.cwd),
             ctx.isProjectTrusted(),
             ctx.sessionManager.getSessionId(),
         ]);
@@ -95,12 +106,16 @@ export default function extension(pi: ExtensionAPI): void {
         registered.clear();
         withdrawnActive.clear();
         serverTools.clear();
+        realpathCache.clear();
 
         if (hideTools) {
             for (const definition of definitions.values()) {
                 pi.registerTool({ ...definition, exposure: "hidden" });
             }
         }
+
+        definitions.clear();
+        toolOwners.clear();
 
         await Promise.all([...previous.values()].map(async ({ server }) => server?.dispose()));
     };

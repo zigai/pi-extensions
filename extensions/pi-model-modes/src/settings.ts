@@ -132,7 +132,7 @@ export function resolveModeShortcuts(value: ModeShortcuts | undefined): ModeShor
 export function getConfiguredModeShortcuts(context: SettingsReadContext): ModeShortcuts {
     const value = loadModelModesSettings(context).globalSettingsLayer?.shortcuts;
     if (!Value.Check(modeShortcutsSchema, value)) return {};
-    return resolveModeShortcuts(Value.Parse(modeShortcutsSchema, value));
+    return Value.Parse(modeShortcutsSchema, value);
 }
 
 function readModeSettings(context: SettingsReadContext): ModeDisplaySettings {

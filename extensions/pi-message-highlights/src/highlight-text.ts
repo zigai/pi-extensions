@@ -55,18 +55,23 @@ const FILE_EXTENSION_PATTERN = [
 ].join("|");
 const HOME_OR_DOT_PATH_PREFIX_PATTERN = String.raw`(?:~/|\.{1,2}/)`;
 const PATH_SEGMENT_PATTERN = String.raw`[A-Za-z0-9._~+@%-]+`;
-const SPACED_PATH_SEGMENT_PATTERN = String.raw`${PATH_SEGMENT_PATTERN}(?: ${PATH_SEGMENT_PATTERN})*`;
+const SPACED_PATH_SEGMENT_PATTERN = String.raw`${PATH_SEGMENT_PATTERN}(?: ${PATH_SEGMENT_PATTERN}){0,5}`;
 const PATH_FILENAME_PATTERN = String.raw`${PATH_SEGMENT_PATTERN}\.(?:${FILE_EXTENSION_PATTERN})`;
 const SPACED_PATH_FILENAME_PATTERN = String.raw`${SPACED_PATH_SEGMENT_PATTERN}\.(?:${FILE_EXTENSION_PATTERN})`;
 const HOME_OR_DOT_PATH_PATTERN = String.raw`${HOME_OR_DOT_PATH_PREFIX_PATTERN}${PATH_SEGMENT_PATTERN}(?:/${PATH_SEGMENT_PATTERN})*`;
 const ROOT_PATH_PATTERN = String.raw`/(?:${PATH_FILENAME_PATTERN}|${PATH_SEGMENT_PATTERN}/${PATH_SEGMENT_PATTERN}(?:/${PATH_SEGMENT_PATTERN})*)`;
 const PREFIXED_PATH_PATTERN = String.raw`(?:${HOME_OR_DOT_PATH_PATTERN}|${ROOT_PATH_PATTERN})`;
-const SPACED_PREFIXED_FILE_PATH_PATTERN = String.raw`(?:${HOME_OR_DOT_PATH_PREFIX_PATTERN}|/)(?:${SPACED_PATH_SEGMENT_PATTERN}/)+${SPACED_PATH_FILENAME_PATTERN}`;
+const SPACED_PREFIXED_FILE_PATH_PATTERN = String.raw`(?:${HOME_OR_DOT_PATH_PREFIX_PATTERN}|/)(?:${SPACED_PATH_SEGMENT_PATTERN}/){1,8}${SPACED_PATH_FILENAME_PATTERN}`;
 const RELATIVE_FILE_PATH_PATTERN = String.raw`${PATH_SEGMENT_PATTERN}(?:/${PATH_SEGMENT_PATTERN})*/${PATH_FILENAME_PATTERN}`;
 const BARE_FILENAME_PATTERN = String.raw`(?:${PATH_FILENAME_PATTERN}|Dockerfile|Justfile|Makefile|\.(?:env|gitignore|npmrc|prettierignore)(?:\.[A-Za-z0-9_-]+)?)`;
 const LINE_SUFFIX_PATTERN = String.raw`(?::\d+(?:-\d+)?(?::\d+)?)?`;
+const HAS_FILE_EXTENSION_REGEX = new RegExp(String.raw`\.(?:${FILE_EXTENSION_PATTERN})\b`);
 const BARE_EXTENSION_FILEPATH_REGEX = new RegExp(
     String.raw`^${PATH_FILENAME_PATTERN}${LINE_SUFFIX_PATTERN}$`,
+);
+const FILEPATH_REGEX_COMPACT = new RegExp(
+    String.raw`(^|[\s([{<"'\x60])((?:${PREFIXED_PATH_PATTERN}|${RELATIVE_FILE_PATH_PATTERN}|${BARE_FILENAME_PATTERN})${LINE_SUFFIX_PATTERN})(?=$|[\s)\]}>"'\x60,.;:!?])`,
+    "g",
 );
 const FILEPATH_REGEX = new RegExp(
     String.raw`(^|[\s([{<"'\x60])((?:${SPACED_PREFIXED_FILE_PATH_PATTERN}|${PREFIXED_PATH_PATTERN}|${RELATIVE_FILE_PATH_PATTERN}|${BARE_FILENAME_PATTERN})${LINE_SUFFIX_PATTERN})(?=$|[\s)\]}>"'\x60,.;:!?])`,
@@ -386,7 +391,7 @@ export function collectHighlightRanges(
 ): HighlightRange[] {
     const ranges: HighlightRange[] = [];
 
-    if (styles.url.length > 0) {
+    if (styles.url.length > 0 && plainText.includes("://")) {
         for (const match of plainText.matchAll(URL_REGEX)) {
             const range = toHighlightRange(match.index, match[0], "url", styles.url);
             if (range !== undefined) ranges.push(range);
@@ -398,8 +403,21 @@ export function collectHighlightRanges(
     // is unchanged, including paths nested in a URL's parentheses.
     const urlCount = ranges.length;
     let urlIndex = 0;
-    if (styles.filepath.length > 0) {
-        for (const match of plainText.matchAll(FILEPATH_REGEX)) {
+    if (
+        styles.filepath.length > 0 &&
+        (plainText.includes("/") || plainText.includes(".") || plainText.includes("file"))
+    ) {
+        let filepathRegex = FILEPATH_REGEX_COMPACT;
+        if (
+            plainText.includes("/") &&
+            plainText.includes(" ") &&
+            plainText.includes(".") &&
+            HAS_FILE_EXTENSION_REGEX.test(plainText)
+        ) {
+            filepathRegex = FILEPATH_REGEX;
+        }
+
+        for (const match of plainText.matchAll(filepathRegex)) {
             const prefix = match.at(1) ?? "";
             const filepath = match.at(2);
             if (filepath === undefined) continue;

@@ -35,14 +35,24 @@ export class HistoryPicker implements Component, Focusable {
     private closed = false;
     private pageSize = 5;
     private preview: { text: string; width: number; lines: string[] } | undefined;
+    private scope: Scope;
+    private readonly source: HistorySource;
+    private readonly repaint: () => void;
+    private readonly finish: (text: string | undefined) => void;
+    private readonly height: () => number;
 
     constructor(
-        private scope: Scope,
-        private readonly source: HistorySource,
-        private readonly repaint: () => void,
-        private readonly finish: (text: string | undefined) => void,
-        private readonly height: () => number,
+        scope: Scope,
+        source: HistorySource,
+        repaint: () => void,
+        finish: (text: string | undefined) => void,
+        height: () => number,
     ) {
+        this.scope = scope;
+        this.source = source;
+        this.repaint = repaint;
+        this.finish = finish;
+        this.height = height;
         this.start();
     }
 

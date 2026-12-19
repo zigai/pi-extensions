@@ -107,18 +107,27 @@ class HighlightRenderCache {
             cached.styles.url === styles.url &&
             cached.styles.filepath === styles.filepath &&
             cached.source === source &&
-            cached.lines.length === lines.length &&
-            cached.lines.every((line, index) => line === lines[index])
+            (cached.lines === lines ||
+                (cached.lines.length === lines.length &&
+                    cached.lines.every((line, index) => line === lines[index])))
         ) {
             return [...cached.result];
         }
 
         const result = transform();
+        const linesSnapshot = [...lines];
+        const unchanged =
+            result.length === linesSnapshot.length &&
+            result.every((line, index) => line === linesSnapshot[index]);
+        let cachedResult: readonly string[] = result;
+        if (unchanged) cachedResult = linesSnapshot;
+        else cachedResult = [...result];
+
         this.entries.set(target, {
-            lines: [...lines],
+            lines: linesSnapshot,
             styles: { ...styles },
             source,
-            result: [...result],
+            result: cachedResult,
         });
 
         return result;

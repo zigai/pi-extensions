@@ -1,8 +1,9 @@
 import { reportExtensionDiagnostic } from "@zigai/pi-extension-internals";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { parseDocument } from "yaml";
+import type { parseDocument as ParseDocumentFn } from "yaml";
 import { registerSystemPromptPreparation } from "@zigai/pi-extension-internals/prompt-preparation";
 
 import {
@@ -240,8 +241,49 @@ type SkillTargetIndex = {
     readonly entries: readonly SkillTargetEntry[];
 };
 
+const MAX_FILE_CACHE_ENTRIES = 256;
+const MAX_SEEN_MENTION_KEYS = 1_000;
+const SKIPPED_PAYLOAD_KEYS = new Set([
+    "tools",
+    "functions",
+    "tool_definitions",
+    "parameters",
+    "input_schema",
+    "schema",
+    "image_url",
+    "data",
+]);
+
 const skillFileCache: VersionedFileCache<SkillFile> = new Map();
 const openAiPolicyCache: VersionedFileCache<boolean | undefined> = new Map();
+
+let cachedYamlParseDocument: typeof ParseDocumentFn | undefined;
+const localRequire = createRequire(import.meta.url);
+
+function loadYamlParseDocument(): typeof ParseDocumentFn {
+    if (cachedYamlParseDocument === undefined) {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- yaml is a declared dependency with typed exports.
+        const yamlModule = localRequire("yaml") as typeof import("yaml");
+        cachedYamlParseDocument = yamlModule.parseDocument;
+    }
+
+    return cachedYamlParseDocument;
+}
+
+function setBoundedCacheEntry<TValue>(
+    cache: VersionedFileCache<TValue>,
+    key: string,
+    entry: { readonly version: string; readonly value: TValue },
+): void {
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, entry);
+
+    while (cache.size > MAX_FILE_CACHE_ENTRIES) {
+        const oldest = cache.keys().next();
+        if (oldest.done === true) break;
+        cache.delete(oldest.value);
+    }
+}
 
 export default function extension(pi: SkillExtensionAPI, options?: ExtensionOptions): void {
     const skillUsageStore =
@@ -328,6 +370,8 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         active = false;
         generation += 1;
         preparations = new WeakMap();
+        referencedSkillFiles.clear();
+        seenMentionExpansionKeys.clear();
     });
 
     pi.on("input", async (event, ctx): Promise<InputEventResult | void> => {
@@ -459,7 +503,11 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
     });
 
     pi.on("agent_start", () => {
-        seenMentionExpansionKeys.clear();
+        while (seenMentionExpansionKeys.size > MAX_SEEN_MENTION_KEYS) {
+            const oldest = seenMentionExpansionKeys.values().next();
+            if (oldest.done === true) break;
+            seenMentionExpansionKeys.delete(oldest.value);
+        }
     });
 
     pi.on("context", async (event, ctx) => {
@@ -488,6 +536,8 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         active = true;
         preparations = new WeakMap();
         skillTargetIndex = undefined;
+        referencedSkillFiles.clear();
+        seenMentionExpansionKeys.clear();
         unregisterPreparation = registerPreparation();
         if (!ctx.hasUI) {
             return;
@@ -674,7 +724,7 @@ function collectUnknownSkillBlockTextsInto(value: unknown, texts: string[], dept
     }
 
     for (const key in value) {
-        if (Object.hasOwn(value, key)) {
+        if (Object.hasOwn(value, key) && !SKIPPED_PAYLOAD_KEYS.has(key)) {
             collectUnknownSkillBlockTextsInto(value[key], texts, depth + 1);
         }
     }
@@ -1085,7 +1135,7 @@ async function loadVersionedFile<TValue>(
     }
 
     const value = parse(content);
-    cache.set(filePath, { version, value });
+    setBoundedCacheEntry(cache, filePath, { version, value });
     return value;
 }
 
@@ -1113,7 +1163,7 @@ async function readOptionalFile(filePath: string): Promise<string | undefined> {
 }
 
 export function parseOpenAiAllowImplicitInvocation(rawContent: string): boolean | undefined {
-    const document = parseDocument(rawContent);
+    const document = loadYamlParseDocument()(rawContent);
     if (document.errors.length !== 0) {
         throw new Error("Invalid OpenAI skill policy YAML");
     }

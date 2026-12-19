@@ -321,8 +321,10 @@ export class PiSettingsTab implements PiSettingsPane {
     private projectSnapshot: PiProjectSettingsSnapshot;
     private readonly savedThemes: Record<PiSettingsScope, string>;
     private previewActive = false;
+    private readonly options: PiSettingsTabOptions;
 
-    constructor(private readonly options: PiSettingsTabOptions) {
+    constructor(options: PiSettingsTabOptions) {
+        this.options = options;
         this.projectSnapshot = options.projectSnapshot;
         this.savedThemes = {
             global: options.globalSettings.getThemeSetting() ?? "system",

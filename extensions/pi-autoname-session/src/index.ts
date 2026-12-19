@@ -1,4 +1,3 @@
-import { completeSimple } from "@earendil-works/pi-ai/compat";
 import type {
     Api,
     AssistantMessage,
@@ -307,6 +306,7 @@ async function completePickerModel(
         return registryObj.runtime.completeSimple(model, context, streamOptions);
     }
 
+    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     return completeSimple(model, context, streamOptions);
 }
 

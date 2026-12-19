@@ -15,8 +15,11 @@ export type MessageHighlightSettingsContext = Pick<
 
 export class MessageHighlightSettingsController {
     private snapshot: LoadedMessageHighlightsConfig | undefined;
+    private readonly loadSettings: typeof loadMessageHighlightsSettings;
 
-    constructor(private readonly loadSettings = loadMessageHighlightsSettings) {}
+    constructor(loadSettings = loadMessageHighlightsSettings) {
+        this.loadSettings = loadSettings;
+    }
 
     reset(): void {
         this.snapshot = undefined;

@@ -14,8 +14,8 @@ import { definePrevalidatedExtensionSettings } from "@zigai/pi-extension-setting
 import type { AliasConfig, ModelAliasSettings, ProviderAliasConfig } from "./model-aliasing.ts";
 import {
     EXTENSION_ID,
-    LoadedModelAliasSettings,
-    ModelAliasSettingsLoadState,
+    type LoadedModelAliasSettings,
+    type ModelAliasSettingsLoadState,
     aliasConfigSchema,
     extensionSettingsInput,
     providerAliasConfigSchema,

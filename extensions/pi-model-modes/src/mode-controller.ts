@@ -65,12 +65,19 @@ export class ModeController {
     // Omitted or capability-clamped thinking levels make inference ambiguous, so cycling
     // starts from the tracked mode while the runtime still matches what it applied.
     private appliedSelection: { mode: string; selection: ModeSpec } | null = null;
+    private readonly pi: ModeControllerPi;
+    private readonly store: ModesStore;
+    private readonly onSelection: ((mode: string) => void) | undefined;
 
     constructor(
-        private readonly pi: ModeControllerPi,
-        private readonly store: ModesStore = new ModesStore(),
-        private readonly onSelection?: (mode: string) => void,
-    ) {}
+        pi: ModeControllerPi,
+        store: ModesStore = new ModesStore(),
+        onSelection?: (mode: string) => void,
+    ) {
+        this.pi = pi;
+        this.store = store;
+        this.onSelection = onSelection;
+    }
 
     get currentMode(): string {
         return this.runtime.currentMode;

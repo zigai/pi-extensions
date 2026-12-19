@@ -244,8 +244,11 @@ function configPathsKey(context: ModesStoreContext): string {
 export class ModesStore {
     private readonly contexts = new Map<string, ResolvedModesContext>();
     private readonly configPaths = new Map<string, ModesConfigPaths>();
+    private readonly loadSettings: LoadModelModesSettings;
 
-    constructor(private readonly loadSettings: LoadModelModesSettings = loadModelModesSettings) {}
+    constructor(loadSettings: LoadModelModesSettings = loadModelModesSettings) {
+        this.loadSettings = loadSettings;
+    }
 
     async resolvePath(context: ModesStoreContext): Promise<string> {
         const { globalConfigPath, projectConfigPath } = this.resolveConfigPaths(context);

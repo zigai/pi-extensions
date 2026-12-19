@@ -1,5 +1,5 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { openArgumentForm, type OpenArgumentFormOptions } from "../form/open.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { OpenArgumentFormOptions } from "../form/open.ts";
 import { combineSkillAdditionalInput, decideArgumentIssueAction } from "../invocation.ts";
 import { parseTypedCommandArgs } from "../parser.ts";
 import type { TypedCommandRegistry } from "../registry.ts";
@@ -10,7 +10,6 @@ import { renderTypedSkillInvocation } from "../skills/prompt.ts";
 import type { FormMode, ParsedCommandArguments } from "../types.ts";
 import type { RegisteredTypedCommand } from "./command-types.ts";
 import { commandInvocationForEditorText, slashCommandMatch } from "./editor-invocation.ts";
-import { notifyDetailedHelp } from "./help.ts";
 import type { ResolvedPiTypedCommandsAppearance } from "./presentation-config.ts";
 import { resolveTypedCommandFormTitle } from "./form-title.ts";
 import { notifyIssues, shouldNotifyInsteadOfOpeningForm } from "./register.ts";
@@ -84,6 +83,7 @@ export async function renderTypedSkillInput(
 
     const { parsed, additionalInput } = parseSkillArguments(command, rawArgs, trailingBody);
     if (parsed.mode === "help") {
+        const { notifyDetailedHelp } = await import("./help.ts");
         notifyDetailedHelp(ctx, command, appearance);
         return undefined;
     }
@@ -110,6 +110,7 @@ export async function renderTypedSkillInput(
             formOptions = { ...formOptions, signal };
         }
 
+        const { openArgumentForm } = await import("../form/open.ts");
         const collected = await openArgumentForm(command, parsed, formMode, ctx, formOptions);
         if (collected === undefined) {
             return undefined;

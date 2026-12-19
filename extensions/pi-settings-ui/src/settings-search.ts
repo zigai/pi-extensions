@@ -57,7 +57,10 @@ export class SettingsSearch implements Component, Focusable {
           }
         | undefined;
 
-    constructor(private readonly options: SettingsSearchOptions) {
+    private readonly options: SettingsSearchOptions;
+
+    constructor(options: SettingsSearchOptions) {
+        this.options = options;
         this.scope = options.initialScope;
     }
 

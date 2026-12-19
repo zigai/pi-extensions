@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { compileTypedCommandDefinition } from "../compiler.ts";
 import { normalizeSkillArguments } from "./argument-normalizer.ts";
 import { skillArgumentDiagnostic, typedSkillDiagnostics } from "./diagnostics.ts";
-import { parseSkillMarkdown } from "./frontmatter.ts";
+import { parseSkillMarkdown, tryParseSimpleFlatFrontmatter } from "./frontmatter.ts";
 import { PLACEHOLDER_PATTERN } from "./prompt.ts";
 import type {
     FlatArgumentDefinitions,
@@ -63,13 +63,69 @@ function fileReadErrorMessage(cause: unknown): string {
     return "failed to read typed arguments";
 }
 
-export function readTypedSkillMetadataResult(
+type CachedSkillMetadata = {
+    readonly version: string;
+    readonly result: ReadTypedSkillMetadataResult;
+};
+
+const MAX_METADATA_CACHE_ENTRIES = 256;
+const metadataCache = new Map<string, CachedSkillMetadata>();
+
+function setCachedMetadata(key: string, entry: CachedSkillMetadata): void {
+    if (metadataCache.has(key)) metadataCache.delete(key);
+    metadataCache.set(key, entry);
+
+    while (metadataCache.size > MAX_METADATA_CACHE_ENTRIES) {
+        const oldest = metadataCache.keys().next();
+        if (oldest.done === true) break;
+
+        metadataCache.delete(oldest.value);
+    }
+}
+
+const HEADER_PROBE_BYTES = 4096;
+const HEADER_FRONTMATTER_PATTERN = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/;
+
+function readFrontmatterHeaderChunk(filePath: string) {
+    const fd = openSync(filePath, "r");
+
+    try {
+        const buffer = Buffer.allocUnsafe(HEADER_PROBE_BYTES);
+        const bytesRead = readSync(fd, buffer, 0, HEADER_PROBE_BYTES, 0);
+        return {
+            chunk: buffer.toString("utf8", 0, bytesRead),
+            complete: bytesRead < HEADER_PROBE_BYTES,
+        };
+    } finally {
+        closeSync(fd);
+    }
+}
+
+function readTypedSkillMetadataUncached(
     filePath: string,
-    options: ReadTypedSkillMetadataOptions = {},
+    options: ReadTypedSkillMetadataOptions,
 ): ReadTypedSkillMetadataResult {
     let content: string;
+
     try {
-        content = readFileSync(filePath, "utf8");
+        const header = readFrontmatterHeaderChunk(filePath);
+        if (!header.chunk.startsWith("---")) {
+            return { status: "absent" };
+        }
+
+        const headerMatch = HEADER_FRONTMATTER_PATTERN.exec(header.chunk);
+        if (headerMatch !== null) {
+            const yamlText = headerMatch[1] ?? "";
+            if (tryParseSimpleFlatFrontmatter(yamlText) !== undefined) {
+                return { status: "absent" };
+            }
+        }
+
+        if (header.complete) {
+            content = header.chunk;
+        } else {
+            content = readFileSync(filePath, "utf8");
+        }
     } catch (cause: unknown) {
         return {
             status: "invalid",
@@ -154,4 +210,31 @@ export function readTypedSkillMetadataResult(
     }
 
     return { status: "ok", metadata };
+}
+
+export function readTypedSkillMetadataResult(
+    filePath: string,
+    options: ReadTypedSkillMetadataOptions = {},
+): ReadTypedSkillMetadataResult {
+    const cacheKey = `${filePath}\0${options.fallbackName ?? ""}`;
+    let fileVersion: string | undefined;
+
+    try {
+        const stats = statSync(filePath);
+        fileVersion = `${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+
+        const cached = metadataCache.get(cacheKey);
+        if (cached?.version === fileVersion) {
+            return cached.result;
+        }
+    } catch {
+        metadataCache.delete(cacheKey);
+    }
+
+    const result = readTypedSkillMetadataUncached(filePath, options);
+    if (fileVersion !== undefined) {
+        setCachedMetadata(cacheKey, { version: fileVersion, result });
+    }
+
+    return result;
 }

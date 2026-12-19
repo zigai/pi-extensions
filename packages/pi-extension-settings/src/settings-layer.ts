@@ -172,8 +172,37 @@ type PendingSettingsValue = {
     readonly key: string | undefined;
 };
 
+function hasUnsupportedSettingsKey(value: JsonValue): boolean {
+    const pending: JsonValue[] = [value];
+    while (pending.length > 0) {
+        const current = pending.pop();
+        if (current === undefined) break;
+
+        if (isJsonArray(current)) {
+            for (const child of current) {
+                if (isJsonObject(child) || isJsonArray(child)) pending.push(child);
+            }
+            continue;
+        }
+
+        if (isJsonObject(current)) {
+            for (const key in current) {
+                if (!Object.hasOwn(current, key)) continue;
+                if (UNSUPPORTED_SETTING_KEYS.has(key)) return true;
+
+                const child = current[key];
+                if (isJsonObject(child) || isJsonArray(child)) pending.push(child);
+            }
+        }
+    }
+
+    return false;
+}
+
 // Iterative so deeply nested JSON cannot overflow the call stack; visits in depth-first pre-order.
 export function unsupportedSettingsKeyPath(value: JsonValue, path = ""): string | undefined {
+    if (!hasUnsupportedSettingsKey(value)) return undefined;
+
     const pending: PendingSettingsValue[] = [{ value, path, key: undefined }];
     while (pending.length > 0) {
         const current = pending.pop();
@@ -293,11 +322,13 @@ export function applySettingsLayer(
     layer: Pick<ParsedSettingsLayer, "settings">,
     path: string,
     scope: SettingsScope,
+    allowsDirectMerge = false,
 ): AppliedSettingsLayer {
     if (layer.settings === undefined) return { settings: current };
+    if (Object.keys(layer.settings).length === 0) return { settings: current };
 
     const merged = mergeSettings(current, layer.settings);
-    if (Value.Check(schema, merged)) return { settings: merged };
+    if (allowsDirectMerge || Value.Check(schema, merged)) return { settings: merged };
 
     return {
         settings: current,

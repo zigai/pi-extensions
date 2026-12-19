@@ -110,8 +110,10 @@ export class LazyServer {
     private residency = false;
     private calledOnConnection = false;
     private failure: string | undefined;
+    private readonly options: LazyServerOptions;
 
-    constructor(private readonly options: LazyServerOptions) {
+    constructor(options: LazyServerOptions) {
+        this.options = options;
         this.catalogValue = options.catalog;
     }
 

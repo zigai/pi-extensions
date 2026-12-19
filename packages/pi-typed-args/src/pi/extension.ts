@@ -1,8 +1,6 @@
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { TypedCommandUxOptions } from "../types.ts";
-import { notifySkillDiagnosticsForText, transformTypedSkillInput } from "./skill-input.ts";
-import { TypedCommandUxSession } from "./ux-session.ts";
-import { refreshTypedSkills } from "./skill-resources.ts";
+import type { TypedCommandUxSession } from "./ux-session.ts";
 import { getPiTypedCommandRegistry } from "./registry.ts";
 
 const PI_UX_INSTALLATIONS_KEY = Symbol.for("pi-typed-args.ux-installations.v1");
@@ -50,22 +48,57 @@ export function installTypedCommandUx(pi: ExtensionAPI, options: TypedCommandUxO
     }
 
     const registry = getPiTypedCommandRegistry();
-    const session = new TypedCommandUxSession(pi, options, registry);
+    const pendingOptions: TypedCommandUxOptions[] = [options];
+    let session: TypedCommandUxSession | undefined;
+    let sessionPromise: Promise<TypedCommandUxSession> | undefined;
+
+    const ensureSession = async (): Promise<TypedCommandUxSession> => {
+        if (session !== undefined) return session;
+
+        sessionPromise ??= (async () => {
+            const { TypedCommandUxSession: SessionCtor } = await import("./ux-session.ts");
+            const created = new SessionCtor(pi, pendingOptions[0] ?? {}, registry);
+            for (let index = 1; index < pendingOptions.length; index += 1) {
+                const next = pendingOptions[index];
+                if (next !== undefined) created.mergeConfiguredOptions(next);
+            }
+
+            pendingOptions.length = 0;
+            session = created;
+            return created;
+        })();
+
+        return sessionPromise;
+    };
+
     const installation: SharedTypedCommandUxInstallation = {
         mergeOptions(nextOptions) {
-            session.mergeConfiguredOptions(nextOptions);
+            if (session !== undefined) {
+                session.mergeConfiguredOptions(nextOptions);
+            } else {
+                pendingOptions.push(nextOptions);
+            }
         },
     };
 
     installations.set(key, installation);
 
     pi.on("session_start", async (event, ctx) => {
+        const [{ refreshTypedSkills }, activeSession] = await Promise.all([
+            import("./skill-resources.ts"),
+            ensureSession(),
+        ]);
+
         refreshTypedSkills(pi, registry, event);
-        await session.start(ctx);
+        await activeSession.start(ctx);
     });
 
     pi.on("input", async (event, ctx) => {
-        session.clearWidget(ctx);
+        const activeSession = await ensureSession();
+        activeSession.clearWidget(ctx);
+
+        const { notifySkillDiagnosticsForText, transformTypedSkillInput } =
+            await import("./skill-input.ts");
 
         if (notifySkillDiagnosticsForText(event.text, ctx, registry)) {
             return { action: "handled" } as const;
@@ -75,7 +108,7 @@ export function installTypedCommandUx(pi: ExtensionAPI, options: TypedCommandUxO
             event.text,
             ctx,
             registry,
-            session.resolvedOptions.appearance,
+            activeSession.resolvedOptions.appearance,
             "missing",
             ctx.signal,
         );
@@ -99,8 +132,10 @@ export function installTypedCommandUx(pi: ExtensionAPI, options: TypedCommandUxO
     });
 
     pi.on("session_shutdown", async (event, ctx) => {
-        await session.stop();
-        session.clearWidget(ctx);
+        if (session !== undefined) {
+            await session.stop();
+            session.clearWidget(ctx);
+        }
 
         if (event.reason === "reload" && installations.get(key) === installation) {
             installations.delete(key);

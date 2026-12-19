@@ -12,8 +12,8 @@ import { definePrevalidatedExtensionSettings } from "@zigai/pi-extension-setting
 import { normalizeRules, type FilterRuleConfig, type ModelFilterSettings } from "./model-filter.ts";
 import {
     EXTENSION_ID,
-    LoadedModelFilterSettings,
-    ModelFilterSettingsLoadState,
+    type LoadedModelFilterSettings,
+    type ModelFilterSettingsLoadState,
     extensionSettingsInput,
     filterRuleSchema,
 } from "./settings-input.ts";

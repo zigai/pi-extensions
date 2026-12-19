@@ -7,7 +7,7 @@ import { Value } from "typebox/value";
 import {
     DEFAULT_URL_COLOR_SETTING,
     THEME_FOREGROUND_COLORS,
-    ThemeForegroundColor,
+    type ThemeForegroundColor,
     ansiColorSettingSchema,
     extensionSettingsInput,
     urlColorSettingSchema,

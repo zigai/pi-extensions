@@ -145,8 +145,11 @@ async function mutationQueueIdentity(path: string): Promise<string> {
 }
 
 class QueuedOperationError extends Error {
-    constructor(readonly operationCause: Error) {
+    readonly operationCause: Error;
+
+    constructor(operationCause: Error) {
         super("The queued settings operation failed.", { cause: operationCause });
+        this.operationCause = operationCause;
     }
 }
 

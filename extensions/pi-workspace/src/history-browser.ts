@@ -23,14 +23,20 @@ class HistoryBrowser implements Component {
     private selectedId: string | undefined;
     private detailOffset = 0;
     private wrappedBody: WrappedBody | undefined;
+    private readonly history: StoredHistory;
+    private readonly tui: TUI;
+    private readonly close: () => void;
 
     constructor(
-        private readonly history: StoredHistory,
-        private readonly tui: TUI,
-        private readonly close: () => void,
+        history: StoredHistory,
+        tui: TUI,
+        close: () => void,
         query: string,
         selectedId?: string,
     ) {
+        this.history = history;
+        this.tui = tui;
+        this.close = close;
         this.selectedId = selectedId;
         if (selectedId !== undefined && history.open(selectedId)?.onCurrentBranch === false)
             this.scope = "all";

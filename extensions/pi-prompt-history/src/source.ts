@@ -65,8 +65,11 @@ export class HistorySource {
     private refresh: (() => void) | undefined;
     private progressTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly projects = new ProjectIdentity();
+    private readonly options: SearchSourceOptions;
 
-    constructor(private readonly options: SearchSourceOptions) {}
+    constructor(options: SearchSourceOptions) {
+        this.options = options;
+    }
 
     cancel(): void {
         this.generation++;

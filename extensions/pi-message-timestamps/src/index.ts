@@ -9,7 +9,7 @@ export default function messageTimestampsExtension(pi: ExtensionAPI): void {
         active = undefined;
     };
 
-    pi.on("session_start", (event, ctx) => {
+    pi.on("session_start", (_event, ctx) => {
         reset();
 
         const loaded = loadMessageTimestampsSettings(ctx);
@@ -19,24 +19,6 @@ export default function messageTimestampsExtension(pi: ExtensionAPI): void {
         if (!ctx.hasUI || !loaded.settings.enabled) return;
         try {
             active = new Timestamps(ctx, loaded.settings);
-
-            if (
-                (event.reason === "reload" ||
-                    event.reason === "resume" ||
-                    event.reason === "fork") &&
-                ctx.sessionManager
-                    .getBranch()
-                    .some(
-                        (entry) =>
-                            entry.type === "message" &&
-                            (entry.message.role === "user" || entry.message.role === "assistant"),
-                    )
-            ) {
-                ctx.ui.notify(
-                    "Message timestamps may be unavailable on already-rendered history after reload or session switch.",
-                    "warning",
-                );
-            }
         } catch {
             reset();
             ctx.ui.notify(

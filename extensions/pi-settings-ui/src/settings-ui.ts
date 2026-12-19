@@ -691,8 +691,11 @@ export class SettingsEditorComponent implements Component, Focusable {
     private readonly tabPickerKey: KeyId;
     private readonly tabPickerKeyLabel: string;
     private readonly tabPickerHint: string;
+    private readonly options: SettingsEditorComponentOptions;
 
-    constructor(private readonly options: SettingsEditorComponentOptions) {
+    constructor(options: SettingsEditorComponentOptions) {
+        this.options = options;
+
         const key = normalizePickerShortcut(options.tabPickerShortcut ?? defaultTabPickerShortcut);
         if (!isPickerShortcut(key)) throw new Error("Invalid settings-tab picker shortcut.");
 

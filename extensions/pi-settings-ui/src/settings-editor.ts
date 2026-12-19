@@ -293,10 +293,10 @@ export class SettingsEditorModel {
           }
         | undefined;
 
-    constructor(
-        catalog: SettingsCatalog,
-        private readonly projectScopeEnabled: boolean,
-    ) {
+    private readonly projectScopeEnabled: boolean;
+
+    constructor(catalog: SettingsCatalog, projectScopeEnabled: boolean) {
+        this.projectScopeEnabled = projectScopeEnabled;
         this.extensions = catalog.extensions.map((extension: CatalogExtensionSettings) => ({
             schema: extension.schema,
             global: layerDraft(extension.global),

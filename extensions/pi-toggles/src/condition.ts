@@ -17,26 +17,39 @@ export type ConditionEvaluation = {
 
 export type FactResolver = (name: string, args: FactArguments | undefined) => FactResolution;
 
-function combineAll(evaluations: readonly ConditionEvaluation[]): ConditionEvaluation {
-    const diagnostics = evaluations.flatMap((evaluation) => evaluation.diagnostics);
-    if (evaluations.some((evaluation) => evaluation.value === false)) {
-        return { value: false, diagnostics };
-    }
-    if (evaluations.some((evaluation) => evaluation.value === "unknown")) {
-        return { value: "unknown", diagnostics };
-    }
-    return { value: true, diagnostics };
-}
+const EMPTY_DIAGNOSTICS: readonly string[] = [];
 
-function combineAny(evaluations: readonly ConditionEvaluation[]): ConditionEvaluation {
-    const diagnostics = evaluations.flatMap((evaluation) => evaluation.diagnostics);
-    if (evaluations.some((evaluation) => evaluation.value === true)) {
-        return { value: true, diagnostics };
+function evaluateGroup(
+    mode: "all" | "any",
+    children: readonly Condition[],
+    evaluate: (child: Condition) => ConditionEvaluation,
+): ConditionEvaluation {
+    let decided = false;
+    let hasUnknown = false;
+    let diagnostics: string[] | undefined;
+
+    for (const child of children) {
+        const evaluation = evaluate(child);
+        if (mode === "all") {
+            if (evaluation.value === false) decided = true;
+            else if (evaluation.value === "unknown") hasUnknown = true;
+        } else if (evaluation.value === true) {
+            decided = true;
+        } else if (evaluation.value === "unknown") {
+            hasUnknown = true;
+        }
+
+        if (evaluation.diagnostics.length > 0) {
+            diagnostics ??= [];
+            diagnostics.push(...evaluation.diagnostics);
+        }
     }
-    if (evaluations.some((evaluation) => evaluation.value === "unknown")) {
-        return { value: "unknown", diagnostics };
-    }
-    return { value: false, diagnostics };
+
+    let value: ConditionValue = mode === "all";
+    if (decided) value = mode === "any";
+    else if (hasUnknown) value = "unknown";
+
+    return { value, diagnostics: diagnostics ?? EMPTY_DIAGNOSTICS };
 }
 
 function unknownFact(
@@ -124,10 +137,10 @@ export function evaluateCondition(
     resolve: FactResolver,
 ): ConditionEvaluation {
     if ("all" in condition) {
-        return combineAll(condition.all.map((child) => evaluateCondition(child, resolve)));
+        return evaluateGroup("all", condition.all, (child) => evaluateCondition(child, resolve));
     }
     if ("any" in condition) {
-        return combineAny(condition.any.map((child) => evaluateCondition(child, resolve)));
+        return evaluateGroup("any", condition.any, (child) => evaluateCondition(child, resolve));
     }
     if ("not" in condition) {
         const evaluation = evaluateCondition(condition.not, resolve);

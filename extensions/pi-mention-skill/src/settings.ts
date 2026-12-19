@@ -3,7 +3,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadPiExtensionSettings } from "@zigai/pi-extension-settings/pi";
 
 import { definePrevalidatedExtensionSettings } from "@zigai/pi-extension-settings/runtime";
-import { MentionSkillSettings, extensionSettingsInput } from "./settings-input.ts";
+import { type MentionSkillSettings, extensionSettingsInput } from "./settings-input.ts";
 import prevalidatedSettings from "./settings.prevalidated.ts";
 
 export * from "./settings-input.ts";

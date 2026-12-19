@@ -14,7 +14,7 @@ import {
     PREVIEW_FULL_HEIGHT_SETTINGS_KEY,
     PREVIEW_SETTINGS_KEY,
     SETTINGS_KEY,
-    SettingsObject,
+    type SettingsObject,
     extensionSettingsInput,
 } from "./settings-input.ts";
 import prevalidatedSettings from "./settings.prevalidated.ts";
