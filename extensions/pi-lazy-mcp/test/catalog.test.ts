@@ -117,21 +117,24 @@ describe("catalog store", () => {
         expect(await readdir(directory)).toEqual(["occupied"]);
     });
 
-    it("keeps the previous file when the directory refuses new files", async () => {
-        const path = await catalogsFile();
-        saveCatalog(path, "sample:1", sample);
-        await chmod(dirname(path), 0o500);
-        try {
-            expect(() => {
-                saveCatalog(path, "other:1", { tools: [] });
-            }).toThrow();
+    it.skipIf(process.platform === "win32")(
+        "keeps the previous file when the directory refuses new files",
+        async () => {
+            const path = await catalogsFile();
+            saveCatalog(path, "sample:1", sample);
+            await chmod(dirname(path), 0o500);
+            try {
+                expect(() => {
+                    saveCatalog(path, "other:1", { tools: [] });
+                }).toThrow();
 
-            expect(readCatalogs(path).get("sample:1")).toEqual(sample);
-            expect(readCatalogs(path).has("other:1")).toBe(false);
-        } finally {
-            await chmod(dirname(path), 0o700);
-        }
-    });
+                expect(readCatalogs(path).get("sample:1")).toEqual(sample);
+                expect(readCatalogs(path).has("other:1")).toBe(false);
+            } finally {
+                await chmod(dirname(path), 0o700);
+            }
+        },
+    );
 
     it("creates a missing agent directory", async () => {
         const path = join(dirname(await catalogsFile()), "agent", "catalogs.json");

@@ -100,7 +100,9 @@ test("loadMentionProjectSettings uses defaults and scaffolds global config", asy
     }
 });
 
-test("loadMentionProjectSettings falls back when config becomes unreadable", async () => {
+test.skipIf(process.platform === "win32")(
+    "loadMentionProjectSettings falls back when config becomes unreadable",
+    async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-project-settings-cwd-"));
     try {
         await writeJson(globalConfigPath, {

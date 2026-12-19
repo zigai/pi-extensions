@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 import { TuiMainScreen, type Component, type Terminal } from "@earendil-works/pi-tui";
 import { installLinkedMethodPatch } from "@zigai/pi-extension-internals";
@@ -127,9 +126,7 @@ test.each([1, 2, 3, 4, 5, 6, 7])(
 );
 
 test("real process-terminal cursor visibility stays inside the synchronized frame", () => {
-    const source = fileURLToPath(
-        new URL("../src/main-screen-synchronized-output.ts", import.meta.url),
-    );
+    const source = new URL("../src/main-screen-synchronized-output.ts", import.meta.url).href;
     const output = execFileSync(
         process.execPath,
         [

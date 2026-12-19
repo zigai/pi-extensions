@@ -476,7 +476,11 @@ describe("script preview events", () => {
         );
         const backend = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                javascript: { kind: "javascript", command: [executable], imports: "omit" },
+                javascript: {
+                    kind: "javascript",
+                    command: [process.execPath, executable],
+                    imports: "omit",
+                },
             }),
         );
         if (backend === undefined) throw new Error("Expected a configured formatter");

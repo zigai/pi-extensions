@@ -252,38 +252,49 @@ describe("global presentation config", () => {
         });
     });
 
-    it("classifies permission failures with only safe file-role and error-code context", () => {
-        const agentDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-agent-"));
-        const projectDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-project-"));
-        const projectConfigPath = join(projectDir, CONFIG_DIR_NAME, "pi-typed-args", "config.json");
-        writeProjectConfig(projectDir, { appearance: { secretValue: "do-not-report" } });
-        chmodSync(projectConfigPath, 0o000);
+    it.skipIf(process.platform === "win32")(
+        "classifies permission failures with only safe file-role and error-code context",
+        () => {
+            const agentDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-agent-"));
+            const projectDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-project-"));
+            const projectConfigPath = join(
+                projectDir,
+                CONFIG_DIR_NAME,
+                "pi-typed-args",
+                "config.json",
+            );
+            writeProjectConfig(projectDir, { appearance: { secretValue: "do-not-report" } });
+            chmodSync(projectConfigPath, 0o000);
 
-        try {
-            withAgentDir(agentDir, () => {
-                const snapshot = resolvePiTypedCommandsConfigSnapshot({
-                    cwd: projectDir,
-                    projectTrusted: true,
+            try {
+                withAgentDir(agentDir, () => {
+                    const snapshot = resolvePiTypedCommandsConfigSnapshot({
+                        cwd: projectDir,
+                        projectTrusted: true,
+                    });
+
+                    assert.equal(snapshot.project.status, "read-failed");
+                    assert.deepEqual(snapshot.diagnostics, [
+                        {
+                            code: "config.read.failed",
+                            operation: "read",
+                            fileRole: "project-config",
+                            errorCode: "EACCES",
+                            message:
+                                "pi-typed-args configuration read failed for project-config (EACCES)",
+                        },
+                    ]);
+                    assert.doesNotMatch(JSON.stringify(snapshot.diagnostics), /do-not-report/);
+                    assert.doesNotMatch(
+                        JSON.stringify(snapshot.diagnostics),
+                        new RegExp(projectDir),
+                    );
                 });
-
-                assert.equal(snapshot.project.status, "read-failed");
-                assert.deepEqual(snapshot.diagnostics, [
-                    {
-                        code: "config.read.failed",
-                        operation: "read",
-                        fileRole: "project-config",
-                        errorCode: "EACCES",
-                        message:
-                            "pi-typed-args configuration read failed for project-config (EACCES)",
-                    },
-                ]);
-                assert.doesNotMatch(JSON.stringify(snapshot.diagnostics), /do-not-report/);
-                assert.doesNotMatch(JSON.stringify(snapshot.diagnostics), new RegExp(projectDir));
-            });
-        } finally {
-            chmodSync(projectConfigPath, 0o600);
-        }
-    });
+            } finally {
+                chmodSync(projectConfigPath, 0o600);
+            }
+        },
+    );
 
     it("preserves scaffold write failures as structured outcomes", () => {
         const parent = mkdtempSync(join(tmpdir(), "pi-typed-appearance-agent-"));

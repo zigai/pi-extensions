@@ -25,7 +25,7 @@ function configurationJsonBlock(path: string): unknown {
     const source = readFileSync(path, "utf8");
     const heading = source.search(/^#{1,2} Configuration$/mu);
     assert.notEqual(heading, -1, `${path} must contain a Configuration section`);
-    const match = /```json\n([\s\S]*?)\n```/u.exec(source.slice(heading));
+    const match = /```json\r?\n([\s\S]*?)\r?\n```/u.exec(source.slice(heading));
     assert.ok(match, `${path} must contain a JSON configuration block`);
     return JSON.parse(match[1] ?? "");
 }

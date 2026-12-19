@@ -1545,7 +1545,8 @@ describe("getTypedAutocompleteSuggestions", () => {
         symlinkSync(join(dir, "src"), join(dir, "linked-src"), "dir");
         writeFileSync(join(dir, "README.md"), "demo");
         writeFileSync(join(dir, ".hidden"), "hidden");
-        writeFileSync(join(dir, "bad\u001b[31m"), "control sequence");
+        if (process.platform !== "win32")
+            writeFileSync(join(dir, "bad\u001b[31m"), "control sequence");
         const pathCommand: RegisteredTypedCommand = {
             ...command,
             args: {

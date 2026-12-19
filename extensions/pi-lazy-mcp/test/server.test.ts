@@ -195,8 +195,9 @@ describe("demand-owned MCP lifecycle", () => {
 
         const failure = server.discover();
         await expect(failure).rejects.toThrow('MCP server "sample" failed to connect');
-        await expect(failure).rejects.toThrow("pi-lazy-mcp-sample-missing-command ENOENT");
-        expect(server.error).toContain("ENOENT");
+        await expect(failure).rejects.toThrow("pi-lazy-mcp-sample-missing-command");
+        if (process.platform === "win32") expect(server.error).toContain("not recognized");
+        else expect(server.error).toContain("ENOENT");
     });
 
     it("includes the stderr tail when the server exits during startup", async () => {

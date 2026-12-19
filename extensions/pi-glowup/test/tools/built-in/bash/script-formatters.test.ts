@@ -134,7 +134,7 @@ describe("script formatter settings", () => {
         );
         const formatter = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                javascript: { kind: "javascript", command: [executable] },
+                javascript: { kind: "javascript", command: [process.execPath, executable] },
             }),
         );
         const invocation = {
@@ -157,7 +157,7 @@ describe("script formatter settings", () => {
         );
         const formatter = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                typescript: { kind: "typescript", command: [executable] },
+                typescript: { kind: "typescript", command: [process.execPath, executable] },
             }),
         );
         const formatted = await formatScriptInvocation(
@@ -181,7 +181,7 @@ describe("script formatter settings", () => {
         const warnings: string[] = [];
         const formatter = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                typescript: { kind: "typescript", command: [executable] },
+                typescript: { kind: "typescript", command: [process.execPath, executable] },
             }),
             (message) => {
                 warnings.push(message);
@@ -216,7 +216,7 @@ describe("script formatter settings", () => {
             const warnings: string[] = [];
             const formatter = createCommandScriptFormatter(
                 parseScriptFormatterCommandsValue({
-                    [language]: { kind: language, command: [executable] },
+                    [language]: { kind: language, command: [process.execPath, executable] },
                 }),
                 (message) => {
                     warnings.push(message);
@@ -274,8 +274,8 @@ describe("script formatter settings", () => {
         );
         const formatter = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                javascript: { kind: "javascript", command: [executable] },
-                typescript: { kind: "typescript", command: [executable] },
+                javascript: { kind: "javascript", command: [process.execPath, executable] },
+                typescript: { kind: "typescript", command: [process.execPath, executable] },
             }),
         );
         const code = 'const view=<article role="note">Ready</article>;';
@@ -851,7 +851,7 @@ describe("script formatter settings", () => {
             expect(existsSync(marker)).toBe(true);
             expect(getScriptFormatterWorkload()).toEqual({ active: 1, queued: 0 });
             const pid = Number(readFileSync(marker, "utf8"));
-            process.kill(pid, 0);
+            if (process.platform !== "win32") process.kill(pid, 0);
             await vi.waitUntil(() => getScriptFormatterWorkload().active === 0);
             expect(() => process.kill(pid, 0)).toThrow("ESRCH");
             expect(warnings).toHaveLength(1);

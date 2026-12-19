@@ -512,7 +512,11 @@ describe("per-server failures", () => {
                 expect(errors).toEqual([]);
 
                 const report = stderr.mock.calls.flat().join("");
-                expect(report).toContain("pi-lazy-mcp-sample-missing-command ENOENT");
+                if (process.platform === "win32")
+                    expect(report).toContain(
+                        'missing-command: MCP server "missing-command" failed to connect',
+                    );
+                else expect(report).toContain("pi-lazy-mcp-sample-missing-command ENOENT");
                 expect(report).toContain("environment variable: SAMPLE_UNSET");
                 expect(report).toContain("uses-oauth: uses auth or oauth");
                 expect(report).toContain("uses-auth: uses auth or oauth");
@@ -524,7 +528,8 @@ describe("per-server failures", () => {
                 expect(status).toContain("disabled: disabled");
                 expect(status).toContain("uses-oauth: unsupported");
                 expect(status).toContain("healthy: dormant, 1 tools (direct)");
-                expect(status).toContain("ENOENT");
+                if (process.platform === "win32") expect(status).toContain("not recognized");
+                else expect(status).toContain("ENOENT");
                 expect(status).toContain('server "invalid"');
                 expect(errors).toEqual([]);
             },

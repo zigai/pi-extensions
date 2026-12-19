@@ -518,31 +518,34 @@ Use {args.path}.
         assert.equal(invalid.status, "invalid");
     });
 
-    it("reports permission failures without exposing paths or dependency messages", () => {
-        const dir = mkdtempSync(join(tmpdir(), "pi-typed-skill-permission-"));
-        const skillPath = join(dir, "SKILL.md");
-        writeFileSync(skillPath, "private skill source");
-        chmodSync(skillPath, 0o000);
+    it.skipIf(process.platform === "win32")(
+        "reports permission failures without exposing paths or dependency messages",
+        () => {
+            const dir = mkdtempSync(join(tmpdir(), "pi-typed-skill-permission-"));
+            const skillPath = join(dir, "SKILL.md");
+            writeFileSync(skillPath, "private skill source");
+            chmodSync(skillPath, 0o000);
 
-        try {
-            const result = readTypedSkillMetadataResult(skillPath, { fallbackName: "demo" });
-            assert.equal(result.status, "invalid");
+            try {
+                const result = readTypedSkillMetadataResult(skillPath, { fallbackName: "demo" });
+                assert.equal(result.status, "invalid");
 
-            if (result.status === "invalid") {
-                assert.equal(
-                    diagnosticMessages(result.diagnostics),
-                    "failed to read typed arguments (EACCES)",
-                );
-                assert.doesNotMatch(JSON.stringify(result.diagnostics.diagnostics), /private/);
-                assert.doesNotMatch(
-                    JSON.stringify(result.diagnostics.diagnostics),
-                    new RegExp(dir),
-                );
+                if (result.status === "invalid") {
+                    assert.equal(
+                        diagnosticMessages(result.diagnostics),
+                        "failed to read typed arguments (EACCES)",
+                    );
+                    assert.doesNotMatch(JSON.stringify(result.diagnostics.diagnostics), /private/);
+                    assert.doesNotMatch(
+                        JSON.stringify(result.diagnostics.diagnostics),
+                        new RegExp(dir),
+                    );
+                }
+            } finally {
+                chmodSync(skillPath, 0o600);
             }
-        } finally {
-            chmodSync(skillPath, 0o600);
-        }
-    });
+        },
+    );
 
     it("reads top-level arguments from a real SKILL.md file", () => {
         const dir = mkdtempSync(join(tmpdir(), "pi-typed-skill-"));

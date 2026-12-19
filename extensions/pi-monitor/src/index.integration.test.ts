@@ -33,6 +33,7 @@ import {
 const monitorParser = Compile(monitorSchema);
 const addressParser = Compile(Type.Object({ port: Type.Integer() }));
 const stopParser = Compile(stopOutputSchema);
+const notificationParser = Compile(Type.String());
 
 let session: AgentSession | undefined;
 let root: string | undefined;
@@ -182,7 +183,8 @@ async function createRuntime() {
             .filter((message) => message.role === "custom")
             .map((message) => {
                 expect(message).toMatchObject({ customType: "pi-monitor.notification" });
-                return JSON.stringify(message.content);
+
+                return notificationParser.Parse(message.content);
             });
     }
 
@@ -263,10 +265,11 @@ it("expires at its timeout with one notice and stops the command", async () => {
     const runtime = await createRuntime();
     await runtime.session.prompt("Start watching");
     const ticks = join(runtime.cwd, "ticks");
+    const shellTicks = `'${ticks.replaceAll("'", "'\\''")}'`;
 
     await runtime.start({
         description: "quiet watcher",
-        command: `while :; do echo x >> ${ticks}; sleep 0.05; done`,
+        command: `while :; do echo x >> ${shellTicks}; sleep 0.05; done`,
         timeout: 1,
     });
 
@@ -284,10 +287,11 @@ it("stops a monitor quietly and returns lines that were not delivered", async ()
     const runtime = await createRuntime();
     await runtime.session.prompt("Start watching");
     const ticks = join(runtime.cwd, "ticks");
+    const shellTicks = `'${ticks.replaceAll("'", "'\\''")}'`;
 
     const monitor = await runtime.start({
         description: "ticker",
-        command: `printf 'pending line'; while :; do echo x >> ${ticks}; sleep 0.05; done`,
+        command: `printf 'pending line'; while :; do echo x >> ${shellTicks}; sleep 0.05; done`,
     });
     await expect
         .poll(async () => (await stat(ticks).catch(() => undefined))?.size ?? 0)
@@ -311,10 +315,11 @@ it("stops running monitors when the session shuts down", async () => {
     const runtime = await createRuntime();
     await runtime.session.prompt("Start watching");
     const ticks = join(runtime.cwd, "ticks");
+    const shellTicks = `'${ticks.replaceAll("'", "'\\''")}'`;
 
     await runtime.start({
         description: "ticker",
-        command: `while :; do echo x >> ${ticks}; sleep 0.05; done`,
+        command: `while :; do echo x >> ${shellTicks}; sleep 0.05; done`,
     });
     await expect
         .poll(async () => (await stat(ticks).catch(() => undefined))?.size ?? 0)

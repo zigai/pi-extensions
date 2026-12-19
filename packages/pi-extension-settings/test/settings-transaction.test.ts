@@ -114,7 +114,8 @@ describe("settings transactions", () => {
         });
         expect(reloaded.globalRevision).toBe(result.revision);
         expect(reloaded.settings).toMatchObject({ enabled: false, mode: "expanded" });
-        expect((await stat(setup.loaded.globalConfigPath)).mode & 0o777).toBe(0o640);
+        if (process.platform !== "win32")
+            expect((await stat(setup.loaded.globalConfigPath)).mode & 0o777).toBe(0o640);
         const directoryEntries = await readdir(dirname(setup.loaded.globalConfigPath));
         expect(directoryEntries.some((entry) => entry.endsWith(".tmp"))).toBe(false);
         expect(directoryEntries.some((entry) => entry.endsWith(".lock"))).toBe(false);
@@ -497,7 +498,8 @@ describe("settings transactions", () => {
             mode: "expanded",
         });
 
-        expect((await stat(projectPath)).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32")
+            expect((await stat(projectPath)).mode & 0o777).toBe(0o600);
         const reloaded = loadPiExtensionSettings(setup.definition, setup.context, {
             bundledSchema: setup.bundledSchema,
         });

@@ -72,6 +72,7 @@ afterEach(async () => {
 
 async function blockingCommand(): Promise<{ command: string; connection: Promise<Socket> }> {
     const listener = createServer((socket) => {
+        socket.on("error", () => undefined);
         sockets.push(socket);
     });
     server = listener;
@@ -140,11 +141,19 @@ it("keeps full UTF-8 output on disk while bounding the preview with Pi's normal 
     expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);
 });
 
+async function waitForClose(socket: Socket): Promise<void> {
+    if (socket.closed) return;
+
+    await new Promise<void>((resolve) => {
+        socket.once("close", resolve);
+    });
+}
+
 it("stops a running command, closes its connection, and makes repeated stops harmless", async () => {
     const fixture = await blockingCommand();
     const job = commands.start(fixture.command, directory);
     const socket = await fixture.connection;
-    const disconnected = once(socket, "close");
+    const disconnected = waitForClose(socket);
 
     const stopped = await commands.stop(job.id);
     await disconnected;
@@ -158,7 +167,7 @@ it("shutdown stops owned work and suppresses completion notifications", async ()
     const fixture = await blockingCommand();
     const job = commands.start(fixture.command, directory);
     const socket = await fixture.connection;
-    const disconnected = once(socket, "close");
+    const disconnected = waitForClose(socket);
 
     await commands.dispose();
     await disconnected;
@@ -355,7 +364,7 @@ it("stops a task at its deadline with its child processes and reports the timeou
     const fixture = await blockingCommand();
     const job = commands.start(fixture.command, directory, { timeout: 1 });
     const socket = await fixture.connection;
-    const disconnected = once(socket, "close");
+    const disconnected = waitForClose(socket);
 
     const timedOut = await nextCompletion;
     await disconnected;

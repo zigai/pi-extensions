@@ -12,6 +12,10 @@ async function waitForMicrotask(): Promise<void> {
 }
 
 async function getGitOutput(cwd: string, args: readonly string[]): Promise<string> {
+    let gitConfigGlobal = devNull;
+
+    if (process.platform === "win32") gitConfigGlobal = "nul";
+
     return new Promise((resolve, reject) => {
         execFile(
             "git",
@@ -21,7 +25,7 @@ async function getGitOutput(cwd: string, args: readonly string[]): Promise<strin
                 windowsHide: true,
                 env: {
                     ...process.env,
-                    GIT_CONFIG_GLOBAL: devNull,
+                    GIT_CONFIG_GLOBAL: gitConfigGlobal,
                     GIT_CONFIG_NOSYSTEM: "1",
                 },
             },

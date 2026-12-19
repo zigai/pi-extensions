@@ -57,7 +57,7 @@ function formatter() {
     const log = join(directory, "inputs.jsonl");
 
     // Real esbuild printer, with an input journal to verify subprocess isolation.
-    const program = `const fs=require('node:fs');const esbuild=require(${JSON.stringify(import.meta.resolve("esbuild").replace("file://", ""))});const code=fs.readFileSync(0,'utf8');fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(code)+'\\n');process.stdout.write(esbuild.transformSync(code,{loader:'ts',legalComments:'inline'}).code);`;
+    const program = `const fs=require('node:fs');const esbuild=require(${JSON.stringify(fileURLToPath(import.meta.resolve("esbuild")))});const code=fs.readFileSync(0,'utf8');fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(code)+'\\n');process.stdout.write(esbuild.transformSync(code,{loader:'ts',legalComments:'inline'}).code);`;
     const result = createCommandScriptFormatter(
         parseScriptFormatterCommandsValue({
             javascript: { kind: "command", command: [process.execPath, "-e", program] },

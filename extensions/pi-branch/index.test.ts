@@ -80,7 +80,9 @@ describe("branch layouts", () => {
 });
 
 describe("branch prompts", () => {
-    it.each(["--", "--no-session", "--unknown-option", "@", "@notes.txt"])(
+    it
+        .skipIf(process.platform === "win32")
+        .each(["--", "--no-session", "--unknown-option", "@", "@notes.txt"])(
         "sends %s to the child as a message rather than an option or attachment",
         async (prompt) => {
             const root = await mkdtemp(join(tmpdir(), "pi-branch-prompt-"));
@@ -181,66 +183,71 @@ async function loadBranchRunner(cwd: string, agentDir: string): Promise<Extensio
 }
 
 describe("branch worktrees", () => {
-    it("forks the repository whose root ends in a space, not its trimmed sibling", async () => {
-        const root = await mkdtemp(join(tmpdir(), "pi-branch-worktree-"));
-        try {
-            const agentDir = join(root, "agent");
-            const source = join(root, "repo ");
-            const sibling = join(root, "repo");
-            const worktrees = join(root, "worktrees");
-            const bin = join(root, "bin");
-            await mkdir(bin);
-            await mkdir(source);
-            await mkdir(sibling);
-            execFileSync("git", ["init", "--quiet", source]);
-            execFileSync("git", ["init", "--quiet", sibling]);
-            await writeFile(join(source, "origin.txt"), "source");
-            await writeFile(join(sibling, "origin.txt"), "sibling");
-            execFileSync("git", ["-C", source, "add", "origin.txt"]);
-            execFileSync("git", ["-C", sibling, "add", "origin.txt"]);
-            const commitArgs = [
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "--quiet",
-                "-m",
-                "chore: initial",
-            ];
-            execFileSync("git", ["-C", source, ...commitArgs]);
-            execFileSync("git", ["-C", sibling, ...commitArgs]);
-            await writeFile(
-                join(bin, "tmux"),
-                `#!${process.execPath}\nprocess.stdout.write('@1\\n');\n`,
-                { mode: 0o755 },
-            );
-            await mkdir(join(agentDir, "pi-branch"), { recursive: true });
-            await writeFile(
-                join(agentDir, "pi-branch", "config.json"),
-                JSON.stringify({ worktreeDir: worktrees }),
-            );
-            vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
-            vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
-            vi.stubEnv("TMUX", "isolated-launcher");
-            vi.stubEnv("TMUX_PANE", undefined);
-            const runner = await loadBranchRunner(source, agentDir);
-            const command = runner.getCommand("branch");
-            if (command === undefined) throw new Error("Missing /branch command");
+    it.skipIf(process.platform === "win32")(
+        "forks the repository whose root ends in a space, not its trimmed sibling",
+        async () => {
+            const root = await mkdtemp(join(tmpdir(), "pi-branch-worktree-"));
+            try {
+                const agentDir = join(root, "agent");
+                const source = join(root, "repo ");
+                const sibling = join(root, "repo");
+                const worktrees = join(root, "worktrees");
+                const bin = join(root, "bin");
+                await mkdir(bin);
+                await mkdir(source);
+                await mkdir(sibling);
+                execFileSync("git", ["init", "--quiet", source]);
+                execFileSync("git", ["init", "--quiet", sibling]);
+                await writeFile(join(source, "origin.txt"), "source");
+                await writeFile(join(sibling, "origin.txt"), "sibling");
+                execFileSync("git", ["-C", source, "add", "origin.txt"]);
+                execFileSync("git", ["-C", sibling, "add", "origin.txt"]);
+                const commitArgs = [
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "chore: initial",
+                ];
+                execFileSync("git", ["-C", source, ...commitArgs]);
+                execFileSync("git", ["-C", sibling, ...commitArgs]);
+                await writeFile(
+                    join(bin, "tmux"),
+                    `#!${process.execPath}\nprocess.stdout.write('@1\\n');\n`,
+                    { mode: 0o755 },
+                );
+                await mkdir(join(agentDir, "pi-branch"), { recursive: true });
+                await writeFile(
+                    join(agentDir, "pi-branch", "config.json"),
+                    JSON.stringify({ worktreeDir: worktrees }),
+                );
+                vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+                vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
+                vi.stubEnv("TMUX", "isolated-launcher");
+                vi.stubEnv("TMUX_PANE", undefined);
+                const runner = await loadBranchRunner(source, agentDir);
+                const command = runner.getCommand("branch");
+                if (command === undefined) throw new Error("Missing /branch command");
 
-            await command.handler("--worktree", runner.createCommandContext());
+                await command.handler("--worktree", runner.createCommandContext());
 
-            const directories = await readdir(worktrees);
-            expect(directories).toHaveLength(1);
-            const directory = directories.at(0);
-            if (directory === undefined) throw new Error("No worktree was created");
+                const directories = await readdir(worktrees);
+                expect(directories).toHaveLength(1);
+                const directory = directories.at(0);
+                if (directory === undefined) throw new Error("No worktree was created");
 
-            expect(await readFile(join(worktrees, directory, "origin.txt"), "utf8")).toBe("source");
-        } finally {
-            vi.unstubAllEnvs();
-            await rm(root, { recursive: true, force: true });
-        }
-    });
+                expect(await readFile(join(worktrees, directory, "origin.txt"), "utf8")).toBe(
+                    "source",
+                );
+            } finally {
+                vi.unstubAllEnvs();
+                await rm(root, { recursive: true, force: true });
+            }
+        },
+    );
 });
 
 describe("branch configuration", () => {

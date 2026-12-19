@@ -110,7 +110,7 @@ describe("file operations", () => {
 
         expect(status).toBe("unchanged");
         expect(readFileSync(path, "utf8")).toBe("competitor\n");
-        expect(statSync(path).mode & 0o777).toBe(0o400);
+        if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o400);
         expect(readdirSync(root)).toEqual(["config.json"]);
     });
 
@@ -147,7 +147,7 @@ describe("file operations", () => {
         expect(() => writeTextAtomically(join(parentFile, "child"), "x")).toThrow();
     });
 
-    it("throws for a read-only directory", () => {
+    it.skipIf(process.platform === "win32")("throws for a read-only directory", () => {
         const root = temporaryDirectory();
         const locked = join(root, "locked");
         mkdirSync(locked);
@@ -172,12 +172,12 @@ describe("file operations", () => {
 
         await writeTextAtomicallyAsync(path, "first\n");
         expect(await readTextIfPresentAsync(path)).toBe("first\n");
-        expect((await stat(path)).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600);
 
         await chmod(path, 0o640);
         await writeTextAtomicallyAsync(path, "second\n");
         expect(await readFile(path, "utf8")).toBe("second\n");
-        expect((await stat(path)).mode & 0o777).toBe(0o640);
+        if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o640);
         expect(await readdir(join(root, "nested"))).toEqual(["config.json"]);
     });
 

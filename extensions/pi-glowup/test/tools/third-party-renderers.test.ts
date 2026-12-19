@@ -1303,7 +1303,7 @@ describe("third-party tool renderers", () => {
         );
         const formatter = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                javascript: { kind: "javascript", command: [executable] },
+                javascript: { kind: "javascript", command: [process.execPath, executable] },
             }),
         );
         const preview = createCodemodePreview(() => formatter);
@@ -1435,7 +1435,11 @@ describe("third-party tool renderers", () => {
         );
         const backend = createCommandScriptFormatter(
             parseScriptFormatterCommandsValue({
-                javascript: { kind: "javascript", command: [executable], imports: "omit" },
+                javascript: {
+                    kind: "javascript",
+                    command: [process.execPath, executable],
+                    imports: "omit",
+                },
             }),
         );
         if (backend === undefined) throw new Error("Expected formatter");

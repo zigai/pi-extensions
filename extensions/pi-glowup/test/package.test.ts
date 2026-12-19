@@ -86,7 +86,7 @@ describe("package manifest", () => {
         const publishedFiles = readPackageJson().files;
         for (const file of visitedFiles) {
             expect(publishedFiles, `Public dependency must be shipped: ${file}`).toContain(
-                relative(process.cwd(), file),
+                relative(process.cwd(), file).replaceAll("\\", "/"),
             );
 
             expect(file).not.toMatch(
@@ -296,8 +296,12 @@ try {
             stdio: "pipe",
         });
 
-        execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", root], {
+        let npm = "npm";
+        if (process.platform === "win32") npm = "npm.cmd";
+
+        execFileSync(npm, ["pack", "--ignore-scripts", "--pack-destination", root], {
             cwd: buildRoot,
+            shell: process.platform === "win32",
             stdio: "pipe",
         });
         const archive = (await readdir(root)).find((name) => name.endsWith(".tgz"));
@@ -448,8 +452,12 @@ try {
             stdio: "pipe",
         });
 
-        execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", root], {
+        let npm = "npm";
+        if (process.platform === "win32") npm = "npm.cmd";
+
+        execFileSync(npm, ["pack", "--ignore-scripts", "--pack-destination", root], {
             cwd: buildRoot,
+            shell: process.platform === "win32",
             stdio: "pipe",
         });
         const archives = (await readdir(root)).filter((name) => name.endsWith(".tgz"));

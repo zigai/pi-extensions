@@ -48,7 +48,7 @@ test("settings diagnostics identify the extension, artifact, and recovery action
     });
 
     assert.match(message, /^\[pi-model-modes\]/);
-    assert.match(message, /extensions\/pi-model-modes\/config\.schema\.json/);
+    assert.match(message, /extensions[\\/]pi-model-modes[\\/]config\.schema\.json/);
     assert.match(message, /npm run config:generate/);
     assert.match(message, /reinstall or update the extension/);
 });

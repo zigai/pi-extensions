@@ -19,6 +19,11 @@ import { Value } from "typebox/value";
 import { expect, it } from "vitest";
 
 const execute = promisify(execFile);
+
+let npmCommand = "npm";
+if (process.platform === "win32") npmCommand = "npm.cmd";
+
+const npmShell = process.platform === "win32";
 const repositoryDir = fileURLToPath(new URL("../", import.meta.url));
 const packageVersionSchema = Type.Object({ version: Type.String({ minLength: 1 }) });
 
@@ -46,9 +51,10 @@ it("loads the packed production install in Pi and restores persisted naming prog
             npm_config_fetch_retries: "0",
             npm_config_fetch_timeout: "30000",
         };
-        await execute("npm", ["pack", "--pack-destination", installDir], {
+        await execute(npmCommand, ["pack", "--pack-destination", installDir], {
             cwd: repositoryDir,
             env,
+            shell: npmShell,
             timeout: 30_000,
         });
         const archives = (await readdir(installDir)).filter((name) => name.endsWith(".tgz"));
@@ -62,7 +68,7 @@ it("loads the packed production install in Pi and restores persisted naming prog
             new URL("..", import.meta.resolve("@zigai/pi-extension-settings")),
         );
         const settingsPack = await execute(
-            "npm",
+            npmCommand,
             [
                 "pack",
                 "--ignore-scripts",
@@ -71,7 +77,7 @@ it("loads the packed production install in Pi and restores persisted naming prog
                 "--pack-destination",
                 installDir,
             ],
-            { cwd: settingsPackageDir, env, timeout: 30_000 },
+            { cwd: settingsPackageDir, env, shell: npmShell, timeout: 30_000 },
         );
         const packDescriptionSchema = Type.Object({ filename: Type.String() });
         const settingsPackOutput = Value.Parse(
@@ -113,16 +119,13 @@ it("loads the packed production install in Pi and restores persisted naming prog
             }),
         );
 
-        await execute(
-            "npm",
-            ["install", "--omit=dev", "--no-audit", "--no-fund", "--prefer-offline"],
-            {
-                cwd: installDir,
-                env,
-                timeout: 120_000,
-                maxBuffer: 4 * 1024 * 1024,
-            },
-        );
+        await execute(npmCommand, ["install", "--omit=dev", "--no-audit", "--no-fund"], {
+            cwd: installDir,
+            env,
+            shell: npmShell,
+            timeout: 120_000,
+            maxBuffer: 4 * 1024 * 1024,
+        });
         const installedPackage = join(installDir, "node_modules", "@zigai", "pi-autoname-session");
         expect(await realpath(installedPackage)).toBe(installedPackage);
         await access(join(installedPackage, "src", "settings.prevalidated.ts"));

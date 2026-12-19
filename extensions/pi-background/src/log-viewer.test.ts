@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,6 +90,7 @@ it("opens a sparse 3 GiB log, reaches its tail with End and returns Home with bo
     const file = await open(path, "w");
     const size = 3 * 1024 ** 3;
     try {
+        if (process.platform === "win32") execFileSync("fsutil", ["sparse", "setflag", path]);
         await file.truncate(size);
         await file.write(Buffer.from("first marker\n"), 0, 13, 0);
         const tail = Buffer.from("\nlast marker 😀\n");

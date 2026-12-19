@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { defineExtensionSettings } from "../src/definition.ts";
@@ -19,8 +20,8 @@ import { testDefinition, unpadTables } from "./fixture.ts";
 describe("settings paths", () => {
     it("centralizes global configs and schemas", () => {
         expect(resolveGlobalSettingsPaths("/agent", "pi-example")).toEqual({
-            configPath: "/agent/extension-settings/pi-example.json",
-            schemaPath: "/agent/extension-settings/schemas/pi-example.schema.json",
+            configPath: join("/agent", "extension-settings", "pi-example.json"),
+            schemaPath: join("/agent", "extension-settings", "schemas", "pi-example.schema.json"),
             schemaReference: "./schemas/pi-example.schema.json",
         });
 
@@ -31,8 +32,14 @@ describe("settings paths", () => {
 
     it("uses the configured Pi project directory name", () => {
         expect(resolveProjectSettingsPaths("/project", ".brand", "pi-example")).toEqual({
-            configPath: "/project/.brand/extension-settings/pi-example.json",
-            schemaPath: "/project/.brand/extension-settings/schemas/pi-example.schema.json",
+            configPath: join("/project", ".brand", "extension-settings", "pi-example.json"),
+            schemaPath: join(
+                "/project",
+                ".brand",
+                "extension-settings",
+                "schemas",
+                "pi-example.schema.json",
+            ),
             schemaReference: "./schemas/pi-example.schema.json",
         });
     });

@@ -78,7 +78,10 @@ test("full original text, user-only blocks, multiline/Unicode/literal AND matchi
 
 test("Git worktree identity groups subdirectories and symlinks, excludes separate worktree/non-Git prefix", async () => {
     const root = await fixture();
-    const a = join(root, "a ; literal ");
+    let projectName = "a ; literal ";
+    if (process.platform === "win32") projectName = "a ; literal";
+
+    const a = join(root, projectName);
     const other = join(root, "a-other");
     await mkdir(join(a, "sub"), { recursive: true });
     execFileSync("git", ["init", "-q", a]);

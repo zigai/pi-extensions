@@ -908,6 +908,7 @@ describe("extension lifecycle", () => {
                             javascript: {
                                 kind: "javascript",
                                 command: [
+                                    process.execPath,
                                     join(
                                         dirname(
                                             createRequire(import.meta.url).resolve(
@@ -1065,6 +1066,7 @@ describe("extension lifecycle", () => {
             javascript: {
                 kind: "javascript",
                 command: [
+                    process.execPath,
                     join(
                         dirname(createRequire(import.meta.url).resolve("oxfmt/package.json")),
                         "bin",

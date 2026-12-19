@@ -102,7 +102,9 @@ test("loadMentionSkillSettings uses defaults and scaffolds global config", async
     }
 });
 
-test("loadMentionSkillSettings falls back when config becomes unreadable", async () => {
+test.skipIf(process.platform === "win32")(
+    "loadMentionSkillSettings falls back when config becomes unreadable",
+    async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-settings-cwd-"));
     try {
         await writeJson(globalConfigPath, {

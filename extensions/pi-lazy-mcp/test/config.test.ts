@@ -329,16 +329,19 @@ describe("config value expansion", () => {
     });
 
     it("uses the trimmed output of a whole-value command", async () => {
-        await expect(resolveConfigValue("!printf ' from-command\\n'", "value")).resolves.toBe(
-            "from-command",
-        );
+        let command = "!printf ' from-command\\n'";
+        if (process.platform === "win32") command = `!node -e "console.log(' from-command')"`;
+
+        await expect(resolveConfigValue(command, "value")).resolves.toBe("from-command");
     });
 
     it("sees the environment inside a command", async () => {
         vi.stubEnv("SAMPLE_TOKEN", "sample-value");
-        await expect(resolveConfigValue('!printf "%s" "$SAMPLE_TOKEN"', "value")).resolves.toBe(
-            "sample-value",
-        );
+        let command = '!printf "%s" "$SAMPLE_TOKEN"';
+        if (process.platform === "win32")
+            command = `!node -e "process.stdout.write(process.env.SAMPLE_TOKEN ?? '')"`;
+
+        await expect(resolveConfigValue(command, "value")).resolves.toBe("sample-value");
     });
 
     it.each(["!exit 3", "!true"])("fails %s without echoing the command", async (value) => {

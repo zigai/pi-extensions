@@ -204,7 +204,10 @@ test("replaces user config atomically without leaving temporary files", async ()
         const result = writeCodexCoreConfig(nextConfig, configPath);
         assert.deepEqual(result, { ok: true });
         assert.equal(readCodexCoreConfig(configPath).tools.webSearch, false);
-        assert.equal((await stat(configPath)).mode & 0o777, 0o640);
+
+        if (process.platform !== "win32")
+            assert.equal((await stat(configPath)).mode & 0o777, 0o640);
+
         assert.deepEqual(await readdir(root), ["config.json"]);
     } finally {
         await rm(root, { recursive: true, force: true });

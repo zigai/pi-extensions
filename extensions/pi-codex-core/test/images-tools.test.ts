@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -375,8 +376,8 @@ test("loads image references with Pi's leading-at path convention", async () => 
 
         const relative = await loadImageContent("@input.png", root);
         const absolute = await loadImageContent(`@${imagePath}`, root);
-        assert.equal(relative.absolutePath, imagePath);
-        assert.equal(absolute.absolutePath, imagePath);
+        assert.equal(relative.absolutePath, realpathSync.native(imagePath));
+        assert.equal(absolute.absolutePath, realpathSync.native(imagePath));
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -415,7 +416,7 @@ test("view_image loads an image outside the workspace", async () => {
         );
 
         assert.equal(result.details.path, imagePath);
-        assert.equal(result.details.absolutePath, imagePath);
+        assert.equal(result.details.absolutePath, realpathSync.native(imagePath));
         assert.ok(result.content.some((item) => isRecord(item) && item.type === "image"));
     } finally {
         await rm(root, { recursive: true, force: true });

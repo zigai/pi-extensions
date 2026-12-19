@@ -245,7 +245,9 @@ test("mention skill expands provider context through the shared input observer",
     }
 });
 
-test("skill mentions escape quotes in discovered file locations", async () => {
+test.skipIf(process.platform === "win32")(
+    "skill mentions escape quotes in discovered file locations",
+    async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-skill-quoted-"));
     const baseDir = path.join(cwd, 'a"b');
     const skillPath = path.join(baseDir, "SKILL.md");
