@@ -1,4 +1,5 @@
 import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
+import { hasChromeItemAction, styleHoverSegment } from "@zigai/pi-tui-mouse";
 
 import { DEFAULT_RIGHT_MESSAGES_CONFIG, type RightMessagesConfig } from "./settings.ts";
 import { getStatusBarSnapshot, type StatusBarSegmentSnapshot } from "./status-bar-api.ts";
@@ -16,9 +17,17 @@ type SelectedRightMessage = {
     readonly message: string;
 };
 
+export type RenderedRightSegmentSpan = {
+    readonly id: string;
+    readonly offset: number;
+    readonly width: number;
+    readonly interactive: boolean;
+};
+
 export type RenderedRightMessage = {
     readonly text: string;
     readonly width: number;
+    readonly segments?: readonly RenderedRightSegmentSpan[];
 };
 
 function getRightMessagesConfig(): RightMessagesConfig {
@@ -173,27 +182,72 @@ function applySegmentStyle(segment: StatusBarSegmentSnapshot): string {
     return styled;
 }
 
-function selectRightStatusSegment(): string | undefined {
-    for (const segment of getStatusBarSnapshot().segments) {
-        if (!segment.states.includes("active")) continue;
-        return applySegmentStyle(segment);
-    }
-
-    return undefined;
+function selectActiveRightStatusSegments(): readonly StatusBarSegmentSnapshot[] {
+    return getStatusBarSnapshot().segments.filter((segment) => segment.states.includes("active"));
 }
 
 export function renderRightMessage(
     elapsedMs: number,
     viewportWidth: number,
     color: (text: string) => string,
+    hoveredSegmentId?: string,
 ): RenderedRightMessage | undefined {
-    const statusSegment = selectRightStatusSegment();
-    if (statusSegment !== undefined) {
-        const text = sliceByColumn(statusSegment, 0, viewportWidth);
-        const width = visibleWidth(text);
-        if (width === 0) return undefined;
+    const activeSegments = selectActiveRightStatusSegments();
+    if (activeSegments.length > 0) {
+        const separator = " · ";
+        const separatorWidth = visibleWidth(separator);
+        const parts: string[] = [];
+        const spans: RenderedRightSegmentSpan[] = [];
+        let remaining = viewportWidth;
+        let offset = 0;
 
-        return { text: color(text), width };
+        for (let index = 0; index < activeSegments.length; index += 1) {
+            const segment = activeSegments.at(index);
+            if (segment === undefined || remaining <= 0) break;
+
+            if (index > 0) {
+                if (remaining <= separatorWidth) break;
+
+                parts.push(color(separator));
+                remaining -= separatorWidth;
+                offset += separatorWidth;
+            }
+
+            const rawText = sliceByColumn(segment.text, 0, remaining);
+            const segWidth = visibleWidth(rawText);
+            if (segWidth === 0) continue;
+
+            const interactive = hasChromeItemAction(segment.action);
+            if (interactive && hoveredSegmentId === segment.id) {
+                parts.push(styleHoverSegment(rawText, undefined));
+            } else {
+                parts.push(
+                    color(
+                        applySegmentStyle({
+                            ...segment,
+                            text: rawText,
+                        }),
+                    ),
+                );
+            }
+
+            spans.push({
+                id: segment.id,
+                offset,
+                width: segWidth,
+                interactive,
+            });
+            remaining -= segWidth;
+            offset += segWidth;
+        }
+
+        if (offset === 0) return undefined;
+
+        return {
+            text: parts.join(""),
+            width: offset,
+            segments: spans,
+        };
     }
 
     const config = getRightMessagesConfig();

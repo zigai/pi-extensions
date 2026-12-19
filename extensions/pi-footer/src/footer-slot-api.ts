@@ -1,14 +1,28 @@
 import {
+    hasChromeItemAction,
+    type ChromeItemAction,
+    type ChromeItemComponentFactory,
+    type ChromeItemOverlayOptions,
+    type ChromeItemTriggerContext,
+} from "@zigai/pi-tui-mouse";
+
+import {
     FOOTER_CUSTOM_SLOT_ID_PATTERN,
     type FooterCustomSlotId,
     type FooterSide,
+    type FooterSlotId,
     type FooterSlotSnapshot,
 } from "./footer-model.ts";
 
 const FOOTER_SLOT_STATE = Symbol.for("zigai.pi-footer.slot-state.v1");
 const CUSTOM_SLOT_ID_REGEX = new RegExp(FOOTER_CUSTOM_SLOT_ID_PATTERN);
 
-export type FooterSlotRegistration = {
+export type FooterSlotTriggerContext = ChromeItemTriggerContext;
+export type FooterSlotComponentFactory = ChromeItemComponentFactory;
+export type FooterSlotOverlayOptions = ChromeItemOverlayOptions;
+export type FooterSlotAction = ChromeItemAction;
+
+export type FooterSlotRegistration = FooterSlotAction & {
     readonly id: string;
 
     /** Side used when the user has not placed or hidden this slot in config. */
@@ -22,6 +36,9 @@ export type FooterSlotHandle = {
     /** Replace this slot's visible text. Empty or whitespace-only text hides the slot. */
     setText(text: string): void;
 
+    /** Replace or clear this slot's interactive mouse/keyboard action. */
+    setAction(action: FooterSlotAction | undefined): void;
+
     clear(): void;
 
     /** Remove this slot registration. Stale handles become inert after disposal. */
@@ -33,6 +50,7 @@ type MutableFooterSlot = {
     readonly owner: symbol;
     defaultSide?: FooterSide;
     text?: string;
+    action?: FooterSlotAction;
 };
 
 type FooterSlotState = {
@@ -73,6 +91,18 @@ function parseFooterSide(value: string | undefined): FooterSide | undefined {
     if (value === undefined) return undefined;
     if (value === "left" || value === "right") return value;
     throw new Error(`[pi-footer] Custom footer slot defaultSide must be "left" or "right".`);
+}
+
+function extractSlotAction(source: FooterSlotAction | undefined): FooterSlotAction | undefined {
+    if (source === undefined || !hasChromeItemAction(source)) return undefined;
+
+    return {
+        onActivate: source.onActivate,
+        component: source.component,
+        overlay: source.overlay,
+        description: source.description,
+        defaultShortcut: source.defaultShortcut,
+    };
 }
 
 function sanitizeSlotText(text: string): string {
@@ -130,6 +160,11 @@ export function registerFooterSlot(registration: FooterSlotRegistration): Footer
         slot.text = text;
     }
 
+    const action = extractSlotAction(registration);
+    if (action !== undefined) {
+        slot.action = action;
+    }
+
     state.slots.delete(id);
     state.slots.set(id, slot);
     emitFooterSlotUpdates(state);
@@ -164,6 +199,21 @@ export function registerFooterSlot(registration: FooterSlotRegistration): Footer
 
             emitFooterSlotUpdates(state);
         },
+        setAction(nextAction: FooterSlotAction | undefined): void {
+            const current = getOwnedSlot();
+            if (current === undefined) return;
+
+            const normalized = extractSlotAction(nextAction);
+            if (normalized === undefined) {
+                if (current.action === undefined) return;
+
+                delete current.action;
+            } else {
+                current.action = normalized;
+            }
+
+            emitFooterSlotUpdates(state);
+        },
         clear(): void {
             const current = getOwnedSlot();
             if (current === undefined) return;
@@ -193,20 +243,32 @@ export function subscribeFooterSlotUpdates(listener: () => void): () => void {
     };
 }
 
+export function getFooterSlotAction(slotId: FooterSlotId): FooterSlotAction | undefined {
+    for (const slot of getFooterSlotState().slots.values()) {
+        if (slot.id === slotId) return slot.action;
+    }
+
+    return undefined;
+}
+
 export function getFooterSlotSnapshots(): FooterSlotSnapshot[] {
     const snapshots: FooterSlotSnapshot[] = [];
     for (const slot of getFooterSlotState().slots.values()) {
         if (slot.text === undefined) continue;
 
-        const snapshot: FooterSlotSnapshot = {
+        let snapshot: FooterSlotSnapshot = {
             id: slot.id,
             text: slot.text,
         };
         if (slot.defaultSide !== undefined) {
-            snapshots.push({ ...snapshot, defaultSide: slot.defaultSide });
-        } else {
-            snapshots.push(snapshot);
+            snapshot = { ...snapshot, defaultSide: slot.defaultSide };
         }
+
+        if (slot.action !== undefined) {
+            snapshot = { ...snapshot, action: slot.action };
+        }
+
+        snapshots.push(snapshot);
     }
 
     return snapshots;

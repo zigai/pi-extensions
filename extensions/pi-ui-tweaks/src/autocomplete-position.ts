@@ -1,4 +1,9 @@
-import { Editor, getKeybindings } from "@earendil-works/pi-tui";
+import {
+    Editor,
+    getKeybindings,
+    type TuiMouseEvent,
+    type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 
 import {
     reportExtensionDiagnostic,
@@ -9,6 +14,7 @@ import {
 
 const AUTOCOMPLETE_POSITION_PATCHED = Symbol.for("zigai.pi-ui-tweaks.autocomplete-position-patch");
 const AUTOCOMPLETE_RENDERED_ABOVE = Symbol.for("zigai.pi-ui-tweaks.autocomplete-rendered-above");
+const AUTOCOMPLETE_ABOVE_GEOMETRY = Symbol.for("zigai.pi-ui-tweaks.autocomplete-above-geometry");
 const AUTOCOMPLETE_RESTORE_RENDER_PENDING = Symbol.for(
     "zigai.pi-ui-tweaks.autocomplete-restore-render-pending",
 );
@@ -32,6 +38,11 @@ type AutocompleteListLike = {
 
 type AutocompleteSelectedItem = object;
 
+type AutocompleteAboveGeometry = {
+    readonly autocompleteLineCount: number;
+    readonly editorLineCount: number;
+};
+
 type AutocompletePositionPatchTarget = {
     render(width: number): string[];
     autocompleteState?: unknown;
@@ -39,10 +50,12 @@ type AutocompletePositionPatchTarget = {
     autocompletePrefix?: string;
     autocompleteProvider?: unknown;
     handleInput?(data: string): void;
+    handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
     paddingX?: number;
     tui?: { requestRender(force?: boolean): void };
     [AUTOCOMPLETE_POSITION_PATCHED]?: AutocompletePositionPatchRecord;
     [AUTOCOMPLETE_RENDERED_ABOVE]?: true;
+    [AUTOCOMPLETE_ABOVE_GEOMETRY]?: AutocompleteAboveGeometry;
     [AUTOCOMPLETE_RESTORE_RENDER_PENDING]?: true;
     [AUTOCOMPLETE_SKIP_RESTORE_ON_CLOSE]?: true;
 };
@@ -56,14 +69,29 @@ type PrototypeHandleInputView = {
     handleInput?: (this: AutocompletePositionPatchTarget, data: string) => void;
 };
 
+type PrototypeHandleMouseView = {
+    handleMouse?: (
+        this: AutocompletePositionPatchTarget,
+        event: TuiMouseEvent,
+    ) => TuiMouseEventResult | undefined;
+};
+
 type AutocompleteHandleInputTarget = {
     handleInput(this: AutocompletePositionPatchTarget, data: string): void;
 };
 
+type AutocompleteHandleMouseTarget = {
+    handleMouse(
+        this: AutocompletePositionPatchTarget,
+        event: TuiMouseEvent,
+    ): TuiMouseEventResult | undefined;
+};
+
 function hasRender(
-    target: PrototypeRenderView & PrototypeHandleInputView,
+    target: PrototypeRenderView & PrototypeHandleInputView & PrototypeHandleMouseView,
 ): target is PrototypeRenderView &
-    PrototypeHandleInputView & {
+    PrototypeHandleInputView &
+    PrototypeHandleMouseView & {
         render: (this: AutocompletePositionPatchTarget, width: number) => string[];
     } {
     return typeof target.render === "function";
@@ -73,6 +101,12 @@ function hasHandleInput(
     target: PrototypeHandleInputView,
 ): target is PrototypeHandleInputView & AutocompleteHandleInputTarget {
     return typeof target.handleInput === "function";
+}
+
+function hasHandleMouse(
+    target: PrototypeHandleMouseView,
+): target is PrototypeHandleMouseView & AutocompleteHandleMouseTarget {
+    return typeof target.handleMouse === "function";
 }
 
 function warnAutocompletePositionPatchUnavailable(reason?: string): void {
@@ -163,12 +197,21 @@ type AutocompletePositionPatchRecord = {
     >;
 
     readonly inputPatch?: LinkedMethodPatchHandle<AutocompletePositionPatchTarget, [string], void>;
+
+    readonly mousePatch?: LinkedMethodPatchHandle<
+        AutocompletePositionPatchTarget,
+        [TuiMouseEvent],
+        TuiMouseEventResult | undefined
+    >;
+
     readonly handle: AutocompletePositionHandle;
 };
 
 export function installAutocompletePositionPatch(
     config: AutocompletePositionConfig,
-    target: (PrototypeRenderView & PrototypeHandleInputView) | null = Editor.prototype,
+    target:
+        | (PrototypeRenderView & PrototypeHandleInputView & PrototypeHandleMouseView)
+        | null = Editor.prototype,
 ): AutocompletePositionHandle {
     if (target === null) {
         warnAutocompletePositionPatchUnavailable();
@@ -226,6 +269,48 @@ export function installAutocompletePositionPatch(
         );
     }
 
+    let mousePatch:
+        | LinkedMethodPatchHandle<
+              AutocompletePositionPatchTarget,
+              [TuiMouseEvent],
+              TuiMouseEventResult | undefined
+          >
+        | undefined;
+    if (hasHandleMouse(prototype)) {
+        const mouseTarget = prototype;
+
+        mousePatch = installLinkedMethodPatch(
+            mouseTarget,
+            "handleMouse",
+            (predecessor) =>
+                function autocompletePositionHandleMouse(
+                    this: AutocompletePositionPatchTarget,
+                    event: TuiMouseEvent,
+                ): TuiMouseEventResult | undefined {
+                    const geometry = this[AUTOCOMPLETE_ABOVE_GEOMETRY];
+                    if (
+                        !current.autocompleteAboveInput ||
+                        this[AUTOCOMPLETE_RENDERED_ABOVE] !== true ||
+                        geometry === undefined
+                    ) {
+                        return predecessor.call(this, event);
+                    }
+
+                    if (event.y < 1) return undefined;
+
+                    const autocompleteEndRow = 1 + geometry.autocompleteLineCount;
+                    if (event.y < autocompleteEndRow) {
+                        return predecessor.call(this, {
+                            ...event,
+                            y: geometry.editorLineCount + (event.y - 1),
+                        });
+                    }
+
+                    return predecessor.call(this, { ...event, y: event.y - autocompleteEndRow });
+                },
+        );
+    }
+
     const renderPatch = installLinkedRenderPatch(
         prototype,
         (predecessor) =>
@@ -236,6 +321,8 @@ export function installAutocompletePositionPatch(
                 const result = predecessor.call(this, width);
                 const patchState = current;
                 if (!patchState.autocompleteAboveInput) {
+                    this[AUTOCOMPLETE_ABOVE_GEOMETRY] = undefined;
+
                     if (this[AUTOCOMPLETE_RENDERED_ABOVE] === true) {
                         this[AUTOCOMPLETE_RENDERED_ABOVE] = undefined;
 
@@ -249,6 +336,8 @@ export function installAutocompletePositionPatch(
 
                 const autocompleteLineCount = getAutocompleteLineCount(this, width);
                 if (autocompleteLineCount === 0 || autocompleteLineCount >= result.length) {
+                    this[AUTOCOMPLETE_ABOVE_GEOMETRY] = undefined;
+
                     if (this[AUTOCOMPLETE_RENDERED_ABOVE] === true) {
                         this[AUTOCOMPLETE_RENDERED_ABOVE] = undefined;
 
@@ -268,6 +357,11 @@ export function installAutocompletePositionPatch(
                 const autocompleteLines = result.slice(result.length - autocompleteLineCount);
 
                 this[AUTOCOMPLETE_RENDERED_ABOVE] = true;
+                this[AUTOCOMPLETE_ABOVE_GEOMETRY] = {
+                    autocompleteLineCount,
+                    editorLineCount: editorLines.length,
+                };
+
                 return [blankSpacerLine(width), ...autocompleteLines, ...editorLines];
             },
     );
@@ -282,6 +376,7 @@ export function installAutocompletePositionPatch(
             disposed = true;
             renderPatch.dispose();
             inputPatch?.dispose();
+            mousePatch?.dispose();
 
             if (prototype[AUTOCOMPLETE_POSITION_PATCHED]?.handle === handle) {
                 delete prototype[AUTOCOMPLETE_POSITION_PATCHED];
@@ -293,6 +388,7 @@ export function installAutocompletePositionPatch(
         original: renderPatch.predecessor,
         renderPatch,
         inputPatch,
+        mousePatch,
         handle,
     };
 

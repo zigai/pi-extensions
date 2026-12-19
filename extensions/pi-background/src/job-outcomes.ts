@@ -12,9 +12,9 @@ type Listener = () => void;
 
 export const RESULT_MESSAGE_TYPE = "pi-background.result";
 
-const commandValidator = Compile(commandSchema);
-const outputValidator = Compile(outputSchema);
-const waitOutputValidator = Compile(waitOutputSchema);
+let commandValidator: ReturnType<typeof Compile<typeof commandSchema>> | undefined;
+let outputValidator: ReturnType<typeof Compile<typeof outputSchema>> | undefined;
+let waitOutputValidator: ReturnType<typeof Compile<typeof waitOutputSchema>> | undefined;
 
 /**
  * Finished job results by job ID, so the row that started a job can show how it ended.
@@ -66,6 +66,7 @@ export class JobOutcomes {
     restore(entries: readonly SessionEntry[]): void {
         for (const entry of entries) {
             if (entry.type === "custom_message" && entry.customType === RESULT_MESSAGE_TYPE) {
+                outputValidator ??= Compile(outputSchema);
                 if (outputValidator.Check(entry.details)) this.record(entry.details);
                 continue;
             }
@@ -73,14 +74,22 @@ export class JobOutcomes {
             if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
 
             const { toolName, details } = entry.message;
-            if (toolName === "background_wait" && waitOutputValidator.Check(details))
-                for (const result of details.jobs) this.record(result);
+            if (toolName === "background_wait") {
+                waitOutputValidator ??= Compile(waitOutputSchema);
+                if (waitOutputValidator.Check(details))
+                    for (const result of details.jobs) this.record(result);
+            }
 
-            if (toolName === "background_status" && outputValidator.Check(details))
-                this.record(details);
+            if (toolName === "background_status") {
+                outputValidator ??= Compile(outputSchema);
+                if (outputValidator.Check(details)) this.record(details);
+            }
 
-            if (toolName === "background_stop" && commandValidator.Check(details))
-                this.record({ job: details, output: "", truncated: false });
+            if (toolName === "background_stop") {
+                commandValidator ??= Compile(commandSchema);
+                if (commandValidator.Check(details))
+                    this.record({ job: details, output: "", truncated: false });
+            }
         }
     }
 

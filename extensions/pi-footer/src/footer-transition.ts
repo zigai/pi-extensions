@@ -1,5 +1,6 @@
 import { installKeyedLinkedMethodPatch } from "@zigai/pi-extension-internals";
 import { InteractiveMode, type SessionShutdownEvent } from "@earendil-works/pi-coding-agent";
+import type { HoverTui, PopoverAnchor } from "@zigai/pi-tui-mouse";
 
 import {
     FOOTER_COMPONENT_KIND,
@@ -10,7 +11,13 @@ import {
 import { createFooterComponent, type PlainFooterTheme } from "./footer-rendering.ts";
 import { getFooterRoute } from "./footer-session-status.ts";
 import type { FooterConfig } from "./settings.ts";
-import type { ContextUsage, FooterContext, FooterData, FooterModel } from "./footer-model.ts";
+import type {
+    ContextUsage,
+    FooterContext,
+    FooterData,
+    FooterModel,
+    FooterSlotId,
+} from "./footer-model.ts";
 
 const RESET_PATCH_MARKER = Symbol.for("zigai.pi-footer.reset-extension-ui-patch");
 const TRANSITION_STATE_KEY = "__zigaiPiFooterTransitionState__";
@@ -18,10 +25,24 @@ const BRIDGE_FOOTER_TTL_MS = 15_000;
 
 type FooterComponent = ReturnType<typeof createFooterComponent>;
 
-type FooterTui = {
-    requestRender(): void;
+type FooterTui = HoverTui & {
+    readonly terminal?: {
+        readonly rows: number;
+    };
+
     setClearOnShrink?(enabled: boolean): void;
 };
+
+export type LiveFooterHandle = {
+    openSlotFromKeyboard(slot: FooterSlotId): void;
+};
+
+export type LiveFooterSlotClickHandler = (
+    slot: FooterSlotId,
+    anchor: PopoverAnchor,
+    onAfterBranchSwitch: () => void,
+    requestRender: () => void,
+) => void;
 
 type FooterFactory = (
     tui: FooterTui,
@@ -120,6 +141,14 @@ function cloneModel(ctx: FooterContext): FooterModel | undefined {
     };
     if (model.name !== undefined) {
         cloned.name = model.name;
+    }
+
+    if (model.reasoning !== undefined) {
+        cloned.reasoning = model.reasoning;
+    }
+
+    if (model.thinkingLevelMap !== undefined) {
+        cloned.thinkingLevelMap = { ...model.thinkingLevelMap };
     }
 
     const providerDisplayName = resolveProviderDisplayName(ctx, model.provider);
@@ -252,16 +281,33 @@ export function installLiveFooter(
     ctx: LiveFooterContext,
     getThinkingLevel: () => string,
     config: FooterConfig,
-): void {
+    onSlotClick?: LiveFooterSlotClickHandler,
+): LiveFooterHandle {
+    let activeComponent: FooterComponent | undefined;
+    let activeTui: FooterTui | undefined;
+
     ctx.ui.setFooter((tui, theme, footerData) => {
+        activeTui = tui;
+
+        const requestRender = () => tui.requestRender();
         const component = createFooterComponent(
             ctx,
             footerData,
             getThinkingLevel,
-            () => tui.requestRender(),
+            requestRender,
             config,
             theme,
+            undefined,
+            {
+                tui,
+                interactiveMouse: onSlotClick !== undefined,
+                onSlotClick(slot, anchor, onAfterBranchSwitch) {
+                    onSlotClick?.(slot, anchor, onAfterBranchSwitch, requestRender);
+                },
+            },
         );
+
+        activeComponent = component;
         return markFooterComponent(component, "live");
     });
 
@@ -269,6 +315,26 @@ export function installLiveFooter(
     state.latestSnapshot = createFooterSnapshot(ctx, getThinkingLevel(), config);
     state.pendingShutdownReason = undefined;
     state.liveInstallGeneration += 1;
+
+    return {
+        openSlotFromKeyboard(slot: FooterSlotId): void {
+            if (
+                onSlotClick === undefined ||
+                activeComponent === undefined ||
+                activeTui === undefined
+            ) {
+                return;
+            }
+
+            const screenRow = Math.max(0, (activeTui.terminal?.rows ?? 24) - 1);
+            const anchor = activeComponent.getSlotAnchor(slot, screenRow);
+            const tuiRef = activeTui;
+
+            onSlotClick(slot, anchor, activeComponent.refreshAfterBranchSwitch, () =>
+                tuiRef.requestRender(),
+            );
+        },
+    };
 }
 
 export function rememberFooterForTransition(

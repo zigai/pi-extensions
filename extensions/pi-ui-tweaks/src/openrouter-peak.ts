@@ -140,14 +140,18 @@ export function openRouterSchedule(data: unknown, route: Route): Route["schedule
     const overrides = matching[0].pricing.overrides.map(parseOverride);
     if (overrides.length === 0 || overrides.some((value) => value === undefined)) return undefined;
 
-    let offMax: Prices = { prompt: 0, completion: 0, input_cache_read: 0 };
-    let peakMin: Prices = { prompt: Infinity, completion: Infinity, input_cache_read: Infinity };
+    const offMax: Prices = { prompt: 0, completion: 0, input_cache_read: 0 };
+    const peakMin: Prices = { prompt: Infinity, completion: Infinity, input_cache_read: Infinity };
     for (let day = 0; day < 7; day += 1) {
+        const dayName = days[day];
+        const dayOverrides = overrides.filter(
+            (override): override is Override => override?.days.includes(dayName) === true,
+        );
+        if (dayOverrides.length === 0) return undefined;
+
         for (let minute = 0; minute < 1440; minute += 1) {
             let price: Prices | undefined;
-            for (const override of overrides) {
-                if (override === undefined || !override.days.includes(days[day])) continue;
-
+            for (const override of dayOverrides) {
                 const matches =
                     override.start === override.end ||
                     (override.start < override.end &&
@@ -166,17 +170,15 @@ export function openRouterSchedule(data: unknown, route: Route): Route["schedule
                     day < 5 && ((minute >= 60 && minute < 240) || (minute >= 360 && minute < 600));
 
             if (peak) {
-                peakMin = {
-                    prompt: Math.min(peakMin.prompt, price.prompt),
-                    completion: Math.min(peakMin.completion, price.completion),
-                    input_cache_read: Math.min(peakMin.input_cache_read, price.input_cache_read),
-                };
+                if (price.prompt < peakMin.prompt) peakMin.prompt = price.prompt;
+                if (price.completion < peakMin.completion) peakMin.completion = price.completion;
+                if (price.input_cache_read < peakMin.input_cache_read)
+                    peakMin.input_cache_read = price.input_cache_read;
             } else {
-                offMax = {
-                    prompt: Math.max(offMax.prompt, price.prompt),
-                    completion: Math.max(offMax.completion, price.completion),
-                    input_cache_read: Math.max(offMax.input_cache_read, price.input_cache_read),
-                };
+                if (price.prompt > offMax.prompt) offMax.prompt = price.prompt;
+                if (price.completion > offMax.completion) offMax.completion = price.completion;
+                if (price.input_cache_read > offMax.input_cache_read)
+                    offMax.input_cache_read = price.input_cache_read;
             }
         }
     }

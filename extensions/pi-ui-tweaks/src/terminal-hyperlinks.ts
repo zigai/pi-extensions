@@ -16,38 +16,46 @@ type TerminalHyperlinkContext = {
 };
 
 const WIDGET_KEY = "pi-ui-tweaks-terminal-hyperlinks";
+const OVERRIDE_POLL_INTERVAL_MS = 1_000;
+const TMUX_POLL_INTERVAL_MS = 15_000;
+const TMUX_ERROR_BACKOFF_MS = 60_000;
 
 function hasHyperlinkOverride(): boolean {
     const value = process.env.PI_HYPERLINKS;
     return value === "0" || value === "1";
 }
 
-function probeTmuxHyperlinks(callback: (hyperlinks: boolean) => void): void {
+function probeTmuxHyperlinks(
+    callback: (result: { ok: boolean; hyperlinks: boolean }) => void,
+): void {
     execFile(
         "tmux",
         ["display-message", "-p", "#{client_termfeatures}"],
         { encoding: "utf8", timeout: 250 },
         (error, stdout) => {
             if (error) {
-                callback(false);
+                callback({ ok: false, hyperlinks: false });
                 return;
             }
 
-            callback(
-                stdout
+            callback({
+                ok: true,
+                hyperlinks: stdout
                     .split(",")
                     .map((feature) => feature.trim())
                     .includes("hyperlinks"),
-            );
+            });
         },
     );
 }
 
 export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, enabled: boolean) {
     let tui: TUI | undefined;
-    let interval: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined;
     let generation = 0;
     let probing = false;
+    let active = false;
+    let lastOverride = process.env.PI_HYPERLINKS;
 
     function refreshCapabilities(): void {
         const previous = getCapabilities().hyperlinks;
@@ -59,31 +67,66 @@ export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, e
         }
     }
 
+    function scheduleNext(delayMs: number, run: () => void): void {
+        if (!active) return;
+
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(run, delayMs);
+        timer.unref();
+    }
+
     function poll(): void {
+        if (!active) return;
+
         if (hasHyperlinkOverride()) {
-            refreshCapabilities();
+            const currentOverride = process.env.PI_HYPERLINKS;
+            if (currentOverride !== lastOverride) {
+                lastOverride = currentOverride;
+                refreshCapabilities();
+            }
+
+            scheduleNext(OVERRIDE_POLL_INTERVAL_MS, poll);
+
             return;
         }
 
-        if (probing) return;
+        lastOverride = undefined;
+
+        if (probing) {
+            scheduleNext(TMUX_POLL_INTERVAL_MS, poll);
+            return;
+        }
 
         const pollGeneration = generation;
         probing = true;
-        probeTmuxHyperlinks((hyperlinks) => {
+        probeTmuxHyperlinks(({ ok, hyperlinks }) => {
             probing = false;
 
-            if (pollGeneration !== generation) return;
-            if (hyperlinks === getCapabilities().hyperlinks) return;
+            if (pollGeneration !== generation || !active) return;
 
-            refreshCapabilities();
+            if (hyperlinks !== getCapabilities().hyperlinks) {
+                refreshCapabilities();
+            }
+
+            let nextDelay = TMUX_POLL_INTERVAL_MS;
+            if (!ok) nextDelay = TMUX_ERROR_BACKOFF_MS;
+            scheduleNext(nextDelay, poll);
         });
     }
 
+    function onResize(): void {
+        if (!active || hasHyperlinkOverride()) return;
+
+        poll();
+    }
+
     function stop(): void {
+        active = false;
         generation += 1;
 
-        if (interval) clearInterval(interval);
-        interval = undefined;
+        if (timer) clearTimeout(timer);
+        timer = undefined;
+        process.off("SIGWINCH", onResize);
     }
 
     function update(nextEnabled: boolean): void {
@@ -106,10 +149,17 @@ export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, e
             ctx.ui.setWidget(WIDGET_KEY, undefined);
         }
 
-        if (interval) return;
+        if (active) return;
 
-        interval = setInterval(poll, 1000);
-        interval.unref();
+        active = true;
+        lastOverride = process.env.PI_HYPERLINKS;
+        process.on("SIGWINCH", onResize);
+
+        if (hasHyperlinkOverride()) {
+            scheduleNext(OVERRIDE_POLL_INTERVAL_MS, poll);
+        } else {
+            scheduleNext(TMUX_POLL_INTERVAL_MS, poll);
+        }
     }
 
     update(enabled);

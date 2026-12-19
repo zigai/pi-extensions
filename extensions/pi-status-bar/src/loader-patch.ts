@@ -1,5 +1,21 @@
 import { installLinkedMethodPatch } from "@zigai/pi-extension-internals";
-import { Loader, sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import {
+    Loader,
+    sliceByColumn,
+    visibleWidth,
+    type TuiMouseEvent,
+    type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
+import {
+    createHoverController,
+    hitTest,
+    type HitRect,
+    type HoverController,
+    type HoverTui,
+    type PopoverAnchor,
+} from "@zigai/pi-tui-mouse";
 
 import { getRightMessageMinGap, renderRightMessage } from "./right-message.ts";
 import {
@@ -11,18 +27,22 @@ import {
 const LOADER_TIME_PATCH_CONTROLLER_KEY = Symbol.for(
     "zigai.pi-status-bar.loader-time-patch-controller",
 );
-const LOADER_TIME_PATCH_VERSION = 7;
+const LOADER_TIME_PATCH_VERSION = 8;
 const MIN_VISIBLE_RIGHT_MESSAGE_WIDTH = 4;
 const STATIC_LOADER_REFRESH_INTERVAL_MS = 1_000;
 
+export type ActiveSegmentClickHandler = (segmentId: string, anchor: PopoverAnchor) => void;
+
 type LoaderMethod = (this: Loader) => void;
 type LoaderRenderMethod = (this: Loader, width: number) => string[];
+type LoaderMouseMethod = (this: Loader, event: TuiMouseEvent) => TuiMouseEventResult | undefined;
 
 type LoaderPrototype = {
     start: LoaderMethod;
     stop: LoaderMethod;
     updateDisplay: LoaderMethod;
     render: LoaderRenderMethod;
+    handleMouse?: LoaderMouseMethod;
 };
 
 type LoaderPatchController = {
@@ -100,18 +120,7 @@ function isLoaderOwner(value: unknown): value is LoaderOwner {
 
 function parseLoaderOwner(value: LoaderBoundary): LoaderOwner | undefined {
     if (!isLoaderOwner(value)) return undefined;
-
-    return {
-        frames: value.frames,
-        currentFrame: value.currentFrame,
-        renderIndicatorVerbatim: value.renderIndicatorVerbatim,
-        spinnerColorFn: (text) => value.spinnerColorFn(text),
-        message: value.message,
-        messageColorFn: (text) => value.messageColorFn(text),
-        setText: (text) => value.setText(text),
-        updateDisplay: () => value.updateDisplay(),
-        paddingX: value.paddingX,
-    };
+    return value;
 }
 
 function isLoaderPrototype(value: unknown): value is LoaderPrototype {
@@ -141,8 +150,128 @@ function getPatchState(): PatchState {
 const loaderTimers = new WeakMap<object, LoaderTimer>();
 let runTimer: LoaderTimer | undefined;
 const loaderDisplays = new WeakMap<object, LoaderDisplay>();
-const activeLoaders = new Set<Loader>();
+const loaderHitZones = new WeakMap<object, HitRect[]>();
+const loaderHoverControllers = new WeakMap<object, HoverController>();
+const loaderLastScreenY = new WeakMap<object, number>();
+
+let activeSegmentInteractive = false;
+let activeSegmentClickHandler: ActiveSegmentClickHandler | undefined;
+const activeLoaderRefs = new Set<WeakRef<Loader>>();
+const activeLoaderRefMap = new WeakMap<Loader, WeakRef<Loader>>();
+
+export function setStatusBarActiveSegmentInteraction(
+    interactive: boolean,
+    onSegmentClick: ActiveSegmentClickHandler | undefined,
+): void {
+    activeSegmentInteractive = interactive;
+    activeSegmentClickHandler = onSegmentClick;
+}
+
+export function getActiveLoaderSegmentAnchor(segmentId: string): PopoverAnchor | undefined {
+    for (const ref of activeLoaderRefs) {
+        const loader = ref.deref();
+        if (loader === undefined) continue;
+
+        const zones = loaderHitZones.get(loader);
+        const match = zones?.find((zone) => zone.id === segmentId);
+        if (match === undefined) continue;
+
+        const row = loaderLastScreenY.get(loader) ?? 20;
+        return { col: match.x, row, width: match.width };
+    }
+
+    return undefined;
+}
+
+const loaderWithHoverTuiSchema = Type.Object({
+    ui: Type.Object({
+        requestRender: Type.Function([], Type.Void()),
+        addInputListener: Type.Optional(
+            Type.Function([Type.Unknown()], Type.Function([], Type.Void())),
+        ),
+    }),
+});
+
+function getLoaderHoverTui(loader: Loader): HoverTui | undefined {
+    const candidate: unknown = loader;
+    if (!Value.Check(loaderWithHoverTuiSchema, candidate)) return undefined;
+
+    return candidate.ui;
+}
+
+function getOrCreateLoaderHover(loader: Loader): HoverController {
+    let controller = loaderHoverControllers.get(loader);
+    if (controller === undefined) {
+        controller = createHoverController({
+            tui: getLoaderHoverTui(loader),
+            clearOnWheel: false,
+        });
+        loaderHoverControllers.set(loader, controller);
+    }
+
+    return controller;
+}
+
+function disposeLoaderHover(loader: Loader): void {
+    loaderHoverControllers.get(loader)?.dispose();
+    loaderHoverControllers.delete(loader);
+    loaderHitZones.delete(loader);
+    loaderLastScreenY.delete(loader);
+}
+
 let activeLoaderRefreshInterval: ReturnType<typeof setInterval> | undefined;
+
+function clearActiveLoaderRefreshInterval(): void {
+    if (activeLoaderRefreshInterval === undefined) return;
+
+    clearInterval(activeLoaderRefreshInterval);
+    activeLoaderRefreshInterval = undefined;
+}
+
+const activeLoaderRegistry = new FinalizationRegistry<WeakRef<Loader>>((ref) => {
+    activeLoaderRefs.delete(ref);
+
+    if (activeLoaderRefs.size === 0) clearActiveLoaderRefreshInterval();
+});
+
+function addActiveLoader(loader: Loader): void {
+    if (activeLoaderRefMap.has(loader)) return;
+
+    const ref = new WeakRef(loader);
+    activeLoaderRefMap.set(loader, ref);
+    activeLoaderRefs.add(ref);
+    activeLoaderRegistry.register(loader, ref, ref);
+}
+
+function removeActiveLoader(loader: Loader): void {
+    const ref = activeLoaderRefMap.get(loader);
+    if (ref === undefined) return;
+
+    activeLoaderRefMap.delete(loader);
+    activeLoaderRefs.delete(ref);
+    activeLoaderRegistry.unregister(ref);
+}
+
+function hasActiveLoader(loader: Loader): boolean {
+    return activeLoaderRefMap.has(loader);
+}
+
+function collectAndClearActiveLoaders(): Loader[] {
+    const live: Loader[] = [];
+    for (const ref of activeLoaderRefs) {
+        activeLoaderRegistry.unregister(ref);
+
+        const loader = ref.deref();
+        if (loader !== undefined) {
+            activeLoaderRefMap.delete(loader);
+            live.push(loader);
+        }
+    }
+
+    activeLoaderRefs.clear();
+
+    return live;
+}
 
 function getLoaderTimer(loader: Loader, now: number): LoaderTimer {
     let timer = loaderTimers.get(loader);
@@ -228,7 +357,7 @@ function applyStatusBarDisplay(loader: Loader): void {
 
     loaderDisplays.set(loader, {
         leftText,
-        messageColorFn: (text: string) => internals.messageColorFn(text),
+        messageColorFn: internals.messageColorFn,
         startedAt: elapsed.startedAt,
         runTimer: displayedRunTimer,
     });
@@ -260,17 +389,45 @@ function renderDisplay(
     const leftWidth = visibleWidth(leftText);
     const minGap = getRightMessageMinGap();
     const availableRightWidth = contentWidth - leftWidth - minGap;
-    if (availableRightWidth < MIN_VISIBLE_RIGHT_MESSAGE_WIDTH) return lines;
+    if (availableRightWidth < MIN_VISIBLE_RIGHT_MESSAGE_WIDTH) {
+        loaderHitZones.set(loader, []);
+        return lines;
+    }
 
+    const hoveredId = loaderHoverControllers.get(loader)?.hoveredId;
     const right = renderRightMessage(
         Math.max(0, Date.now() - display.startedAt),
         availableRightWidth,
         display.messageColorFn,
+        hoveredId,
     );
-    if (right === undefined) return lines;
+    if (right === undefined) {
+        loaderHitZones.set(loader, []);
+        return lines;
+    }
 
     const gapWidth = Math.max(minGap, contentWidth - leftWidth - right.width);
     const left = sliceByColumn(lines.at(-1) ?? "", 0, paddingX + leftWidth);
+    const rightStartX = paddingX + leftWidth + gapWidth;
+    const hitRow = Math.max(0, lines.length - 1);
+    const nextZones: HitRect[] = [];
+
+    if (activeSegmentInteractive && right.segments !== undefined) {
+        for (const span of right.segments) {
+            if (!span.interactive) continue;
+
+            nextZones.push({
+                id: span.id,
+                x: rightStartX + span.offset,
+                y: hitRow,
+                width: span.width,
+                height: 1,
+            });
+        }
+    }
+
+    loaderHitZones.set(loader, nextZones);
+
     const lineWithPadding = `${left}${" ".repeat(gapWidth)}${right.text}`;
     return [
         ...lines.slice(0, -1),
@@ -287,7 +444,19 @@ function requestActiveLoaderRenders(): void {
         updateTimer(runTimer, getStatusBarSnapshot().active, Date.now());
     }
 
-    for (const loader of activeLoaders) requestLoaderUpdate(loader);
+    for (const ref of activeLoaderRefs) {
+        const loader = ref.deref();
+        if (loader === undefined) {
+            activeLoaderRefs.delete(ref);
+            continue;
+        }
+
+        requestLoaderUpdate(loader);
+    }
+
+    if (activeLoaderRefs.size === 0) {
+        clearActiveLoaderRefreshInterval();
+    }
 }
 
 export function setStatusBarRunTimer(startedAt: number | undefined): void {
@@ -304,15 +473,8 @@ export function setStatusBarRunTimer(startedAt: number | undefined): void {
     requestActiveLoaderRenders();
 }
 
-function clearActiveLoaderRefreshInterval(): void {
-    if (activeLoaderRefreshInterval === undefined) return;
-
-    clearInterval(activeLoaderRefreshInterval);
-    activeLoaderRefreshInterval = undefined;
-}
-
 function updateActiveLoaderRefreshInterval(): void {
-    if (activeLoaders.size === 0) {
+    if (activeLoaderRefs.size === 0) {
         clearActiveLoaderRefreshInterval();
         return;
     }
@@ -354,7 +516,7 @@ export function installLoaderPatch(): () => void {
                 const startedAt = Date.now();
 
                 predecessor.call(this);
-                activeLoaders.add(this);
+                addActiveLoader(this);
                 loaderTimers.set(
                     this,
                     existingTimer ?? {
@@ -376,9 +538,10 @@ export function installLoaderPatch(): () => void {
                 try {
                     predecessor.call(this);
                 } finally {
-                    activeLoaders.delete(this);
+                    removeActiveLoader(this);
                     loaderTimers.delete(this);
                     loaderDisplays.delete(this);
+                    disposeLoaderHover(this);
                     updateActiveLoaderRefreshInterval();
                 }
             },
@@ -390,7 +553,7 @@ export function installLoaderPatch(): () => void {
             function patchedUpdateDisplay(this: Loader): void {
                 predecessor.call(this);
 
-                if (active && activeLoaders.has(this)) applyStatusBarDisplay(this);
+                if (active && hasActiveLoader(this)) applyStatusBarDisplay(this);
             },
     );
     const renderPatch = installLinkedMethodPatch(
@@ -415,6 +578,45 @@ export function installLoaderPatch(): () => void {
                 return renderDisplay(this, display, width, predecessor);
             },
     );
+
+    const previousHandleMouse = prototype.handleMouse;
+    const patchedHandleMouse: LoaderMouseMethod = function patchedLoaderHandleMouse(
+        this: Loader,
+        event: TuiMouseEvent,
+    ): TuiMouseEventResult | undefined {
+        if (!active || !activeSegmentInteractive) {
+            return previousHandleMouse?.call(this, event);
+        }
+
+        const zones = loaderHitZones.get(this);
+        if (zones === undefined || zones.length === 0) {
+            return previousHandleMouse?.call(this, event);
+        }
+
+        loaderLastScreenY.set(this, event.screenY);
+
+        if (event.type === "move") {
+            return getOrCreateLoaderHover(this).handleMove(event, zones);
+        }
+
+        if (event.type === "click" && event.button === "left") {
+            const hit = hitTest(zones, event.x, event.y);
+            if (hit === undefined) return previousHandleMouse?.call(this, event);
+
+            loaderHoverControllers.get(this)?.clear();
+            activeSegmentClickHandler?.(hit.id, {
+                col: event.screenX - event.x + hit.x,
+                row: event.screenY,
+                width: hit.width,
+            });
+
+            return { handled: true, render: true };
+        }
+
+        return previousHandleMouse?.call(this, event);
+    };
+
+    prototype.handleMouse = patchedHandleMouse;
 
     const controller: LoaderPatchController = {
         version: LOADER_TIME_PATCH_VERSION,
@@ -441,13 +643,19 @@ export function installLoaderPatch(): () => void {
                 unsubscribeStatusBarUpdates = undefined;
                 clearActiveLoaderRefreshInterval();
 
-                const loaders = [...activeLoaders];
-
-                activeLoaders.clear();
-
+                const loaders = collectAndClearActiveLoaders();
                 for (const loader of loaders) {
                     loaderTimers.delete(loader);
                     loaderDisplays.delete(loader);
+                    disposeLoaderHover(loader);
+                }
+
+                if (prototype.handleMouse === patchedHandleMouse) {
+                    if (previousHandleMouse === undefined) {
+                        delete prototype.handleMouse;
+                    } else {
+                        prototype.handleMouse = previousHandleMouse;
+                    }
                 }
 
                 renderPatch.dispose();

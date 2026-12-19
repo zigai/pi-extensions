@@ -50,11 +50,13 @@ function estimateSection(text: string): number {
 export class SkillTokenCache {
     private readonly entries = new Map<string, number>();
     private loaded = false;
+    private readonly path: string;
+    private readonly estimate: typeof estimateSection;
 
-    constructor(
-        private readonly path = defaultCachePath(),
-        private readonly estimate = estimateSection,
-    ) {}
+    constructor(path = defaultCachePath(), estimate = estimateSection) {
+        this.path = path;
+        this.estimate = estimate;
+    }
 
     count(section: string): number {
         if (section.length === 0) return 0;
@@ -119,9 +121,9 @@ export class SkillTokenCache {
     }
 }
 
-let sharedCache: SkillTokenCache | undefined;
-
 export function getCachedSkillTokens(prompt: string): number {
-    sharedCache ??= new SkillTokenCache();
-    return sharedCache.count(getSkillPromptSection(prompt));
+    const section = getSkillPromptSection(prompt);
+    if (section.length === 0) return 0;
+
+    return estimateSection(section);
 }

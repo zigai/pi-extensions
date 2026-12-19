@@ -67,12 +67,12 @@ export class LogViewer implements Component {
     private width = 0;
     private lines: string[] = [];
     private retryTarget: LogPageTarget = 0;
+    private readonly path: string;
+    private readonly host: ViewerHost;
 
-    constructor(
-        private readonly path: string,
-        title: string,
-        private readonly host: ViewerHost,
-    ) {
+    constructor(path: string, title: string, host: ViewerHost) {
+        this.path = path;
+        this.host = host;
         this.title = commandLabel(title);
         host.signal?.addEventListener("abort", this.close, { once: true });
 

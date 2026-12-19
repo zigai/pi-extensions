@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ChromeItemAction } from "@zigai/pi-tui-mouse";
 
 export type FooterVariant = "blocks" | "plain";
 export type FooterSide = "left" | "right";
@@ -30,6 +31,10 @@ export type FooterRoute = {
     thinkingLevel?: string;
 };
 
+export type FooterThinkingLevelMap = Readonly<
+    Record<string, string | number | boolean | null | undefined>
+>;
+
 export type FooterModel = {
     api?: string;
     provider: string;
@@ -37,6 +42,8 @@ export type FooterModel = {
     name?: string;
     contextWindow?: number;
     providerDisplayName?: string;
+    reasoning?: boolean;
+    thinkingLevelMap?: FooterThinkingLevelMap;
 };
 
 export type ProviderDisplayNameRegistry = {
@@ -67,12 +74,14 @@ export type FooterData = {
 export type FooterItem = {
     key: FooterSlotId;
     text: string;
+    action?: ChromeItemAction;
 };
 
 export type FooterSlotSnapshot = {
     readonly id: FooterCustomSlotId;
     readonly text: string;
     readonly defaultSide?: FooterSide;
+    readonly action?: ChromeItemAction;
 };
 
 export const FOOTER_CUSTOM_SLOT_ID_PATTERN = "^[a-z0-9][a-z0-9-]*(?:\\.[a-z0-9][a-z0-9-]*)+$";

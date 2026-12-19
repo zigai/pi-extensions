@@ -28,12 +28,43 @@
         }
       ],
       "default": "squares",
-      "description": "Thinking level appearance: five-square meter or the original text-only label."
+      "description": "Thinking level appearance: adaptive square meter or the original text-only label."
     },
     "showGitAheadBehind": {
       "type": "boolean",
       "default": false,
       "description": "Show upstream commit counts (↑ahead ↓behind) beside the branch. Hidden when the branch has no upstream."
+    },
+    "interactiveMouse": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable hover highlights and clickable pickers for path, branch, provider, model, thinking level, and context usage in fullscreen mode."
+    },
+    "shortcuts": {
+      "type": "object",
+      "patternProperties": {
+        "^(?:path|branch|provider|model|thinking|context|[a-z0-9][a-z0-9-]*(?:\\.[a-z0-9][a-z0-9-]*)+)$": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:(?:ctrl|shift|alt|super)\\+)*(?:[a-z0-9]|escape|esc|enter|return|tab|space|backspace|delete|insert|clear|home|end|pageUp|pageDown|up|down|left|right|f(?:[1-9]|1[0-2])|[`\\-=\\[\\]\\\\;',./!@#$%^&*()_+|~{}:<>?])$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "default": {
+        "path": null,
+        "branch": null,
+        "provider": null,
+        "model": null,
+        "thinking": null,
+        "context": null
+      },
+      "description": "Optional keyboard shortcuts for built-in or custom namespaced footer slots (null leaves a slot unbound)."
     },
     "layout": {
       "type": "object",

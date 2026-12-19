@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { PI_SHORTCUT_PATTERN } from "@zigai/pi-tui-mouse/shortcut-id";
 
 export const DEFAULT_SPINNER_INTERVAL_MS = 160;
 export const RIGHT_MESSAGES_SETTINGS_KEY = "rightMessages";
@@ -6,6 +7,13 @@ export const DEFAULT_RIGHT_MESSAGE_INTERVAL_MS = 10_000;
 export const DEFAULT_RIGHT_MESSAGE_MIN_GAP = 4;
 export const DEFAULT_RIGHT_MESSAGE_SCROLL_COLUMN_INTERVAL_MS = 120;
 export const DEFAULT_RIGHT_MESSAGE_MIN_SCROLL_CYCLES = 1;
+export const STATUS_BAR_SEGMENT_ID_PATTERN = "^[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)+$";
+export const STATUS_BAR_SHORTCUT_PATTERN = PI_SHORTCUT_PATTERN;
+
+export const optionalStatusBarShortcutSchema = Type.Union([
+    Type.String({ minLength: 1, pattern: STATUS_BAR_SHORTCUT_PATTERN }),
+    Type.Null(),
+]);
 
 export const spinnerSettingsSchema = Type.Object(
     {
@@ -79,6 +87,20 @@ export const extensionSettingsInput = {
                     idle: idleSettingsSchema,
                 },
                 { default: {}, additionalProperties: false },
+            ),
+            interactiveMouse: Type.Boolean({
+                default: true,
+                description:
+                    "Enable hover highlights and clickable actions for custom status-bar segments in fullscreen mode.",
+            }),
+            shortcuts: Type.Record(
+                Type.String({ pattern: STATUS_BAR_SEGMENT_ID_PATTERN }),
+                optionalStatusBarShortcutSchema,
+                {
+                    default: {},
+                    description:
+                        "Optional keyboard shortcuts for triggering custom namespaced status-bar segments (null leaves a segment unbound).",
+                },
             ),
             rightMessages: Type.Object(
                 {

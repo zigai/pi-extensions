@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
+import { access } from "node:fs/promises";
+import path from "node:path";
 
-const GIT_AHEAD_BEHIND_REFRESH_INTERVAL_MS = 5_000;
+const GIT_AHEAD_BEHIND_REFRESH_INTERVAL_MS = 15_000;
+const GIT_AHEAD_BEHIND_MAX_BACKOFF_MS = 60_000;
 const GIT_AHEAD_BEHIND_TIMEOUT_MS = 1_000;
 
 export type GitAheadBehind = {
@@ -72,11 +75,31 @@ async function runGitAheadBehindQuery(
     });
 }
 
+async function hasGitDirectory(cwd: string): Promise<boolean> {
+    let current = path.resolve(cwd);
+    for (;;) {
+        try {
+            await access(path.join(current, ".git"));
+            return true;
+        } catch {
+            // Continue searching upward.
+        }
+
+        const parent = path.dirname(current);
+        if (parent === current) return false;
+
+        current = parent;
+    }
+}
+
 async function loadGitAheadBehind(
     cwd: string,
     options: { readonly signal: AbortSignal },
 ): Promise<GitAheadBehind | undefined> {
     try {
+        options.signal.throwIfAborted();
+        if (!(await hasGitDirectory(cwd))) return undefined;
+
         options.signal.throwIfAborted();
         const output = await runGitAheadBehindQuery(cwd, options);
         options.signal.throwIfAborted();
@@ -106,11 +129,12 @@ class GitAheadBehindTracker implements GitAheadBehindSource {
     private readonly refreshIntervalMs: number;
     private readonly requestRender: () => void;
     private readonly cwd: string;
-    private refreshTimer: ReturnType<typeof setInterval> | undefined;
+    private refreshTimer: ReturnType<typeof setTimeout> | undefined;
     private refreshInFlight: Promise<void> | undefined;
     private refreshPending = false;
     private disposed = false;
     private gitAheadBehind: GitAheadBehind | undefined;
+    private unchangedPolls = 0;
 
     constructor(cwd: string, requestRender: () => void, options: GitAheadBehindTrackerOptions) {
         this.cwd = cwd;
@@ -118,11 +142,6 @@ class GitAheadBehindTracker implements GitAheadBehindSource {
         this.query = options.query ?? loadGitAheadBehind;
         this.refreshIntervalMs = options.refreshIntervalMs ?? GIT_AHEAD_BEHIND_REFRESH_INTERVAL_MS;
         this.refresh();
-
-        if (this.refreshIntervalMs > 0) {
-            this.refreshTimer = setInterval(() => this.refresh(), this.refreshIntervalMs);
-            this.refreshTimer.unref();
-        }
     }
 
     getGitAheadBehind(): GitAheadBehind | undefined {
@@ -131,6 +150,9 @@ class GitAheadBehindTracker implements GitAheadBehindSource {
 
     refresh(): void {
         if (this.disposed) return;
+
+        this.unchangedPolls = 0;
+        this.clearRefreshTimer();
 
         if (this.refreshInFlight !== undefined) {
             this.refreshPending = true;
@@ -145,14 +167,45 @@ class GitAheadBehindTracker implements GitAheadBehindSource {
 
         this.disposed = true;
         this.abortController.abort();
+        this.clearRefreshTimer();
+    }
 
+    private clearRefreshTimer(): void {
         if (this.refreshTimer !== undefined) {
-            clearInterval(this.refreshTimer);
+            clearTimeout(this.refreshTimer);
             this.refreshTimer = undefined;
         }
     }
 
+    private scheduleNextRefresh(): void {
+        if (this.disposed || this.refreshIntervalMs <= 0) return;
+
+        this.clearRefreshTimer();
+
+        const factor = Math.min(4, 2 ** Math.min(this.unchangedPolls, 2));
+        const delayMs = Math.min(
+            Math.max(this.refreshIntervalMs, GIT_AHEAD_BEHIND_MAX_BACKOFF_MS),
+            this.refreshIntervalMs * factor,
+        );
+
+        this.refreshTimer = setTimeout(() => {
+            this.refreshTimer = undefined;
+            if (this.disposed) return;
+
+            if (this.refreshInFlight !== undefined) {
+                this.refreshPending = true;
+                return;
+            }
+
+            this.refreshInFlight = this.loadCurrentStatus();
+        }, delayMs);
+        this.refreshTimer.unref();
+    }
+
     private async loadCurrentStatus(): Promise<void> {
+        let changed = false;
+        let resolvedStatus: GitAheadBehind | undefined;
+
         try {
             // Start queries after refresh() records this promise as in-flight, so
             // even a faulty injected query that throws synchronously cannot leave
@@ -162,30 +215,46 @@ class GitAheadBehindTracker implements GitAheadBehindSource {
             const nextStatus = await this.query(this.cwd, {
                 signal: this.abortController.signal,
             });
+            resolvedStatus = nextStatus;
+
             if (!this.disposed) {
-                this.setGitAheadBehind(nextStatus);
+                changed = this.setGitAheadBehind(nextStatus);
             }
         } catch (cause: unknown) {
             if (this.disposed || this.abortController.signal.aborted || isAbortCause(cause)) {
                 return;
             }
 
-            this.setGitAheadBehind(undefined);
+            changed = this.setGitAheadBehind(undefined);
         } finally {
             this.refreshInFlight = undefined;
 
-            if (!this.disposed && this.refreshPending) {
-                this.refreshPending = false;
-                this.refresh();
+            if (!this.disposed) {
+                if (this.refreshPending) {
+                    this.refreshPending = false;
+                    this.refresh();
+                } else {
+                    if (changed) {
+                        this.unchangedPolls = 0;
+                    } else if (resolvedStatus === undefined) {
+                        this.unchangedPolls = Math.min(this.unchangedPolls + 2, 4);
+                    } else {
+                        this.unchangedPolls = Math.min(this.unchangedPolls + 1, 4);
+                    }
+
+                    this.scheduleNextRefresh();
+                }
             }
         }
     }
 
-    private setGitAheadBehind(nextStatus: GitAheadBehind | undefined): void {
-        if (gitAheadBehindEqual(this.gitAheadBehind, nextStatus)) return;
+    private setGitAheadBehind(nextStatus: GitAheadBehind | undefined): boolean {
+        if (gitAheadBehindEqual(this.gitAheadBehind, nextStatus)) return false;
 
         this.gitAheadBehind = nextStatus;
         this.requestRender();
+
+        return true;
     }
 }
 

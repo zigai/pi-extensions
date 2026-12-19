@@ -14,8 +14,11 @@ export class OutputLog {
     private closed = false;
     private late: (string | Uint8Array)[] = [];
     private lateBytes = 0;
+    private readonly path: string;
 
-    constructor(private readonly path: string) {
+    constructor(path: string) {
+        this.path = path;
+
         // Append mode: the monitored shell appends stderr to the same file.
         this.stream = createWriteStream("", { fd: openSync(path, "ax", 0o600) });
         this.stream.on("error", () => {

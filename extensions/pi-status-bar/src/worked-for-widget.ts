@@ -4,18 +4,49 @@ import type {
     SessionEntry,
     Theme,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import {
+    truncateToWidth,
+    visibleWidth,
+    type Component,
+    type TUI,
+    type TuiMouseEvent,
+    type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
+import {
+    createHoverController,
+    hasChromeItemAction,
+    hitTest,
+    styleHoverSegment,
+    type HitRect,
+    type HoverController,
+    type HoverStyleTheme,
+    type PopoverAnchor,
+} from "@zigai/pi-tui-mouse";
 
-import { getStatusBarSnapshot } from "./status-bar-api.ts";
+import { getStatusBarSnapshot, type StatusBarSegmentSnapshot } from "./status-bar-api.ts";
 
 export const WIDGET_KEY = "pi-status-bar.worked-for";
 export const WORKED_FOR_STATE_ENTRY = "pi-status-bar.worked-for";
 
+export type WorkedForSegmentClickHandler = (segmentId: string, anchor: PopoverAnchor) => void;
+
+export type WorkedForWidgetInteraction = {
+    readonly interactiveMouse: boolean;
+    readonly onSegmentClick?: WorkedForSegmentClickHandler;
+};
+
+type WorkedForWidgetAnchorLookup = {
+    getSegmentAnchor(segmentId: string): PopoverAnchor | undefined;
+};
+
 let workedForWidgetSignatures = new WeakMap<object, string>();
+let workedForWidgetAnchors = new WeakMap<object, WorkedForWidgetAnchorLookup>();
+
+type StatusBarWidgetTheme = HoverStyleTheme & Pick<Theme, "fg">;
 
 type StatusBarWidgetFactory = (
     tui: TUI,
-    theme: Pick<Theme, "fg">,
+    theme: StatusBarWidgetTheme,
 ) => Component & { dispose?(): void };
 
 export type WorkedForState = {
@@ -31,6 +62,14 @@ export type WorkedForWidgetContext = Pick<ExtensionContext, "hasUI"> & {
 
 export function resetWorkedForWidgetCache(): void {
     workedForWidgetSignatures = new WeakMap<object, string>();
+    workedForWidgetAnchors = new WeakMap<object, WorkedForWidgetAnchorLookup>();
+}
+
+export function getWorkedForSegmentAnchor(
+    ctx: WorkedForWidgetContext,
+    segmentId: string,
+): PopoverAnchor | undefined {
+    return workedForWidgetAnchors.get(ctx.ui)?.getSegmentAnchor(segmentId);
 }
 
 type WorkedForEntryData = CustomEntry["data"];
@@ -91,6 +130,7 @@ export function clearWorkedForWidget(ctx: WorkedForWidgetContext): void {
     if (!ctx.hasUI) return;
 
     workedForWidgetSignatures.delete(ctx.ui);
+    workedForWidgetAnchors.delete(ctx.ui);
     ctx.ui.setWidget(WIDGET_KEY, undefined);
 }
 
@@ -111,6 +151,7 @@ export function setWorkedForWidget(
     ctx: WorkedForWidgetContext,
     workedForText?: string,
     tokensPerSecond?: number,
+    interaction?: WorkedForWidgetInteraction,
 ): void {
     if (!ctx.hasUI) return;
 
@@ -118,22 +159,31 @@ export function setWorkedForWidget(
     if (!snapshot.idle.visible) {
         ctx.ui.setWidget(WIDGET_KEY, undefined);
         workedForWidgetSignatures.delete(ctx.ui);
+        workedForWidgetAnchors.delete(ctx.ui);
         return;
     }
 
+    const interactiveMouse = interaction?.interactiveMouse ?? false;
+    const idleSegmentList: readonly StatusBarSegmentSnapshot[] = snapshot.segments.filter(
+        (segment) => segment.states.includes("idle"),
+    );
+    const idleSegmentSignature = idleSegmentList
+        .map(
+            (segment) =>
+                `${segment.id}:${segment.text}:${String(hasChromeItemAction(segment.action))}`,
+        )
+        .join("\0");
+
     let nextSignature: string | undefined;
-    const idleSegments = snapshot.segments
-        .filter((segment) => segment.states.includes("idle"))
-        .map((segment) => segment.text)
-        .join(" · ");
+
     if (
         snapshot.idle.text !== undefined ||
-        idleSegments.length > 0 ||
+        idleSegmentList.length > 0 ||
         (workedForText !== undefined &&
             workedForText.length > 0 &&
             snapshot.idle.showLastRunSummary)
     ) {
-        nextSignature = `${snapshot.idle.text ?? ""}\0${idleSegments}\0${workedForText ?? ""}\0${tokensPerSecond ?? ""}\0${snapshot.idle.showLastRunSummary}\0${snapshot.idle.showTokensPerSecond}`;
+        nextSignature = `${snapshot.idle.text ?? ""}\0${idleSegmentSignature}\0${workedForText ?? ""}\0${tokensPerSecond ?? ""}\0${String(snapshot.idle.showLastRunSummary)}\0${String(snapshot.idle.showTokensPerSecond)}\0${String(interactiveMouse)}`;
     }
 
     if (nextSignature === workedForWidgetSignatures.get(ctx.ui)) {
@@ -142,51 +192,161 @@ export function setWorkedForWidget(
 
     if (nextSignature === undefined) {
         workedForWidgetSignatures.delete(ctx.ui);
+        workedForWidgetAnchors.delete(ctx.ui);
         ctx.ui.setWidget(WIDGET_KEY, undefined);
         return;
     }
 
     workedForWidgetSignatures.set(ctx.ui, nextSignature);
 
-    ctx.ui.setWidget(WIDGET_KEY, (_tui, theme) => ({
-        render(width: number): string[] {
-            if (width <= 0) return [""];
+    ctx.ui.setWidget(WIDGET_KEY, (tui, theme) => {
+        const hasAnyInteractiveSegment =
+            interactiveMouse &&
+            idleSegmentList.some((segment) => hasChromeItemAction(segment.action));
+        let hoverController: HoverController | undefined;
+        if (hasAnyInteractiveSegment) {
+            hoverController = createHoverController({
+                tui,
+                clearOnWheel: false,
+            });
+        }
 
-            const parts: string[] = [];
-            if (snapshot.idle.text !== undefined) {
-                parts.push(snapshot.idle.text);
-            }
+        let lastHitZones: HitRect[] = [];
+        let lastScreenY: number | undefined;
 
-            if (snapshot.idle.showLastRunSummary && workedForText !== undefined) {
-                let summary = `Worked for ${workedForText}.`;
-                if (
-                    snapshot.idle.showTokensPerSecond &&
-                    tokensPerSecond !== undefined &&
-                    Number.isFinite(tokensPerSecond) &&
-                    tokensPerSecond > 0
-                ) {
-                    summary = `${summary} [${tokensPerSecond.toFixed(1)} tok/s]`;
+        workedForWidgetAnchors.set(ctx.ui, {
+            getSegmentAnchor(segmentId: string): PopoverAnchor | undefined {
+                const match = lastHitZones.find((zone) => zone.id === segmentId);
+                if (match === undefined) return undefined;
+
+                const row = lastScreenY ?? Math.max(0, tui.terminal.rows - 4);
+                return { col: match.x, row, width: match.width };
+            },
+        });
+
+        return {
+            dispose() {
+                hoverController?.dispose();
+            },
+            handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+                if (!hasAnyInteractiveSegment || hoverController === undefined) return undefined;
+
+                lastScreenY = event.screenY;
+
+                if (event.type === "move") {
+                    return hoverController.handleMove(event, lastHitZones);
                 }
 
-                parts.push(summary);
-            }
+                if (event.type === "click" && event.button === "left") {
+                    const hit = hitTest(lastHitZones, event.x, event.y);
+                    if (hit === undefined) return undefined;
 
-            const text = parts.join(" · ");
-            if (idleSegments.length === 0) {
-                const truncated = truncateToWidth(text, Math.max(0, width - 1), "");
-                return [theme.fg("dim", ` ${truncated}`)];
-            }
+                    hoverController.clear();
+                    interaction?.onSegmentClick?.(hit.id, {
+                        col: event.screenX - event.x + hit.x,
+                        row: event.screenY,
+                        width: hit.width,
+                    });
 
-            const available = Math.max(0, width - 2);
-            const right = truncateToWidth(idleSegments, available, "");
-            const left = truncateToWidth(
-                text,
-                Math.max(0, available - visibleWidth(right) - 2),
-                "",
-            );
-            const gap = Math.max(0, available - visibleWidth(left) - visibleWidth(right));
-            return [theme.fg("dim", ` ${left}${" ".repeat(gap)}${right}`)];
-        },
-        invalidate() {},
-    }));
+                    return { handled: true, render: true };
+                }
+
+                return undefined;
+            },
+            render(width: number): string[] {
+                if (width <= 0) {
+                    lastHitZones = [];
+                    return [""];
+                }
+
+                const parts: string[] = [];
+                if (snapshot.idle.text !== undefined) {
+                    parts.push(snapshot.idle.text);
+                }
+
+                if (snapshot.idle.showLastRunSummary && workedForText !== undefined) {
+                    let summary = `Worked for ${workedForText}.`;
+                    if (
+                        snapshot.idle.showTokensPerSecond &&
+                        tokensPerSecond !== undefined &&
+                        Number.isFinite(tokensPerSecond) &&
+                        tokensPerSecond > 0
+                    ) {
+                        summary = `${summary} [${tokensPerSecond.toFixed(1)} tok/s]`;
+                    }
+
+                    parts.push(summary);
+                }
+
+                const text = parts.join(" · ");
+                if (idleSegmentList.length === 0) {
+                    lastHitZones = [];
+
+                    const truncated = truncateToWidth(text, Math.max(0, width - 1), "");
+                    return [theme.fg("dim", ` ${truncated}`)];
+                }
+
+                const available = Math.max(0, width - 2);
+                const hoveredId = hoverController?.hoveredId;
+                const separator = " · ";
+                const separatorWidth = visibleWidth(separator);
+                const plainRight = idleSegmentList.map((segment) => segment.text).join(separator);
+                const clampedRightWidth = Math.min(available, visibleWidth(plainRight));
+                const left = truncateToWidth(
+                    text,
+                    Math.max(0, available - clampedRightWidth - 2),
+                    "",
+                );
+                const leftWidth = visibleWidth(left);
+                const gap = Math.max(0, available - leftWidth - clampedRightWidth);
+                const rightStartX = 1 + leftWidth + gap;
+                const renderedRightParts: string[] = [];
+                const nextHitZones: HitRect[] = [];
+                let remaining = available;
+                let cursorX = rightStartX;
+
+                for (let index = 0; index < idleSegmentList.length; index += 1) {
+                    const segment = idleSegmentList.at(index);
+                    if (segment === undefined || remaining <= 0) break;
+
+                    if (index > 0) {
+                        if (remaining <= separatorWidth) break;
+
+                        renderedRightParts.push(theme.fg("dim", separator));
+                        remaining -= separatorWidth;
+                        cursorX += separatorWidth;
+                    }
+
+                    const clampedText = truncateToWidth(segment.text, remaining, "");
+                    const segWidth = visibleWidth(clampedText);
+                    if (segWidth === 0) continue;
+
+                    if (hasAnyInteractiveSegment && hasChromeItemAction(segment.action)) {
+                        nextHitZones.push({
+                            id: segment.id,
+                            x: cursorX,
+                            y: 0,
+                            width: segWidth,
+                            height: 1,
+                        });
+                    }
+
+                    if (hoveredId === segment.id) {
+                        renderedRightParts.push(styleHoverSegment(clampedText, theme));
+                    } else {
+                        renderedRightParts.push(theme.fg("dim", clampedText));
+                    }
+
+                    remaining -= segWidth;
+                    cursorX += segWidth;
+                }
+
+                lastHitZones = nextHitZones;
+                return [
+                    `${theme.fg("dim", ` ${left}${" ".repeat(gap)}`)}${renderedRightParts.join("")}`,
+                ];
+            },
+            invalidate() {},
+        };
+    });
 }

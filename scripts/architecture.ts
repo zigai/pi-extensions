@@ -172,7 +172,8 @@ function checkSettingsClosure(
                 }
             } else if (
                 packageName(specifier) !== "typebox" &&
-                specifier !== "@zigai/pi-extension-settings"
+                specifier !== "@zigai/pi-extension-settings" &&
+                specifier !== "@zigai/pi-tui-mouse/shortcut-id"
             ) {
                 report(
                     file,

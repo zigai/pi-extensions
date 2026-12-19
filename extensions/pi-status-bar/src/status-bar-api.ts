@@ -1,4 +1,11 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
+import {
+    hasChromeItemAction,
+    type ChromeItemAction,
+    type ChromeItemComponentFactory,
+    type ChromeItemOverlayOptions,
+    type ChromeItemTriggerContext,
+} from "@zigai/pi-tui-mouse";
 
 const STATUS_BAR_STATE = Symbol.for("zigai.pi-status-bar.status-bar-state.v1");
 const CUSTOM_SEGMENT_ID_PATTERN = "^[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)+$";
@@ -56,7 +63,12 @@ export type StatusBarHandle = {
     dispose(): void;
 };
 
-export type StatusBarSegmentRegistration = {
+export type StatusBarSegmentTriggerContext = ChromeItemTriggerContext;
+export type StatusBarSegmentComponentFactory = ChromeItemComponentFactory;
+export type StatusBarSegmentOverlayOptions = ChromeItemOverlayOptions;
+export type StatusBarSegmentAction = ChromeItemAction;
+
+export type StatusBarSegmentRegistration = StatusBarSegmentAction & {
     readonly id: string;
 
     /** Lifecycle states where the segment should render. Defaults to both states. */
@@ -79,6 +91,9 @@ export type StatusBarSegmentHandle = {
     /** Replace this segment's visible text. Empty text hides the segment. */
     setText(text: string): void;
 
+    /** Replace or clear this segment's interactive mouse/keyboard action. */
+    setAction(action: StatusBarSegmentAction | undefined): void;
+
     clear(): void;
 
     /** Remove this segment registration. Stale handles become inert after disposal. */
@@ -93,6 +108,7 @@ export type StatusBarSegmentSnapshot = {
     readonly priority: number;
     readonly dimmed: boolean;
     readonly italic: boolean;
+    readonly action?: StatusBarSegmentAction;
 };
 
 export type StatusBarSnapshot = {
@@ -137,6 +153,7 @@ type MutableStatusBarSegment = {
     readonly dimmed: boolean;
     readonly italic: boolean;
     text?: string;
+    action?: StatusBarSegmentAction;
 };
 
 type StatusBarState = {
@@ -523,6 +540,20 @@ export function setStatusBarBaseConfig(config: StatusBarConfig): void {
     emitStatusBarUpdates(state);
 }
 
+function extractSegmentAction(
+    source: StatusBarSegmentAction | undefined,
+): StatusBarSegmentAction | undefined {
+    if (source === undefined || !hasChromeItemAction(source)) return undefined;
+
+    return {
+        onActivate: source.onActivate,
+        component: source.component,
+        overlay: source.overlay,
+        description: source.description,
+        defaultShortcut: source.defaultShortcut,
+    };
+}
+
 export function registerStatusBarSegment(
     registration: StatusBarSegmentRegistration,
 ): StatusBarSegmentHandle {
@@ -546,6 +577,11 @@ export function registerStatusBarSegment(
 
     if (text !== undefined) {
         segment.text = text;
+    }
+
+    const action = extractSegmentAction(registration);
+    if (action !== undefined) {
+        segment.action = action;
     }
 
     state.segments.delete(id);
@@ -578,6 +614,21 @@ export function registerStatusBarSegment(
                 delete current.text;
             } else {
                 current.text = nextText;
+            }
+
+            emitStatusBarUpdates(state);
+        },
+        setAction(nextAction: StatusBarSegmentAction | undefined): void {
+            const current = getOwnedSegment();
+            if (current === undefined) return;
+
+            const normalized = extractSegmentAction(nextAction);
+            if (normalized === undefined) {
+                if (current.action === undefined) return;
+
+                delete current.action;
+            } else {
+                current.action = normalized;
             }
 
             emitStatusBarUpdates(state);
@@ -618,7 +669,8 @@ function buildStatusBarSnapshot(state: StatusBarState): StatusBarSnapshot {
 
     for (const segment of state.segments.values()) {
         if (segment.text === undefined) continue;
-        segments.push({
+
+        let snapshot: StatusBarSegmentSnapshot = {
             id: segment.id,
             states: segment.states,
             side: segment.side,
@@ -626,7 +678,12 @@ function buildStatusBarSnapshot(state: StatusBarState): StatusBarSnapshot {
             priority: segment.priority,
             dimmed: segment.dimmed,
             italic: segment.italic,
-        });
+        };
+        if (segment.action !== undefined) {
+            snapshot = { ...snapshot, action: segment.action };
+        }
+
+        segments.push(snapshot);
     }
 
     segments.sort((left, right) => {
@@ -666,6 +723,10 @@ export function getStatusBarSnapshot(): StatusBarSnapshot {
     statusBarSnapshots.set(state, { revision, snapshot });
 
     return snapshot;
+}
+
+export function getStatusBarSegmentAction(id: string): StatusBarSegmentAction | undefined {
+    return getStatusBarState().segments.get(id)?.action;
 }
 
 export function resetStatusBarStateForTests(): void {

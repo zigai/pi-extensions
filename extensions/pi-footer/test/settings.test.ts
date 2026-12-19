@@ -28,6 +28,15 @@ test("loadFooterSettings scaffolds missing global config and schema", async () =
             separator: "·",
             thinkingStyle: "squares",
             showGitAheadBehind: false,
+            interactiveMouse: true,
+            shortcuts: {
+                path: null,
+                branch: null,
+                provider: null,
+                model: null,
+                thinking: null,
+                context: null,
+            },
             layout: {
                 left: ["path", "branch", "provider", "model", "thinking"],
                 right: ["cost", "context"],
@@ -58,6 +67,15 @@ test("resolveFooterConfig defaults to middle-dot separator", () => {
     const loaded = resolveFooterConfig([]);
     assert.equal(loaded.config.separator, "·");
     assert.equal(loaded.config.showGitAheadBehind, false);
+    assert.equal(loaded.config.interactiveMouse, true);
+    assert.deepEqual(loaded.config.shortcuts, {
+        path: null,
+        branch: null,
+        provider: null,
+        model: null,
+        thinking: null,
+        context: null,
+    });
     assert.deepEqual(loaded.config.layout, {
         left: ["path", "branch", "provider", "model", "thinking"],
         right: ["cost", "context"],

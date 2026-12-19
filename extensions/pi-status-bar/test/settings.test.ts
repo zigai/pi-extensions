@@ -54,6 +54,8 @@ test("loadStatusBarSettings scaffolds missing global config and schema", async (
                     showTokensPerSecond: true,
                 },
             },
+            interactiveMouse: true,
+            shortcuts: {},
             rightMessages: {
                 enabled: false,
                 intervalMs: 10000,

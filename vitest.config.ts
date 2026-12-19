@@ -8,6 +8,7 @@ export default defineConfig({
         include: [
             "extensions/**/*.test.ts",
             "packages/pi-extension-internals/**/*.test.ts",
+            "packages/pi-tui-mouse/**/*.test.ts",
             "scripts/**/*.test.ts",
         ],
         exclude: [
@@ -21,6 +22,7 @@ export default defineConfig({
             include: [
                 "extensions/**/*.ts",
                 "packages/pi-extension-internals/src/**/*.ts",
+                "packages/pi-tui-mouse/src/**/*.ts",
                 "scripts/**/*.ts",
             ],
             exclude: [

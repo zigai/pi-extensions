@@ -470,3 +470,118 @@ test("text thinking style restores the original model and level display", () => 
     );
     assert.equal(stripAnsi(component.render(80)[0] ?? "").trim(), "GPT-6.1 Sol · medium");
 });
+
+test.each([
+    ["low", "■□□□ low"],
+    ["medium", "■■□□ medium"],
+    ["high", "■■■□ high"],
+    ["xhigh", "■■■■ xhigh"],
+])("adapts thinking meter to a four-level model (low..xhigh) for %s", (level, expected) => {
+    const ctx = footerContext();
+    ctx.model = {
+        provider: "google-ai-ultra",
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        reasoning: true,
+        thinkingLevelMap: {
+            off: null,
+            minimal: null,
+            low: "low",
+            medium: "medium",
+            high: "high",
+            xhigh: "xhigh",
+        },
+    };
+    const component = createFooterComponent(
+        ctx,
+        footerData(null, new Map()),
+        () => level,
+        () => undefined,
+        {
+            ...DEFAULT_FOOTER_CONFIG,
+            layout: { left: ["model", "thinking"], right: [], hidden: [] },
+        },
+    );
+    assert.equal(stripAnsi(component.render(80)[0] ?? "").trim(), `Gemini 4 Neon · ${expected}`);
+});
+
+test("adapts thinking meter across varied model capability shapes", () => {
+    const renderLevel = (model: FooterContext["model"], level: string) => {
+        const ctx = footerContext();
+        ctx.model = model;
+        const component = createFooterComponent(
+            ctx,
+            footerData(null, new Map()),
+            () => level,
+            () => undefined,
+            {
+                ...DEFAULT_FOOTER_CONFIG,
+                layout: { left: ["thinking"], right: [], hidden: [] },
+            },
+        );
+
+        return stripAnsi(component.render(80)[0] ?? "").trim();
+    };
+
+    const fiveLevelModel = {
+        provider: "anthropic",
+        id: "claude-sonnet-5-5",
+        reasoning: true,
+        thinkingLevelMap: {
+            off: null,
+            minimal: null,
+            low: "low",
+            medium: "medium",
+            high: "high",
+            xhigh: "xhigh",
+            max: "max",
+        },
+    };
+    assert.equal(renderLevel(fiveLevelModel, "high"), "■■■□□ high");
+    assert.equal(renderLevel(fiveLevelModel, "xhigh"), "■■■■□ xhigh");
+    assert.equal(renderLevel(fiveLevelModel, "max"), "■■■■■ max");
+
+    const threeLevelModel = {
+        provider: "google",
+        id: "gemini-4-argon",
+        reasoning: true,
+        thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high" },
+    };
+    assert.equal(renderLevel(threeLevelModel, "low"), "■□□ low");
+    assert.equal(renderLevel(threeLevelModel, "high"), "■■■ high");
+
+    const standardReasoningModel = {
+        provider: "anthropic",
+        id: "claude-haiku-4-5",
+        reasoning: true,
+    };
+    assert.equal(renderLevel(standardReasoningModel, "off"), "□□□□ off");
+    assert.equal(renderLevel(standardReasoningModel, "minimal"), "■□□□ minimal");
+    assert.equal(renderLevel(standardReasoningModel, "high"), "■■■■ high");
+
+    const skippedLevelModel = {
+        provider: "radius",
+        id: "glm-5.3",
+        reasoning: true,
+        thinkingLevelMap: {
+            off: null,
+            minimal: null,
+            low: "low",
+            medium: null,
+            high: "high",
+            max: "max",
+        },
+    };
+    assert.equal(renderLevel(skippedLevelModel, "low"), "■□□ low");
+    assert.equal(renderLevel(skippedLevelModel, "high"), "■■□ high");
+    assert.equal(renderLevel(skippedLevelModel, "max"), "■■■ max");
+    assert.equal(renderLevel(skippedLevelModel, "medium"), "■□□ medium");
+
+    const nonReasoningModel = {
+        provider: "openai",
+        id: "gpt-4.1",
+        reasoning: false,
+    };
+    assert.equal(renderLevel(nonReasoningModel, "off"), "off");
+    assert.equal(renderLevel(threeLevelModel, "future-level"), "future-level");
+});

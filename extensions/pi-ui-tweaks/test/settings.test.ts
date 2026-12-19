@@ -33,12 +33,14 @@ test("loadUiTweaksSettings scaffolds missing global config and schema", async ()
             compactModelSelector: true,
             compactStartup: false,
             dimInputBorder: true,
+            fullscreenMultiplexerAllMotionMouse: true,
             hideAutocompleteScrollInfo: true,
             hideIdenticalSkillWarnings: true,
             hideModelChangeStatus: true,
             hideModelProviderHint: true,
             hideSlashCommandSourceTags: true,
             highlightSelectedModelProvider: true,
+            interactiveMenuMouse: true,
             inputPromptPrefix: "> ",
             neutralBorderColor: true,
             mainScreenSynchronizedOutput: true,
@@ -83,12 +85,14 @@ test("ui tweaks settings default to enabled tweaks", () => {
     assert.equal(loaded.config.bashExecPromptSpacing, true);
     assert.equal(loaded.config.compactModelSelector, true);
     assert.equal(loaded.config.compactStartup, false);
+    assert.equal(loaded.config.fullscreenMultiplexerAllMotionMouse, true);
     assert.equal(loaded.config.hideAutocompleteScrollInfo, true);
     assert.equal(loaded.config.hideIdenticalSkillWarnings, true);
     assert.equal(loaded.config.hideModelChangeStatus, true);
     assert.equal(loaded.config.hideModelProviderHint, true);
     assert.equal(loaded.config.hideSlashCommandSourceTags, true);
     assert.equal(loaded.config.highlightSelectedModelProvider, true);
+    assert.equal(loaded.config.interactiveMenuMouse, true);
     assert.equal(loaded.config.inputPromptPrefix, "> ");
     assert.equal(loaded.config.neutralBorderColor, true);
     assert.equal(loaded.config.mainScreenSynchronizedOutput, true);

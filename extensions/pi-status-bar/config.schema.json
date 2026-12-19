@@ -92,6 +92,30 @@
       "default": {},
       "additionalProperties": false
     },
+    "interactiveMouse": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable hover highlights and clickable actions for custom status-bar segments in fullscreen mode."
+    },
+    "shortcuts": {
+      "type": "object",
+      "patternProperties": {
+        "^[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)+$": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:(?:ctrl|shift|alt|super)\\+)*(?:[a-z0-9]|escape|esc|enter|return|tab|space|backspace|delete|insert|clear|home|end|pageUp|pageDown|up|down|left|right|f(?:[1-9]|1[0-2])|[`\\-=\\[\\]\\\\;',./!@#$%^&*()_+|~{}:<>?])$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "default": {},
+      "description": "Optional keyboard shortcuts for triggering custom namespaced status-bar segments (null leaves a segment unbound)."
+    },
     "rightMessages": {
       "type": "object",
       "properties": {

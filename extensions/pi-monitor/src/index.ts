@@ -6,9 +6,11 @@ import {
     getAgentDir,
     truncateTail,
     type ExtensionAPI,
+    type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { registerExtensionDiagnostics } from "@zigai/pi-extension-internals";
 import { registerStatusBarSegment, type StatusBarSegmentHandle } from "@zigai/pi-status-bar/api";
+import { openAnchoredPopover, type PopoverAnchor, type PopoverItem } from "@zigai/pi-tui-mouse";
 import { withGlowupRendering } from "@zigai/pi-glowup/protocol";
 import {
     listArgsSchema,
@@ -17,6 +19,7 @@ import {
     monitorArgsValidator,
     monitorSchema,
     Monitors,
+    type MonitorSnapshot,
     commandArgsSchema,
     commandArgsValidator,
     websocketArgsSchema,
@@ -25,6 +28,7 @@ import {
 } from "./monitors.ts";
 import {
     describeMonitor,
+    monitorStatus,
     notificationContent,
     plainText,
     runningMonitorsStatus,
@@ -122,6 +126,105 @@ export default function monitorExtension(pi: ExtensionAPI): void {
         await previous?.monitors.dispose();
     };
 
+    type MonitorAction = "output" | "stop";
+
+    async function runMonitorAction(
+        state: ActiveSession,
+        id: string,
+        action: MonitorAction,
+        ctx: ExtensionContext,
+    ): Promise<void> {
+        if (action === "stop") {
+            await state.monitors.stop(id, { notify: true });
+            return;
+        }
+
+        const monitor = state.monitors.get(id);
+        let log = "(no output)";
+
+        try {
+            const preview = await readOutputPreview(monitor.outputPath);
+            if (preview.length > 0) log = preview;
+        } catch {
+            log = `(could not read ${monitor.outputPath})`;
+        }
+
+        if (active !== state) return;
+
+        await ctx.ui.editor(
+            "Monitor output (changes are not saved)",
+            `${describeMonitor(state.monitors.get(id), Date.now())}\n\n${plainText(log)}`,
+        );
+    }
+
+    async function openMonitorsPopover(
+        state: ActiveSession,
+        anchor: PopoverAnchor,
+        ctx: ExtensionContext,
+    ): Promise<void> {
+        if (active !== state || !ctx.hasUI) return;
+
+        const monitors = state.monitors.list();
+        if (monitors.length === 0) {
+            ctx.ui.notify("No monitors.", "info");
+            return;
+        }
+
+        const ordered = [...monitors].sort((left, right) => {
+            if (left.state === "running" && right.state !== "running") return -1;
+            if (left.state !== "running" && right.state === "running") return 1;
+            return right.startedAt - left.startedAt;
+        });
+
+        const items: PopoverItem<MonitorSnapshot>[] = ordered.map((monitor) => {
+            const label = plainText(monitor.description);
+            const status = monitorStatus(monitor).text;
+
+            return {
+                id: monitor.id,
+                value: monitor,
+                label,
+                detail: status,
+                active: monitor.state === "running",
+                searchText: `${label} ${status} ${monitor.id}`,
+            };
+        });
+
+        const selectedMonitor = await openAnchoredPopover(ctx.ui, {
+            title: "Monitors",
+            items,
+            anchor,
+            searchable: true,
+            emptyText: "No matching monitors",
+        });
+        if (active !== state || selectedMonitor === undefined) return;
+
+        try {
+            const liveMonitor = state.monitors.get(selectedMonitor.id);
+
+            const actionItems: PopoverItem<MonitorAction>[] = [
+                { id: "output", value: "output", label: "View output" },
+            ];
+            if (liveMonitor.state === "running") {
+                actionItems.push({ id: "stop", value: "stop", label: "Stop monitor" });
+            }
+
+            const selectedAction = await openAnchoredPopover(ctx.ui, {
+                title: plainText(liveMonitor.description),
+                items: actionItems,
+                anchor,
+                searchable: false,
+                minWidth: 22,
+            });
+            if (active !== state || selectedAction === undefined) return;
+
+            await runMonitorAction(state, liveMonitor.id, selectedAction, ctx);
+        } catch {
+            if (active === state)
+                ctx.ui.notify(`Could not open monitor ${selectedMonitor.id}.`, "error");
+        }
+    }
+
     pi.on("session_start", async (_event, ctx) => {
         const revision = generation + 1;
         await reset();
@@ -164,6 +267,10 @@ export default function monitorExtension(pi: ExtensionAPI): void {
             id: "pi-monitor.monitors",
             states: ["active", "idle"],
             side: "right",
+            description: "Inspect running monitors",
+            async onActivate({ anchor, ctx: triggerCtx }) {
+                await openMonitorsPopover(state, anchor, triggerCtx);
+            },
         });
     });
     pi.on("session_shutdown", reset);
@@ -219,25 +326,11 @@ export default function monitorExtension(pi: ExtensionAPI): void {
                 if (active !== state || action === undefined || action === "Close") return;
 
                 if (action === "Stop monitor") {
-                    await state.monitors.stop(id, { notify: true });
+                    await runMonitorAction(state, id, "stop", ctx);
                     return;
                 }
 
-                let log = "(no output)";
-
-                try {
-                    const preview = await readOutputPreview(monitor.outputPath);
-                    if (preview.length > 0) log = preview;
-                } catch {
-                    log = `(could not read ${monitor.outputPath})`;
-                }
-
-                if (active !== state) return;
-
-                await ctx.ui.editor(
-                    "Monitor output (changes are not saved)",
-                    `${describeMonitor(state.monitors.get(id), Date.now())}\n\n${plainText(log)}`,
-                );
+                await runMonitorAction(state, id, "output", ctx);
             } catch {
                 if (active === state) ctx.ui.notify(`Could not open monitor ${id}.`, "error");
             }

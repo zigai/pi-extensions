@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { registerExtensionDiagnostics } from "@zigai/pi-extension-internals";
 import { registerStatusBarSegment, type StatusBarSegmentHandle } from "@zigai/pi-status-bar/api";
+import { openAnchoredPopover, type PopoverAnchor, type PopoverItem } from "@zigai/pi-tui-mouse";
 import { withGlowupRendering } from "@zigai/pi-glowup/protocol";
 import {
     BackgroundCommands,
@@ -32,7 +33,7 @@ import {
     runningShellStatus,
 } from "./presentation.ts";
 import { jobOutcomes, RESULT_MESSAGE_TYPE } from "./job-outcomes.ts";
-import { LogViewer } from "./log-viewer.ts";
+import type { LogViewer } from "./log-viewer.ts";
 import {
     renderJobResult,
     renderOutputResult,
@@ -117,6 +118,133 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
         await Promise.all([disposed, previous?.viewer?.whenIdle()]);
     };
 
+    type BackgroundJobAction = "output" | "details" | "stop";
+
+    async function runBackgroundJobAction(
+        state: ActiveSession,
+        id: string,
+        action: BackgroundJobAction,
+        ctx: ExtensionContext,
+    ): Promise<void> {
+        if (action === "stop") {
+            await state.commands.stop(id);
+            return;
+        }
+
+        if (action === "details") {
+            await ctx.ui.editor(
+                "Background command details (changes are not saved)",
+                plainOutput(describe(state.commands.get(id))),
+            );
+
+            return;
+        }
+
+        if (state.viewer !== undefined) return;
+
+        const job = state.commands.get(id);
+        const { LogViewer: LogViewerClass } = await import("./log-viewer.ts");
+
+        if (active !== state) return;
+
+        try {
+            await ctx.ui.custom<void>(
+                (tui, _theme, _keys, done) => {
+                    const viewer = new LogViewerClass(
+                        job.outputPath,
+                        `Background output · ${summary(job)}`,
+                        {
+                            rows: () => tui.terminal.rows,
+                            requestRender: () => tui.requestRender(),
+                            close: () => done(),
+                        },
+                    );
+
+                    state.viewer = viewer;
+                    if (active !== state) viewer.close();
+                    return viewer;
+                },
+                {
+                    overlay: true,
+                    overlayOptions: { width: "100%", maxHeight: "100%", margin: 0 },
+                },
+            );
+        } finally {
+            await disposeViewer(state);
+        }
+    }
+
+    async function openBackgroundPopover(
+        state: ActiveSession,
+        anchor: PopoverAnchor,
+        ctx: ExtensionContext,
+    ): Promise<void> {
+        if (active !== state || !ctx.hasUI) return;
+
+        const jobs = state.commands.list();
+        if (jobs.length === 0) {
+            ctx.ui.notify("No background commands in this session.", "info");
+            return;
+        }
+
+        const ordered = [...jobs].sort((left, right) => {
+            if (left.state === "running" && right.state !== "running") return -1;
+            if (left.state !== "running" && right.state === "running") return 1;
+            return right.startedAt - left.startedAt;
+        });
+
+        const items: PopoverItem<CommandSnapshot>[] = ordered.map((job) => {
+            const label = commandLabel(job.command);
+            const status = commandStatus(job).text;
+
+            return {
+                id: job.id,
+                value: job,
+                label,
+                detail: status,
+                active: job.state === "running",
+                searchText: `${label} ${status} ${job.id}`,
+            };
+        });
+
+        const selectedJob = await openAnchoredPopover(ctx.ui, {
+            title: "Background",
+            items,
+            anchor,
+            searchable: true,
+            emptyText: "No matching jobs",
+        });
+        if (active !== state || selectedJob === undefined) return;
+
+        try {
+            const liveJob = state.commands.get(selectedJob.id);
+
+            const actionItems: PopoverItem<BackgroundJobAction>[] = [
+                { id: "output", value: "output", label: "View output" },
+                { id: "details", value: "details", label: "View details" },
+            ];
+            if (liveJob.state === "running") {
+                actionItems.push({ id: "stop", value: "stop", label: "Stop command" });
+            }
+
+            const selectedAction = await openAnchoredPopover(ctx.ui, {
+                title: commandLabel(liveJob.command),
+                items: actionItems,
+                anchor,
+                searchable: false,
+                minWidth: 22,
+            });
+            if (active !== state || selectedAction === undefined) return;
+
+            await runBackgroundJobAction(state, liveJob.id, selectedAction, ctx);
+
+            if (active === state) refresh();
+        } catch {
+            if (active === state)
+                ctx.ui.notify("Could not open the background command or its output.", "error");
+        }
+    }
+
     pi.on("session_start", async (_event, ctx) => {
         const revision = generation + 1;
         await reset();
@@ -167,6 +295,10 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
             id: "pi-background.shells",
             states: ["active", "idle"],
             side: "right",
+            description: "Inspect background commands",
+            async onActivate({ anchor, ctx }) {
+                await openBackgroundPopover(state, anchor, ctx);
+            },
         });
     });
     pi.on("session_shutdown", reset);
@@ -242,40 +374,11 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
                 const action = await ctx.ui.select(summary(job), actions);
                 if (active !== state || action === undefined || action === "Close") return;
 
-                if (action === "Stop command") await state.commands.stop(id);
+                if (action === "Stop command") await runBackgroundJobAction(state, id, "stop", ctx);
                 else if (action === "View details")
-                    await ctx.ui.editor(
-                        "Background command details (changes are not saved)",
-                        plainOutput(describe(state.commands.get(id))),
-                    );
-                else if (action === "View output") {
-                    if (state.viewer !== undefined) return;
-                    try {
-                        await ctx.ui.custom<void>(
-                            (tui, _theme, _keys, done) => {
-                                const viewer = new LogViewer(
-                                    job.outputPath,
-                                    `Background output · ${summary(job)}`,
-                                    {
-                                        rows: () => tui.terminal.rows,
-                                        requestRender: () => tui.requestRender(),
-                                        close: () => done(),
-                                    },
-                                );
-
-                                state.viewer = viewer;
-                                if (active !== state) viewer.close();
-                                return viewer;
-                            },
-                            {
-                                overlay: true,
-                                overlayOptions: { width: "100%", maxHeight: "100%", margin: 0 },
-                            },
-                        );
-                    } finally {
-                        await disposeViewer(state);
-                    }
-                }
+                    await runBackgroundJobAction(state, id, "details", ctx);
+                else if (action === "View output")
+                    await runBackgroundJobAction(state, id, "output", ctx);
 
                 if (active === state) refresh();
             } catch {

@@ -16,9 +16,10 @@ Footer contents:
 - session cost, when the model is billed through an API key
 - context usage
 
-Thinking levels use the omp five-square meter: `□□□□□ off`, `■□□□□ low`,
-`■■□□□ medium`, `■■■□□ high`, `■■■■□ xhigh`, and `■■■■■ max`.
-`minimal` also uses five empty squares. Existing theme colors and footer layout settings still apply.
+Thinking levels use an adaptive square meter sized to the active model's
+supported non-`off` levels (for example `■□□□ low` through `■■■■ xhigh` on a
+four-level model, or `■□□□□ low` through `■■■■■ max` on a five-level model).
+Existing theme colors and footer layout settings still apply.
 
 Set `"thinkingStyle": "text"` in `~/.pi/agent/extension-settings/pi-footer.json`
 to restore the original label, e.g. `GPT-6.1 Sol · medium`. The default is `"squares"`.
@@ -34,14 +35,16 @@ pi install npm:@zigai/pi-footer
 
 Global settings are stored in `~/.pi/agent/extension-settings/pi-footer.json`.
 
-| Option               | Type                | Default          | Description                                                                                             |
-| -------------------- | ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| `separator`          | string              | `"·"`            | Text placed between visible footer slots.                                                               |
-| `thinkingStyle`      | `squares` \| `text` | `"squares"`      | Thinking level appearance: five-square meter or the original text-only label.                           |
-| `showGitAheadBehind` | boolean             | `false`          | Show upstream commit counts (↑ahead ↓behind) beside the branch. Hidden when the branch has no upstream. |
-| `layout.left`        | string[]            | *See JSON below* | Footer slot IDs shown on the left in display order.                                                     |
-| `layout.right`       | string[]            | *See JSON below* | Footer slot IDs shown on the right in display order.                                                    |
-| `layout.hidden`      | string[]            | `[]`             | Footer slot IDs hidden from both sides.                                                                 |
+| Option               | Type                           | Default          | Description                                                                                                                            |
+| -------------------- | ------------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `separator`          | string                         | `"·"`            | Text placed between visible footer slots.                                                                                              |
+| `thinkingStyle`      | `squares` \| `text`            | `"squares"`      | Thinking level appearance: adaptive square meter or the original text-only label.                                                      |
+| `showGitAheadBehind` | boolean                        | `false`          | Show upstream commit counts (↑ahead ↓behind) beside the branch. Hidden when the branch has no upstream.                                |
+| `interactiveMouse`   | boolean                        | `true`           | Enable hover highlights and clickable pickers for path, branch, provider, model, thinking level, and context usage in fullscreen mode. |
+| `shortcuts`          | Record<string, string \| null> | *See JSON below* | Optional keyboard shortcuts for built-in or custom namespaced footer slots (null leaves a slot unbound).                               |
+| `layout.left`        | string[]                       | *See JSON below* | Footer slot IDs shown on the left in display order.                                                                                    |
+| `layout.right`       | string[]                       | *See JSON below* | Footer slot IDs shown on the right in display order.                                                                                   |
+| `layout.hidden`      | string[]                       | `[]`             | Footer slot IDs hidden from both sides.                                                                                                |
 
 ```json
 {
@@ -49,6 +52,15 @@ Global settings are stored in `~/.pi/agent/extension-settings/pi-footer.json`.
   "separator": "·",
   "thinkingStyle": "squares",
   "showGitAheadBehind": false,
+  "interactiveMouse": true,
+  "shortcuts": {
+    "path": null,
+    "branch": null,
+    "provider": null,
+    "model": null,
+    "thinking": null,
+    "context": null
+  },
   "layout": {
     "left": [
       "path",

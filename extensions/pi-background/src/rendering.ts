@@ -49,9 +49,11 @@ export type Result = ({ kind: "available" } & CommandOutput) | { kind: "unavaila
 
 const jobResultSchema = Type.Object({ details: commandSchema });
 const outputResultSchema = Type.Object({ details: outputSchema });
-const outputValidator = Compile(outputSchema);
-const resultValidator = Compile(Type.Union([jobResultSchema, outputResultSchema]));
-const waitResultValidator = Compile(Type.Object({ details: waitOutputSchema }));
+const resultSchema = Type.Union([jobResultSchema, outputResultSchema]);
+const waitResultSchema = Type.Object({ details: waitOutputSchema });
+let outputValidator: ReturnType<typeof Compile<typeof outputSchema>> | undefined;
+let resultValidator: ReturnType<typeof Compile<typeof resultSchema>> | undefined;
+let waitResultValidator: ReturnType<typeof Compile<typeof waitResultSchema>> | undefined;
 
 const parseWait: GlowupRenderer<WaitArgs>["parseArgs"] = (value) => {
     const parsed = waitValidator.validate(value);
@@ -61,6 +63,7 @@ const parseWait: GlowupRenderer<WaitArgs>["parseArgs"] = (value) => {
 
 function parseWaitResult(value: unknown): WaitResult {
     try {
+        waitResultValidator ??= Compile(waitResultSchema);
         return { kind: "available", jobs: waitResultValidator.Parse(value).details.jobs };
     } catch {
         return { kind: "unavailable" };
@@ -81,7 +84,11 @@ const parseJob: GlowupRenderer<JobArgs>["parseArgs"] = (value) => {
 
 function parseResult(value: unknown): Result {
     try {
+        resultValidator ??= Compile(resultSchema);
+
         const parsed = resultValidator.Parse(value);
+
+        outputValidator ??= Compile(outputSchema);
         if (outputValidator.Check(parsed.details)) {
             return { kind: "available", ...parsed.details };
         }
@@ -129,7 +136,7 @@ function outputRows(result: CommandOutput, expanded: boolean, theme: RenderTheme
         return rows;
     }
 
-    if (rows.length <= COLLAPSED_OUTPUT_LINES) return rows;
+    if (rows.length <= COLLAPSED_OUTPUT_LINES + 1) return rows;
 
     const hidden = rows.length - COLLAPSED_OUTPUT_LINES;
     let noun = "lines";
@@ -224,6 +231,7 @@ function outputLines(result: Result, expanded: boolean): string[] {
 
 export function parseResultDetails(details: unknown): Result {
     try {
+        outputValidator ??= Compile(outputSchema);
         return { kind: "available", ...outputValidator.Parse(details) };
     } catch {
         return { kind: "unavailable" };
@@ -291,6 +299,7 @@ export const startRendering = {
 
 export const statusRendering = {
     version: 3,
+    independentExpansion: true,
     parseArgs: parseJob,
     parseResult,
     renderCall(_args) {
@@ -316,6 +325,7 @@ export const statusRendering = {
 
 export const stopRendering = {
     version: 3,
+    independentExpansion: true,
     parseArgs: parseJob,
     parseResult,
     renderCall(_args) {
@@ -339,6 +349,7 @@ export const stopRendering = {
 
 export const waitRendering = {
     version: 3,
+    independentExpansion: true,
     parseArgs: parseWait,
     parseResult: parseWaitResult,
     renderCall(_args) {

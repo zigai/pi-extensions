@@ -18,7 +18,9 @@ import {
     DEFAULT_RIGHT_MESSAGE_MIN_SCROLL_CYCLES,
     DEFAULT_RIGHT_MESSAGE_SCROLL_COLUMN_INTERVAL_MS,
     RIGHT_MESSAGES_SETTINGS_KEY,
+    STATUS_BAR_SEGMENT_ID_PATTERN,
     extensionSettingsInput,
+    optionalStatusBarShortcutSchema,
 } from "./settings-input.ts";
 import prevalidatedSettings from "./settings.prevalidated.ts";
 import type { StatusBarConfig } from "./status-bar-api.ts";
@@ -43,9 +45,13 @@ export type RightMessagesConfig = {
     readonly messages: readonly string[];
 };
 
+export type StatusBarShortcutSettings = Readonly<Record<string, string | null>>;
+
 export type StatusBarResolvedConfig = {
     readonly statusBar: StatusBarConfig;
     readonly rightMessages: RightMessagesConfig;
+    readonly interactiveMouse: boolean;
+    readonly shortcuts: StatusBarShortcutSettings;
 };
 
 export type LoadedStatusBarConfig = {
@@ -85,11 +91,15 @@ type StatusBarSettings = {
     readonly $schema?: string;
     readonly statusBar?: StatusBarConfig;
     readonly rightMessages?: RightMessagesSettings;
+    readonly interactiveMouse?: boolean;
+    readonly shortcuts?: Record<string, string | null>;
 };
 
 type MergedStatusBarSettings = {
     statusBar?: StatusBarConfig;
     rightMessages?: RightMessagesSettings;
+    interactiveMouse?: boolean;
+    shortcuts?: Record<string, string | null>;
 };
 
 type MutableStatusBarConfig = {
@@ -173,11 +183,18 @@ const RightMessagesConfigSchema = Type.Object(
     { additionalProperties: false },
 );
 
+const StatusBarShortcutsSchema = Type.Record(
+    Type.String({ pattern: STATUS_BAR_SEGMENT_ID_PATTERN }),
+    optionalStatusBarShortcutSchema,
+);
+
 const StatusBarConfigFileSchema = Type.Object(
     {
         $schema: Type.Optional(Type.String()),
         statusBar: Type.Optional(StatusBarConfigSchema),
         rightMessages: Type.Optional(RightMessagesConfigSchema),
+        interactiveMouse: Type.Optional(Type.Boolean()),
+        shortcuts: Type.Optional(StatusBarShortcutsSchema),
     },
     { additionalProperties: false },
 );
@@ -370,6 +387,8 @@ function parseStatusBarSettings(
         settings: {
             statusBar: parseStatusBarConfigSettings(parsedConfig.statusBar),
             rightMessages: rightMessagesSettings,
+            interactiveMouse: parsedConfig.interactiveMouse,
+            shortcuts: parsedConfig.shortcuts,
         },
         errors: [],
     };
@@ -467,6 +486,8 @@ function buildStatusBarResolvedConfig(settings: StatusBarSettings): LoadedStatus
         return {
             config: {
                 statusBar: settings.statusBar ?? DEFAULT_STATUS_BAR_CONFIG,
+                interactiveMouse: settings.interactiveMouse ?? true,
+                shortcuts: { ...settings.shortcuts },
                 rightMessages: {
                     enabled: false,
                     intervalMs:
@@ -508,6 +529,8 @@ function buildStatusBarResolvedConfig(settings: StatusBarSettings): LoadedStatus
     return {
         config: {
             statusBar: settings.statusBar ?? DEFAULT_STATUS_BAR_CONFIG,
+            interactiveMouse: settings.interactiveMouse ?? true,
+            shortcuts: { ...settings.shortcuts },
             rightMessages: {
                 enabled,
                 intervalMs: rightMessages.intervalMs ?? DEFAULT_RIGHT_MESSAGES_CONFIG.intervalMs,
@@ -541,6 +564,14 @@ export function resolveStatusBarResolvedConfig(
 
         if (parsed.settings.rightMessages !== undefined) {
             Object.assign((mergedSettings.rightMessages ??= {}), parsed.settings.rightMessages);
+        }
+
+        if (parsed.settings.interactiveMouse !== undefined) {
+            mergedSettings.interactiveMouse = parsed.settings.interactiveMouse;
+        }
+
+        if (parsed.settings.shortcuts !== undefined) {
+            Object.assign((mergedSettings.shortcuts ??= {}), parsed.settings.shortcuts);
         }
 
         errors.push(...parsed.errors);

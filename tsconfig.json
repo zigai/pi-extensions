@@ -15,6 +15,7 @@
     "extensions/**/*.ts",
     "extensions/**/*.mjs",
     "packages/pi-extension-internals/**/*.ts",
+    "packages/pi-tui-mouse/**/*.ts",
     "scripts/**/*.ts",
     "scripts/**/*.mjs",
     "vitest.config.ts",
