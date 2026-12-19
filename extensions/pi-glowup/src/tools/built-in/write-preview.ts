@@ -96,6 +96,7 @@ function writeMutationCallOptions(
 
 const PARTIAL_WRITE_HEAD_LINES = PARTIAL_WRITE_PREVIEW_LINES;
 const PARTIAL_WRITE_MOVING_TAIL_LINES = PARTIAL_WRITE_PREVIEW_LINES;
+const PARTIAL_WRITE_RETAINED_HEAD_LINES = PARTIAL_WRITE_HEAD_LINES + 1;
 const MAX_PARTIAL_WRITE_LINE_CHARS = 2_000;
 
 type PartialWritePreviewUpdate = {
@@ -191,7 +192,7 @@ function appendPendingBlankLines(
     append: (line: string) => void,
     skip: (count: number) => void,
 ): void {
-    const head = Math.min(count, PARTIAL_WRITE_HEAD_LINES);
+    const head = Math.min(count, PARTIAL_WRITE_RETAINED_HEAD_LINES);
     for (let index = 0; index < head; index += 1) append(samples[index] ?? "");
     const tail = Math.min(count - head, PARTIAL_WRITE_MOVING_TAIL_LINES);
     skip(count - head - tail);
@@ -243,16 +244,16 @@ class PartialWriteContentPreview {
     }
 
     private headPreviewText(snapshot: PreviewSnapshot): string {
-        const lines = snapshot.headLines.slice(0, PARTIAL_WRITE_HEAD_LINES);
-        if (snapshot.lineCount <= lines.length) {
-            return lines.join("\n");
+        if (snapshot.lineCount <= PARTIAL_WRITE_HEAD_LINES + 1) {
+            return snapshot.headLines.slice(0, snapshot.lineCount).join("\n");
         }
 
+        const lines = snapshot.headLines.slice(0, PARTIAL_WRITE_HEAD_LINES);
         return [...lines, omittedLinesLabel(snapshot.lineCount - lines.length)].join("\n");
     }
 
     private movingPreviewText(snapshot: PreviewSnapshot): string {
-        if (snapshot.lineCount <= PARTIAL_WRITE_PREVIEW_LINES) {
+        if (snapshot.lineCount <= PARTIAL_WRITE_PREVIEW_LINES + 1) {
             return snapshot.headLines.slice(0, snapshot.lineCount).join("\n");
         }
 
@@ -334,7 +335,7 @@ class PartialWriteContentPreview {
             if (this.sawContent) {
                 this.pendingBlankLineCount += 1;
 
-                if (this.pendingBlankLineSamples.length < PARTIAL_WRITE_HEAD_LINES) {
+                if (this.pendingBlankLineSamples.length < PARTIAL_WRITE_RETAINED_HEAD_LINES) {
                     this.pendingBlankLineSamples.push(boundedLine);
                 }
             }
@@ -364,7 +365,7 @@ class PartialWriteContentPreview {
     private appendDisplayLine(line: string): void {
         this.displayLineCount += 1;
 
-        if (this.headLines.length < PARTIAL_WRITE_PREVIEW_LINES) {
+        if (this.headLines.length < PARTIAL_WRITE_RETAINED_HEAD_LINES) {
             this.headLines.push(line);
         }
 
@@ -386,7 +387,7 @@ class PartialWriteContentPreview {
         const appendLine = (line: string): void => {
             lineCount += 1;
 
-            if (headLines.length < PARTIAL_WRITE_PREVIEW_LINES) {
+            if (headLines.length < PARTIAL_WRITE_RETAINED_HEAD_LINES) {
                 headLines.push(line);
             }
 

@@ -1,5 +1,5 @@
 import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile, objectValidator } from "../unknown-values.ts";
 import { createAgentBrowserRenderer } from "./external/agent-browser.ts";
 import { createCodemodeRenderer } from "./external/codemode.ts";
 import {
@@ -19,7 +19,6 @@ import {
 } from "../rendering/presentation-registry.ts";
 import { createSchemaRenderer, outputSchemaParser } from "./schema-rendering.ts";
 import { GLOWUP_RENDERING_PROPERTY } from "./protocol/contract.ts";
-import { objectValidator } from "../unknown-values.ts";
 import type {
     ThirdPartyToolRenderer,
     ThirdPartyToolRendererPlugin,
@@ -37,7 +36,7 @@ const toolDefinitionViewSchema = Type.Object(
     { additionalProperties: true },
 );
 
-const toolDefinitionViewValidator = Compile(toolDefinitionViewSchema);
+const toolDefinitionViewValidator = lazyCompile(toolDefinitionViewSchema);
 
 type ToolDefinitionView = {
     readonly metadata: Static<typeof toolDefinitionViewSchema> | undefined;
@@ -88,6 +87,7 @@ const FALLBACK_RENDERER_PLUGINS: ReadonlyArray<ThirdPartyToolRendererPlugin> = [
                 options?.labelMode,
                 options?.codemodePreview,
                 options?.streamCode,
+                options?.showPrologueOmission,
             ),
     },
     {

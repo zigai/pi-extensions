@@ -240,7 +240,7 @@
         },
         "dimUnchangedDiffText": {
           "type": "boolean",
-          "description": "Dim unchanged text around changed intraline spans."
+          "description": "Dim unchanged text around changed intraline spans when diffBackgroundStyle is changed-spans."
         }
       },
       "additionalProperties": false,
@@ -503,7 +503,7 @@
               "const": "gutter"
             }
           ],
-          "description": "Show Bash command output flush left like a terminal, or behind a dim ▏ gutter."
+          "description": "Show Bash command output flush left like a terminal, or behind a dim │ gutter."
         },
         "formatters": {
           "type": "object",

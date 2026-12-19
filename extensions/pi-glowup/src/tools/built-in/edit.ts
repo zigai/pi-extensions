@@ -15,6 +15,7 @@ import { createEditSnapshot, type EditSnapshotState } from "./file-snapshots.ts"
 import {
     getPierreDiffPayloadFromDetails,
     renderPierreDiff,
+    type PierreDiffRenderContext,
 } from "../../rendering/diff/pierre-renderer.ts";
 import { type PierreDiffPayload } from "../../rendering/diff/types.ts";
 import { countDiffStats } from "../../rendering/diff/statistics.ts";
@@ -39,6 +40,7 @@ import {
 import { summarizeEditCall } from "./edit-summary.ts";
 import { buildEditPreview, EditPreviewStore } from "./file-previews.ts";
 import { type MutationSettings } from "../../rendering/preview-settings.ts";
+import { renderExpandableSection, sectionContent } from "../section-expansion.ts";
 
 export function createNativeEditFeature() {
     let generation = 0;
@@ -130,6 +132,9 @@ export function createNativeEditFeature() {
                   })
                 : undefined);
         if (!isActiveToolCall(context) && preview) {
+            let mutationState: "success" | "error" = "success";
+            if (context.isError) mutationState = "error";
+
             return renderMutationCall(
                 theme,
                 {
@@ -139,8 +144,8 @@ export function createNativeEditFeature() {
                     removed: preview.removed,
                 },
                 labelColumnWidth === undefined
-                    ? { state: "success" }
-                    : { labelColumnWidth, state: "success" },
+                    ? { state: mutationState }
+                    : { labelColumnWidth, state: mutationState },
             );
         }
 
@@ -150,13 +155,18 @@ export function createNativeEditFeature() {
             labelMode,
         });
         if (isActiveToolCall(context)) {
+            let statusText = toolStatusLabel(labelMode, context, {
+                static: "Edit",
+                active: "Editing",
+                completed: "Edited",
+            });
+            if (labelColumnWidth !== undefined) {
+                statusText = statusText.padEnd(labelColumnWidth, " ");
+            }
+
             return renderGlowupCall(theme, {
                 state: "running",
-                statusText: toolStatusLabel(labelMode, context, {
-                    static: "Edit",
-                    active: "Editing",
-                    completed: "Edited",
-                }),
+                statusText,
                 body: `${formatPathTarget(theme, summary.path)}${summary.suffix}`,
             });
         }
@@ -184,54 +194,76 @@ export function createNativeEditFeature() {
             ? (nativeEditPierrePayloads.get(context.toolCallId) ??
               getPierreDiffPayloadFromDetails(result.details, diffRenderLimits(mutationSettings)))
             : undefined;
-        if (pierrePayload) {
-            return renderPierreDiff(
-                pierrePayload,
-                theme,
-                { expanded: options.expanded, mutationSettings },
-                context,
-            );
-        }
-
         const details = context.isError ? undefined : diffDetailsParser.parse(result.details);
-        if (details !== undefined && hasNonWhitespaceText(details.diff)) {
-            const path = pathField(context.args);
-            const summaryPayload = buildLargeDiffSummaryPayload(
-                {
-                    path: path ?? "",
-                    diffText: details.diff,
-                },
-                diffRenderLimits(mutationSettings),
-            );
-            if (summaryPayload !== undefined) {
-                return renderPierreDiff(
-                    summaryPayload,
-                    theme,
-                    { expanded: options.expanded, mutationSettings },
-                    context,
-                );
-            }
+        const hasDiffText = details !== undefined && hasNonWhitespaceText(details.diff);
+        const path = pathField(context.args);
+        const previousComponent = sectionContent(context.lastComponent);
 
-            const sections = parseDiffSections(details.diff, path);
-            const showAllRows = options.expanded || mutationSettings.defaultView === "full";
-            let diffOptions: GlowupDiffRenderOptions = {
-                collapsedLineBudget: mutationSettings.previewLines,
-                lastComponent: context.lastComponent,
-                invalidate: context.invalidate,
-            };
-            if (!showAllRows) {
-                diffOptions = { ...diffOptions, maxWrappedRows: 1 };
-            }
+        return renderExpandableSection(
+            { ...context, expanded: options.expanded },
+            "result",
+            (expanded, probe) => {
+                let pierreContext: PierreDiffRenderContext = {
+                    lastComponent: previousComponent,
+                    toolCallId: context.toolCallId,
+                };
+                if (probe) {
+                    pierreContext = { lastComponent: undefined, toolCallId: context.toolCallId };
+                } else {
+                    pierreContext = { ...pierreContext, invalidate: context.invalidate };
+                }
 
-            return renderGlowupDiff(theme, sections, showAllRows, diffOptions);
-        }
+                const pierreOptions = {
+                    expanded,
+                    mutationSettings,
+                    expandedRows: "full",
+                } as const;
+                if (pierrePayload) {
+                    return renderPierreDiff(pierrePayload, theme, pierreOptions, pierreContext);
+                }
 
-        return renderGlowupOutput(theme, textOutput(result), {
-            expanded:
-                options.expanded || (!context.isError && mutationSettings.defaultView === "full"),
-            mode: "head",
-            maxPreviewLines: 5,
-        });
+                if (details !== undefined && hasDiffText) {
+                    const summaryPayload = buildLargeDiffSummaryPayload(
+                        { path: path ?? "", diffText: details.diff },
+                        diffRenderLimits(mutationSettings),
+                    );
+                    if (summaryPayload !== undefined) {
+                        return renderPierreDiff(
+                            summaryPayload,
+                            theme,
+                            pierreOptions,
+                            pierreContext,
+                        );
+                    }
+
+                    const sections = parseDiffSections(details.diff, path);
+                    const showAllRows = expanded || mutationSettings.defaultView === "full";
+                    let diffOptions: GlowupDiffRenderOptions = {
+                        collapsedLineBudget: mutationSettings.previewLines,
+                    };
+                    if (!probe) {
+                        diffOptions = {
+                            ...diffOptions,
+                            lastComponent: previousComponent,
+                            invalidate: context.invalidate,
+                        };
+                    }
+
+                    if (!showAllRows) {
+                        diffOptions = { ...diffOptions, maxWrappedRows: 1 };
+                    }
+
+                    return renderGlowupDiff(theme, sections, showAllRows, diffOptions);
+                }
+
+                return renderGlowupOutput(theme, textOutput(result), {
+                    expanded:
+                        expanded || (!context.isError && mutationSettings.defaultView === "full"),
+                    mode: "head",
+                    maxPreviewLines: 5,
+                });
+            },
+        );
     }
 
     function clear(): void {

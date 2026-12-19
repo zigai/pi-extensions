@@ -1,6 +1,7 @@
 import type { CodePreview } from "../../rendering/streaming/presentation.ts";
 import { renderProtocolNode } from "../protocol/node-renderer.ts";
 import { call, code } from "../protocol/contract.ts";
+import { renderExpandableSection, sectionContent } from "../section-expansion.ts";
 import { emptyComponent } from "../../rendering/component.ts";
 import {
     shouldDeferSimpleToolCall,
@@ -231,62 +232,83 @@ function summarizeAgentBrowserArgs(
     return { label: "Browser", body: previewArgsForContext(args, context) };
 }
 
+function protocolCallContext(
+    context: ThirdPartyToolRenderContext,
+    probe: boolean,
+    streamCode: CodePreview,
+): ThirdPartyToolRenderContext {
+    if (probe) {
+        const { invalidate: _invalidate, lastComponent: _previous, ...rest } = context;
+        return { ...rest, streamCode, renderProbe: true };
+    }
+
+    return { ...context, lastComponent: sectionContent(context.lastComponent), streamCode };
+}
+
 export function createAgentBrowserRenderer(
     _toolName: string,
     labelMode: ToolLabelMode = "static",
     streamCode?: CodePreview,
 ): ThirdPartyToolRenderer {
     return {
-        renderCall(args, theme, context) {
-            const record = jsonObjectParser.parse(args);
-            const script = record === undefined ? undefined : getNonEmptyString(record, "script");
-            if (script !== undefined && streamCode !== undefined) {
-                const labels = browserLifecycleLabels("Browser Script");
+        renderCall(args, theme, sectionContext) {
+            return renderExpandableSection(sectionContext, "call", (expanded, probe) => {
+                const context = { ...sectionContext, expanded };
+                const record = jsonObjectParser.parse(args);
+                const script =
+                    record === undefined ? undefined : getNonEmptyString(record, "script");
+                if (script !== undefined && streamCode !== undefined) {
+                    const labels = browserLifecycleLabels("Browser Script");
 
-                return renderProtocolNode(
-                    call(
-                        {
-                            static: labels.static,
-                            running: labels.active,
-                            completed: labels.completed,
-                        },
-                        {
-                            body: code(script, {
-                                syntax: { language: "javascript" },
-                                preview: { mode: "head", collapsedLines: 8 },
-                            }),
-                        },
+                    return renderProtocolNode(
+                        call(
+                            {
+                                static: labels.static,
+                                running: labels.active,
+                                completed: labels.completed,
+                            },
+                            {
+                                body: code(script, {
+                                    syntax: { language: "javascript" },
+                                    preview: { mode: "head", collapsedLines: 8 },
+                                }),
+                            },
+                        ),
+                        theme,
+                        protocolCallContext(context, probe, streamCode),
+                        labelMode,
+                    );
+                }
+
+                const hasEvolvingContent =
+                    record !== undefined &&
+                    (getNonEmptyString(record, "script") !== undefined ||
+                        jsonObjectParser.parse(record.job) !== undefined);
+                if (!hasEvolvingContent && shouldDeferSimpleToolCall(context)) {
+                    return emptyComponent();
+                }
+
+                const summary = summarizeAgentBrowserArgs(jsonValueParser.parse(args), context);
+
+                return renderThirdPartyCall(theme, {
+                    state: callState(context),
+                    statusText: toolStatusLabel(
+                        labelMode,
+                        context,
+                        browserLifecycleLabels(summary.label),
                     ),
-                    theme,
-                    { ...context, streamCode },
-                    labelMode,
-                );
-            }
-
-            const hasEvolvingContent =
-                record !== undefined &&
-                (getNonEmptyString(record, "script") !== undefined ||
-                    jsonObjectParser.parse(record.job) !== undefined);
-            if (!hasEvolvingContent && shouldDeferSimpleToolCall(context)) {
-                return emptyComponent();
-            }
-
-            const summary = summarizeAgentBrowserArgs(jsonValueParser.parse(args), context);
-
-            return renderThirdPartyCall(theme, {
-                state: callState(context),
-                statusText: toolStatusLabel(
-                    labelMode,
-                    context,
-                    browserLifecycleLabels(summary.label),
-                ),
-                body: summary.body,
-                maxRenderedLines: DEFAULT_TOOL_CALL_PREVIEW_LINES,
-                expanded: context.expanded,
+                    body: summary.body,
+                    maxRenderedLines: DEFAULT_TOOL_CALL_PREVIEW_LINES,
+                    expanded: context.expanded,
+                });
             });
         },
         renderResult(result, options, theme, context) {
-            return renderSimpleResult(theme, result, options, context);
+            return renderExpandableSection(
+                { ...context, expanded: options.expanded },
+                "result",
+                (expanded) => renderSimpleResult(theme, result, { ...options, expanded }, context),
+            );
         },
     };
 }

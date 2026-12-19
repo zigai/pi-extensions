@@ -33,6 +33,7 @@ import {
 } from "./exploration.ts";
 import { type BuiltInToolName } from "./names.ts";
 import { renderWriteCall, renderWriteResult } from "./write.ts";
+import { renderExpandableSection } from "../section-expansion.ts";
 
 export function createNativeToolRenderers(features: {
     readonly bash: ReturnType<typeof createNativeBashFeature>;
@@ -189,11 +190,16 @@ export function createNativeToolRenderers(features: {
                           })
                         : emptyComponent();
                 case "webSearch":
-                    return renderGlowupOutput(theme, textOutput(result), {
-                        expanded: options.expanded,
-                        mode: "head",
-                        maxPreviewLines: 5,
-                    });
+                    return renderExpandableSection(
+                        { ...context, expanded: options.expanded },
+                        "result",
+                        (expanded) =>
+                            renderGlowupOutput(theme, textOutput(result), {
+                                expanded,
+                                mode: "head",
+                                maxPreviewLines: 5,
+                            }),
+                    );
             }
         };
     }

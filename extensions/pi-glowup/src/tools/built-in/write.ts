@@ -4,6 +4,7 @@ import { renderGlowupOutput } from "../../rendering/output.ts";
 import {
     getPierreDiffPayloadFromDetails,
     renderPierreDiff,
+    type PierreDiffRenderContext,
 } from "../../rendering/diff/pierre-renderer.ts";
 import { type ToolLabelMode } from "../../rendering/status-labels.ts";
 import { normalizedWriteArgs, textOutput } from "./arguments.ts";
@@ -17,6 +18,7 @@ import {
     type TextResult,
 } from "./context.ts";
 import { type MutationSettings } from "../../rendering/preview-settings.ts";
+import { renderExpandableSection, sectionContent } from "../section-expansion.ts";
 import {
     renderSuccessfulWriteResultFallback,
     renderWriteCallPreview,
@@ -52,9 +54,26 @@ export function renderWriteCall(
                   mutationLabelColumnWidth: labelColumnWidth,
               };
 
-    return renderWriteCallPreview(normalizedWriteArgs(args), theme, {
-        ...writeContext,
-        ...(options.streamCode !== undefined && { streamCode: options.streamCode }),
+    const writeArgs = normalizedWriteArgs(args);
+    const previousComponent = sectionContent(context.lastComponent);
+
+    return renderExpandableSection(context, "call", (expanded, probe) => {
+        const sectionContext: WriteCallContext = {
+            ...writeContext,
+            expanded,
+            lastComponent: previousComponent,
+            ...(options.streamCode !== undefined && { streamCode: options.streamCode }),
+        };
+        if (!probe) {
+            return renderWriteCallPreview(writeArgs, theme, sectionContext);
+        }
+
+        const {
+            invalidate: _invalidate,
+            lastComponent: _previous,
+            ...probeContext
+        } = sectionContext;
+        return renderWriteCallPreview(writeArgs, theme, probeContext);
     });
 }
 
@@ -72,25 +91,43 @@ export function renderWriteResult(
     const pierrePayload = !context.isError
         ? getPierreDiffPayloadFromDetails(result.details, diffRenderLimits(mutationSettings))
         : undefined;
-    if (pierrePayload) {
-        return renderPierreDiff(
-            pierrePayload,
-            theme,
-            { expanded: options.expanded, mutationSettings },
-            context,
-        );
-    }
-
-    if (!context.isError) {
+    if (!pierrePayload && !context.isError) {
         const fallback = renderSuccessfulWriteResultFallback(normalizedWriteArgs(context.args));
         if (fallback !== undefined) {
             return fallback;
         }
     }
 
-    return renderGlowupOutput(theme, textOutput(result), {
-        expanded: options.expanded || (!context.isError && mutationSettings.defaultView === "full"),
-        mode: "head",
-        maxPreviewLines: 5,
-    });
+    const previousComponent = sectionContent(context.lastComponent);
+
+    return renderExpandableSection(
+        { ...context, expanded: options.expanded },
+        "result",
+        (expanded, probe) => {
+            if (pierrePayload) {
+                let pierreContext: PierreDiffRenderContext = {
+                    lastComponent: previousComponent,
+                    toolCallId: context.toolCallId,
+                };
+                if (probe) {
+                    pierreContext = { lastComponent: undefined, toolCallId: context.toolCallId };
+                } else {
+                    pierreContext = { ...pierreContext, invalidate: context.invalidate };
+                }
+
+                return renderPierreDiff(
+                    pierrePayload,
+                    theme,
+                    { expanded, mutationSettings, expandedRows: "full" },
+                    pierreContext,
+                );
+            }
+
+            return renderGlowupOutput(theme, textOutput(result), {
+                expanded: expanded || (!context.isError && mutationSettings.defaultView === "full"),
+                mode: "head",
+                maxPreviewLines: 5,
+            });
+        },
+    );
 }

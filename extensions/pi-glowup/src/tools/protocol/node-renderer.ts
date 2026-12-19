@@ -12,7 +12,7 @@ import {
     retireSyntaxComponent,
 } from "../../rendering/syntax/component-owner.ts";
 import { renderSyntaxComponent } from "../../rendering/syntax/code-component.ts";
-import { dim, type GlowupRenderTheme } from "../../rendering/theme.ts";
+import { dim, muted, type GlowupRenderTheme } from "../../rendering/theme.ts";
 import type { MutationSettings } from "../../rendering/preview-settings.ts";
 import { toolStatusLabel, type ToolLabelMode } from "../../rendering/status-labels.ts";
 import type {
@@ -484,7 +484,9 @@ function renderProtocolContent(
             noOutputLabel,
             prefixFirst: bodyFirstPrefix(theme, contentPosition),
             prefixRest: position === "bare" ? "" : BODY_INDENT,
-            ...(position === "bare" && { dimContent: false }),
+            ...((position === "bare" || node.kind === "code" || node.syntax !== undefined) && {
+                dimContent: false,
+            }),
             invalidate,
             syntaxSource: node.text ?? "",
             ...(node.syntax !== undefined &&
@@ -505,7 +507,7 @@ function renderProtocolContent(
                 return renderGlowupOutput(theme, content, options).render(width);
 
             let rows = markdownContent.render(content, contentWidth);
-            if (rows.length === 0 && noOutputLabel !== null) rows = [dim(theme, noOutputLabel)];
+            if (rows.length === 0 && noOutputLabel !== null) rows = [muted(theme, noOutputLabel)];
 
             return previewRenderedRows(
                 rows,

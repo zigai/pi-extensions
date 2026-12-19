@@ -108,6 +108,8 @@ function substituteWidthPlaceholders(
 
 // Result completion is deliberately independent of permit ownership: a failed preview
 // returns promptly, but the child owns its permit until Node confirms stdio closure.
+// Non-zero exit statuses are returned, not reported: only the caller knows whether a
+// status means a broken formatter or rejected input.
 export async function runFormatterCommand(
     executable: string,
     args: readonly string[],
@@ -270,9 +272,8 @@ export async function runFormatterCommand(
             childState = { phase: "closed" };
             options.signal?.removeEventListener("abort", abort);
 
-            if (code !== 0 && options.signal?.aborted !== true) {
-                if (code !== null) reportFailure(`exited with status ${code}`);
-                else if (signal !== null) reportFailure(`terminated by ${signal}`);
+            if (code === null && options.signal?.aborted !== true) {
+                if (signal !== null) reportFailure(`terminated by ${signal}`);
                 else reportFailure("failed");
             }
 

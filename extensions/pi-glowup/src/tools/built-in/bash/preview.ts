@@ -878,7 +878,7 @@ export function createNativeBashFeature(
         const output = textOutput(result);
         const language = detectStructuredOutputLanguage(output);
         let prefix = "";
-        if (shellOutputStyle() === "gutter") prefix = theme.fg("dim", "▏ ");
+        if (shellOutputStyle() === "gutter") prefix = theme.fg("dim", "│ ");
 
         let outputOptions: GlowupOutputRenderOptions = {
             expanded: options.expanded,
@@ -889,7 +889,7 @@ export function createNativeBashFeature(
             prefixRest: prefix,
         };
         if (language !== undefined) {
-            outputOptions = { ...outputOptions, syntax: { language } };
+            outputOptions = { ...outputOptions, syntax: { language }, dimContent: false };
         }
 
         return renderExpandableSection(

@@ -33,20 +33,48 @@ type CaptureSchema<Properties extends TProperties> = {
     readonly validator: Pick<Validator<TProperties, TObject<Properties>>, "Check">;
 };
 
-// Schemas are fixed; prepare their ordered keys and checks outside the streaming hot path.
+// Schemas are fixed; compile each validator lazily on first use outside module load.
 function captureSchema<Properties extends TProperties>(
     schema: TObject<Properties>,
 ): CaptureSchema<Properties> {
+    let compiled: Validator<TProperties, TObject<Properties>> | undefined;
+    const validator: CaptureSchema<Properties>["validator"] = {
+        Check(value): value is Static<TObject<Properties>> {
+            compiled ??= Compile<TObject<Properties>>(schema);
+            return compiled.Check(value);
+        },
+    };
+
     return {
         keys: Object.keys(schema.properties),
-        validator: Compile<TObject<Properties>>(schema),
+        validator,
     };
 }
 
-const stringValidator = Compile(Type.String());
-const collectionLengthValidator = Compile(
-    Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-);
+const stringSchema = Type.String();
+const collectionLengthSchema = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+let compiledStringValidator: ReturnType<typeof Compile<typeof stringSchema>> | undefined;
+let compiledCollectionLengthValidator:
+    | ReturnType<typeof Compile<typeof collectionLengthSchema>>
+    | undefined;
+
+const stringValidator: Pick<Validator<TProperties, typeof stringSchema>, "Check"> = {
+    Check(value): value is string {
+        compiledStringValidator ??= Compile(stringSchema);
+        return compiledStringValidator.Check(value);
+    },
+};
+
+const collectionLengthValidator: Pick<
+    Validator<TProperties, typeof collectionLengthSchema>,
+    "Check"
+> = {
+    Check(value): value is number {
+        compiledCollectionLengthValidator ??= Compile(collectionLengthSchema);
+        return compiledCollectionLengthValidator.Check(value);
+    },
+};
+
 const toneSchema = Type.Union([
     Type.Literal("default"),
     Type.Literal("muted"),

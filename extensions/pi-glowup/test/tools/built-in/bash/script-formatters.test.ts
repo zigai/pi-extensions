@@ -202,7 +202,59 @@ describe("script formatter settings", () => {
         await expect(
             formatScriptInvocation({ ...invocation, language: "typescript" }, formatter),
         ).resolves.toEqual({ ...invocation, language: "typescript" });
-        expect(warnings).toEqual(["[pi-glowup] typescript display formatter exited with status 2"]);
+        expect(warnings).toEqual([]);
+    });
+
+    it.each(["javascript", "typescript"])(
+        "formats top-level for await loops with the %s profile",
+        async (language) => {
+            const executable = join(
+                dirname(createRequire(import.meta.url).resolve("oxfmt/package.json")),
+                "bin",
+                "oxfmt",
+            );
+            const warnings: string[] = [];
+            const formatter = createCommandScriptFormatter(
+                parseScriptFormatterCommandsValue({
+                    [language]: { kind: language, command: [executable] },
+                }),
+                (message) => {
+                    warnings.push(message);
+                },
+            );
+            const formatted = await formatScriptInvocation(
+                {
+                    label: "Script",
+                    language,
+                    code: "for await(const frame of frames){show(frame)}",
+                },
+                formatter,
+            );
+            expect(formatted.code).toBe("for await (const frame of frames) {\n  show(frame);\n}");
+            expect(warnings).toEqual([]);
+        },
+    );
+
+    it("declines source a working formatter rejects without warning", async () => {
+        const warnings: string[] = [];
+        const formatter = createCommandScriptFormatter(
+            parseScriptFormatterCommandsValue({
+                python: {
+                    kind: "command",
+                    command: [
+                        process.execPath,
+                        "-e",
+                        "let s='';process.stdin.on('data',(c)=>s+=c);process.stdin.on('end',()=>{if(s.includes('('))process.exit(2);process.stdout.write(s)})",
+                    ],
+                },
+            }),
+            (message) => {
+                warnings.push(message);
+            },
+        );
+        const invocation = { label: "Python", language: "python", code: "print((" };
+        await expect(formatScriptInvocation(invocation, formatter)).resolves.toEqual(invocation);
+        expect(warnings).toEqual([]);
     });
 
     it.each([

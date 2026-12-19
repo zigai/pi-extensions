@@ -2,36 +2,47 @@ import Type, { type Static } from "typebox";
 import { Compile } from "typebox/compile";
 import { jsonValueSchema } from "./json-value.ts";
 
-const stringValidator = Compile(Type.String());
-const numberValidator = Compile(Type.Number());
-const booleanValidator = Compile(Type.Boolean());
+const stringSchema = Type.String();
+const numberSchema = Type.Number();
+const booleanSchema = Type.Boolean();
 const jsonArraySchema = Type.Array(jsonValueSchema);
-const jsonArrayValidator = Compile(jsonArraySchema);
+let stringValidator: ReturnType<typeof Compile<typeof stringSchema>> | undefined;
+let numberValidator: ReturnType<typeof Compile<typeof numberSchema>> | undefined;
+let booleanValidator: ReturnType<typeof Compile<typeof booleanSchema>> | undefined;
+let jsonArrayValidator: ReturnType<typeof Compile<typeof jsonArraySchema>> | undefined;
 
 export type JsonArray = Static<typeof jsonArraySchema>;
 
 export const stringParser = {
     parse(value: unknown): string | undefined {
-        return stringValidator.Check(value) ? value : undefined;
+        stringValidator ??= Compile(stringSchema);
+        if (stringValidator.Check(value)) return value;
+        return undefined;
     },
 };
 
 export const numberParser = {
     parse(value: unknown): number | undefined {
-        return numberValidator.Check(value) ? value : undefined;
+        numberValidator ??= Compile(numberSchema);
+        if (numberValidator.Check(value)) return value;
+        return undefined;
     },
 };
 
 export const booleanParser = {
     parse(value: unknown): boolean | undefined {
-        return booleanValidator.Check(value) ? value : undefined;
+        booleanValidator ??= Compile(booleanSchema);
+        if (booleanValidator.Check(value)) return value;
+        return undefined;
     },
 };
 
 export const jsonArrayParser = {
     parse(value: unknown): JsonArray | undefined {
         try {
-            return jsonArrayValidator.Check(value) ? value : undefined;
+            jsonArrayValidator ??= Compile(jsonArraySchema);
+            if (jsonArrayValidator.Check(value)) return value;
+            return undefined;
         } catch {
             return undefined;
         }

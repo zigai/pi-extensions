@@ -103,15 +103,15 @@ it("suppresses identical replacement sides even when their counterpart is outsid
                     { collapsedLineBudget: budget },
                 );
                 const omitted = lines.length - budget;
-                let noun = "lines";
-                if (omitted === 1) noun = "line";
+                let expected = [`… +${omitted} lines`];
+                if (omitted <= 1) expected = [];
 
                 expect(
                     component
                         .render(120)
                         .map(stripVTControlCharacters)
                         .map((line) => line.trim()),
-                ).toEqual([`… +${omitted} ${noun}`]);
+                ).toEqual(expected);
             },
         ),
         { ...propertyReplayParameters(), numRuns: 60 },
@@ -220,10 +220,11 @@ it("preserves sparse sections when omitted holes are not rendered", () => {
     const lines: string[] = [];
     lines.length = 12;
     lines[0] = "+1 kept";
+    lines[5] = "+6 middle";
     lines[11] = "+12 later";
     const component = renderGlowupDiff(
         createPlainTheme(),
-        [{ lines, added: 2, removed: 0 }],
+        [{ lines, added: 3, removed: 0 }],
         false,
         {
             collapsedLineBudget: 1,
@@ -231,6 +232,7 @@ it("preserves sparse sections when omitted holes are not rendered", () => {
     );
     const rendered = component.render(80).join("\n");
     expect(rendered).toContain("kept");
+    expect(rendered).not.toContain("middle");
     expect(rendered).not.toContain("later");
     expect(rendered).toContain("+11 lines");
 });

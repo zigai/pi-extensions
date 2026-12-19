@@ -392,6 +392,87 @@ export function createCommandScriptFormatter(
         }
     };
 
+    // Undefined means preparation failed or was cancelled; the slot is released either way.
+    const runProfile = async (
+        command: ScriptFormatterProfile,
+        language: string,
+        code: string,
+        options: ScriptBlockFormatterOptions,
+        release: () => void,
+        toolCallId: string | undefined,
+    ): Promise<FormatterRun | undefined> => {
+        let prepared: PreparedFormatterCommand;
+        try {
+            prepared = await prepareFormatterCommand(command, options, language);
+        } catch (cause: unknown) {
+            release();
+
+            if (cancelled(cause, options.signal)) return undefined;
+
+            recordRenderError("formatter.prepare", cause, toolCallId);
+            reportFailure(language, "profile could not be prepared");
+
+            return undefined;
+        }
+
+        let resolveClosed = () => {};
+        const closed = new Promise<void>((resolve) => {
+            resolveClosed = resolve;
+        });
+        const releaseClosed = (): void => {
+            release();
+            resolveClosed();
+        };
+
+        try {
+            return await runFormatterCommand(
+                prepared.executable,
+                prepared.args,
+                code,
+                options,
+                releaseClosed,
+                prepared.cwd,
+                (reason) => reportFailure(language, reason),
+            );
+        } finally {
+            if (prepared.dispose !== undefined) {
+                await closed;
+                await prepared.dispose();
+            }
+        }
+    };
+
+    // Formatters exit non-zero both for source they cannot parse and for broken
+    // configuration. A command that accepts empty input is working, so its failure
+    // rejects that source and declines the preview instead of warning.
+    const health = new Map<string, boolean | Promise<boolean>>();
+    const acceptsEmptyInput = async (
+        command: ScriptFormatterProfile,
+        language: string,
+        targetWidth: number | undefined,
+    ): Promise<boolean> => {
+        const known = health.get(language);
+        if (known !== undefined) return known;
+
+        const options: ScriptBlockFormatterOptions = {
+            ...(targetWidth !== undefined && { targetWidth }),
+        };
+        const probe = (async () => {
+            const release = await acquireFormatterSlot(options);
+            if (release === undefined) return false;
+
+            const run = await runProfile(command, language, "", options, release, undefined);
+            return run?.outcome === "formatted";
+        })();
+
+        health.set(language, probe);
+
+        const accepted = await probe;
+        if (health.get(language) === probe) health.set(language, accepted);
+
+        return accepted;
+    };
+
     const profileFor = (language: string): ScriptFormatterProfile | undefined => {
         const configured = commands.get(language);
         if (configured !== undefined) return configured;
@@ -469,20 +550,26 @@ export function createCommandScriptFormatter(
                         return { output: undefined, outcome: "cancelled" };
                     }
 
-                    return runFormatterCommand(
+                    const run = await runFormatterCommand(
                         executable,
                         [...baseArgs, ...args],
                         stdin,
                         effectiveOptions,
                         slot,
                         undefined,
-                        (reason) => {
-                            // Both formatters exit 1 for programs they cannot parse,
-                            // such as mawk-only syntax; that is a declined preview.
-                            if (reason !== "exited with status 1")
-                                reportFailure(input.language, reason);
-                        },
+                        (reason) => reportFailure(input.language, reason),
                     );
+
+                    // Both formatters exit 1 for programs they cannot parse,
+                    // such as mawk-only syntax; that is a declined preview.
+                    if (
+                        run.outcome === "failed" &&
+                        run.exitCode !== undefined &&
+                        run.exitCode !== 1
+                    )
+                        reportFailure(input.language, `exited with status ${run.exitCode}`);
+
+                    return run;
                 },
             );
 
@@ -545,55 +632,49 @@ export function createCommandScriptFormatter(
             return completedRejection;
         }
 
-        let prepared: PreparedFormatterCommand;
-        try {
-            prepared = await prepareFormatterCommand(command, effectiveOptions, input.language);
-        } catch (cause: unknown) {
-            release();
-
-            if (cancelled(cause, effectiveOptions.signal))
+        const run = await runProfile(
+            command,
+            input.language,
+            input.code,
+            effectiveOptions,
+            release,
+            options.diagnostics?.toolCallId,
+        );
+        if (run === undefined) {
+            if (effectiveOptions.signal?.aborted === true)
                 return { output: undefined, outcome: "cancelled", ...described };
-
-            recordRenderError("formatter.prepare", cause, options.diagnostics?.toolCallId);
-            reportFailure(input.language, "profile could not be prepared");
 
             return { output: undefined, outcome: "failed", ...described };
         }
 
-        let resolveClosed = () => {};
-        const closed = new Promise<void>((resolve) => {
-            resolveClosed = resolve;
-        });
-        const releaseClosed = (): void => {
-            release();
-            resolveClosed();
-        };
-        let run: FormatterRun;
-        try {
-            run = await runFormatterCommand(
-                prepared.executable,
-                prepared.args,
-                input.code,
-                effectiveOptions,
-                releaseClosed,
-                prepared.cwd,
-                (reason) => reportFailure(input.language, reason),
-            );
-        } finally {
-            if (prepared.dispose !== undefined) {
-                await closed;
-                await prepared.dispose();
-            }
-        }
-
         const output = run.output;
         if (output === undefined) {
-            // A formatter that exits with an error status rejects this exact input.
-            if (run.outcome === "failed" && run.exitCode !== undefined && run.signal === undefined)
-                rememberRejection(cacheKey, { ...run, ...described });
+            if (
+                run.outcome === "failed" &&
+                run.exitCode !== undefined &&
+                run.signal === undefined
+            ) {
+                if (!(await acceptsEmptyInput(command, input.language, targetWidth))) {
+                    reportFailure(input.language, `exited with status ${run.exitCode}`);
+                    rememberRejection(cacheKey, { ...run, ...described });
+                    return { ...run, ...described };
+                }
+
+                const declined: FormatAttempt = {
+                    ...run,
+                    ...described,
+                    outcome: "declined",
+                    detail: "formatter-rejected",
+                };
+                rememberRejection(cacheKey, declined);
+
+                return declined;
+            }
 
             return { ...run, ...described };
         }
+
+        health.set(input.language, true);
 
         let formatted = normalizeCode(output);
         if (formatted.trim().length === 0) {

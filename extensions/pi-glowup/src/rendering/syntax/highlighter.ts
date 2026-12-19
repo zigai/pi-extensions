@@ -939,16 +939,21 @@ export async function compactPythonStructuralBlankRows(
     if (!/\n[\t ]*\n/u.test(code)) return code;
 
     const generation = syntaxGeneration;
+    let activeTokenizer: ReturnType<typeof createSyntaxTokenizer>;
+    if (syntaxState?.status === "ready") {
+        activeTokenizer = syntaxState.tokenizer;
+    } else {
+        pythonTokenizer ??= createSyntaxTokenizer(undefined, {
+            maxJobs: CACHE_LIMIT,
+            maxBytes: MAX_CACHE_BYTES,
+            reportWarning: options.reportWarning,
+            waitForDisposals: waitForTokenizerDisposals,
+            store: demandInitialization?.options.highlightStore,
+        });
+        activeTokenizer = pythonTokenizer;
+    }
 
-    pythonTokenizer ??= createSyntaxTokenizer(undefined, {
-        maxJobs: CACHE_LIMIT,
-        maxBytes: MAX_CACHE_BYTES,
-        reportWarning: options.reportWarning,
-        waitForDisposals: waitForTokenizerDisposals,
-        store: demandInitialization?.options.highlightStore,
-    });
-
-    const lines = await pythonTokenizer.compactPython(code, options);
+    const lines = await activeTokenizer.compactPython(code, options);
     if (lines === undefined || generation !== syntaxGeneration) return undefined;
 
     return lines.join("\n");
@@ -1571,6 +1576,11 @@ async function initializeSyntaxHighlightingOnce(
             themes: [theme.registration],
             langs: preloadSelection.languages.map(syntaxLanguageInput),
         });
+
+        if (pythonTokenizer !== undefined) {
+            disposeTokenizer(pythonTokenizer);
+            pythonTokenizer = undefined;
+        }
 
         return {
             status: "ready",

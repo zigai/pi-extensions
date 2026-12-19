@@ -232,7 +232,7 @@ function summarizeAskUserQuestionResult(
         const header = item?.header ?? (answers.length > 1 ? `Question ${index + 1}` : "Answer");
 
         lines.push(
-            `${theme.fg("success", "✓")} ${theme.fg("accent", header)} ${theme.fg("muted", "→")} ${answer.answer}`,
+            `${theme.fg("success", "✓")} ${theme.fg("accent", header)} ${theme.fg("dim", "→")} ${answer.answer}`,
         );
 
         if (expanded || answers.length === 1) {

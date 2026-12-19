@@ -204,8 +204,8 @@ class ProtocolMutationComponent implements Component {
                 lastComponent: previousDiff,
                 invalidate: update.context.invalidate,
             };
-            if (!update.context.expanded) {
-                diffOptions = { ...diffOptions, maxWrappedRows: 4 };
+            if (!expanded) {
+                diffOptions = { ...diffOptions, maxWrappedRows: 1 };
             }
 
             let pierreContext: PierreDiffRenderContext = {

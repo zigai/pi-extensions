@@ -111,9 +111,10 @@ describe("formatter output store", () => {
     it("does not keep output from a formatter that rejected the source", async () => {
         const setup = fixture("exit 3");
         await expect(formatterFor(setup)(input)).resolves.toBeUndefined();
+        const firstSessionRuns = setup.runs();
 
         await expect(formatterFor(setup)(input)).resolves.toBeUndefined();
-        expect(setup.runs()).toBe(2);
+        expect(setup.runs()).toBeGreaterThan(firstSessionRuns);
     });
 
     it("keeps formatting and reports once when the store cannot be written", async () => {

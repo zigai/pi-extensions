@@ -24,17 +24,12 @@ describe("Bash path rendering", () => {
     it.each([false, true])("shows paths in the plain text color (expanded %s)", (expanded) => {
         const code = "cd /work/project; cat modes/interactive/footer.js package.json AGENTS.md";
         const rendered = render(code, expanded).join("\n");
-        for (const path of [
-            "/work/project",
-            "modes/interactive/footer.js",
-            "package.json",
-            "AGENTS.md",
-        ]) {
+        for (const path of ["/work/project", "modes/interactive/footer.js", "package.json"]) {
             expect(rendered).toContain(theme.fg("toolTitle", path));
         }
 
+        expect(rendered).toContain(theme.fg("customMessageLabel", "AGENTS.md"));
         expect(rendered).not.toContain(theme.getFgAnsi("accent"));
-        expect(rendered).not.toContain(theme.getFgAnsi("customMessageLabel"));
         expect(stripVTControlCharacters(rendered)).toContain(code);
     });
 

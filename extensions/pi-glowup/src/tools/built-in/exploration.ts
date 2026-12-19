@@ -1,7 +1,7 @@
 import { type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { stringParser } from "../../json-scalar.ts";
 import Type from "typebox";
-import { Compile } from "typebox/compile";
+import { isRecord, lazyCompile } from "../../unknown-values.ts";
 import { isJsonArray, jsonValueParser, type JsonValue } from "../../json-value.ts";
 import { canonicalBuiltInToolName } from "./names.ts";
 import { emptyComponent } from "../../rendering/component.ts";
@@ -14,7 +14,6 @@ import {
 import { renderGlowupOutput, type GlowupOutputRenderOptions } from "../../rendering/output.ts";
 import { type GlowupRenderTheme } from "../../rendering/theme.ts";
 import { toolStatusLabel, type ToolLabelMode } from "../../rendering/status-labels.ts";
-import { isRecord } from "../../unknown-values.ts";
 import { textOutput, webSearchQuery } from "./arguments.ts";
 import {
     callState,
@@ -28,7 +27,7 @@ import {
     type ExplorationSourcePosition,
 } from "./exploration-groups.ts";
 
-const assistantEntryValidator = Compile(
+const assistantEntryValidator = lazyCompile(
     Type.Object({
         type: Type.Literal("message"),
         message: Type.Object({
@@ -38,7 +37,7 @@ const assistantEntryValidator = Compile(
     }),
 );
 
-const toolCallValidator = Compile(
+const toolCallValidator = lazyCompile(
     Type.Object({
         type: Type.Literal("toolCall"),
         name: Type.Optional(Type.Unknown()),
@@ -148,7 +147,11 @@ export function createExplorationFeature() {
             invalidate: options?.invalidate,
         };
         if (options?.syntaxPath !== undefined) {
-            renderOptions = { ...renderOptions, syntax: { path: options.syntaxPath } };
+            renderOptions = {
+                ...renderOptions,
+                dimContent: false,
+                syntax: { path: options.syntaxPath },
+            };
         }
 
         return renderGlowupOutput(theme, output, renderOptions);

@@ -1,8 +1,6 @@
 import { type JsonValue } from "../../json-value.ts";
-import { formatPathTarget } from "../../rendering/path.ts";
-import { makeComponent } from "../../rendering/component.ts";
 import { parseDiffSections } from "../../rendering/diff/text-diff.ts";
-import { renderGlowupCall } from "../../rendering/tool-header.ts";
+import { renderMutationCall, type MutationCallRenderOptions } from "../../rendering/tool-header.ts";
 import {
     renderGlowupDiff,
     type GlowupDiffRenderOptions,
@@ -13,6 +11,7 @@ import { diffDetailsParser } from "../../unknown-values.ts";
 import { pathField } from "./arguments.ts";
 import {
     callState,
+    mutationLabelColumnWidth,
     trimOldestMapEntries,
     type BuiltInRenderContext,
     type BuiltInRenderTheme,
@@ -21,6 +20,7 @@ import {
 import { captureDeletedTextPreview, type DeletedTextPreview } from "./delete-preview.ts";
 import { type MutationSettings } from "../../rendering/preview-settings.ts";
 import { inheritSyntaxComponent } from "../../rendering/syntax/component-owner.ts";
+import { renderExpandableSection, sectionContent } from "../section-expansion.ts";
 
 export function createNativeDeleteFeature() {
     let generation = 0;
@@ -89,38 +89,52 @@ export function createNativeDeleteFeature() {
         const preview =
             persistedDeletePreview(context.result, filePath) ??
             nativeDeletePreviews.get(context.toolCallId);
-        const header = renderGlowupCall(theme, {
-            state: callState(context),
-            statusText: toolStatusLabel(labelMode, context, {
+        const labelColumnWidth = mutationLabelColumnWidth(context, labelMode);
+        const summary = {
+            label: toolStatusLabel(labelMode, context, {
                 static: "Delete",
                 active: "Deleting",
                 completed: "Deleted",
             }),
-            body: `${formatPathTarget(theme, filePath)}${preview === undefined || preview.removed === 0 ? "" : ` (${theme.fg("toolDiffRemoved", `-${preview.removed}`)})`}`,
-        });
-        if (preview === undefined || preview.section.lines.length === 0) {
-            return header;
-        }
-
-        const showAllRows = context.expanded || mutationSettings.defaultView === "full";
-        let diffOptions: GlowupDiffRenderOptions = {
-            collapsedLineBudget: mutationSettings.previewLines,
-            lastComponent: context.lastComponent,
-            invalidate: context.invalidate,
+            path: filePath ?? "",
+            added: 0,
+            removed: preview?.removed ?? 0,
         };
-        if (!showAllRows) {
-            diffOptions = { ...diffOptions, maxWrappedRows: 1 };
+        let headerOptions: MutationCallRenderOptions = { state: callState(context) };
+        if (labelColumnWidth !== undefined) {
+            headerOptions = { ...headerOptions, labelColumnWidth };
         }
 
-        const body = renderGlowupDiff(theme, [preview.section], showAllRows, diffOptions);
+        if (preview === undefined || preview.section.lines.length === 0) {
+            return renderMutationCall(theme, summary, headerOptions);
+        }
 
-        const component = makeComponent((width) => [
-            ...header.render(width),
-            ...body.render(width),
-        ]);
-        inheritSyntaxComponent(component, body);
+        const { section } = preview;
+        const previousComponent = sectionContent(context.lastComponent);
 
-        return component;
+        return renderExpandableSection(context, "call", (expanded, probe) => {
+            const showAllRows = expanded || mutationSettings.defaultView === "full";
+            let diffOptions: GlowupDiffRenderOptions = {
+                collapsedLineBudget: mutationSettings.previewLines,
+            };
+            if (!probe) {
+                diffOptions = {
+                    ...diffOptions,
+                    lastComponent: previousComponent,
+                    invalidate: context.invalidate,
+                };
+            }
+
+            if (!showAllRows) {
+                diffOptions = { ...diffOptions, maxWrappedRows: 1 };
+            }
+
+            const body = renderGlowupDiff(theme, [section], showAllRows, diffOptions);
+            const component = renderMutationCall(theme, summary, { ...headerOptions, body });
+            inheritSyntaxComponent(component, body);
+
+            return component;
+        });
     }
 
     function clear(): void {

@@ -1,6 +1,6 @@
 import { numberParser, stringParser } from "../../json-scalar.ts";
 import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 import { Value } from "typebox/value";
 import {
     type FindActionArgs,
@@ -15,7 +15,7 @@ import { type WriteCallArgs } from "./write-preview.ts";
 // Renderers read a few scalar fields per frame; validating whole argument trees would
 // rescan large write contents and edit lists on every access.
 const argumentRecordSchema = Type.Record(Type.String(), Type.Unknown());
-const argumentRecordValidator = Compile(argumentRecordSchema);
+const argumentRecordValidator = lazyCompile(argumentRecordSchema);
 
 type ArgumentRecord = Static<typeof argumentRecordSchema>;
 

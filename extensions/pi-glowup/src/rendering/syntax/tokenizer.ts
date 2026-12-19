@@ -5,7 +5,7 @@ import { Worker } from "node:worker_threads";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { ThemeRegistration } from "shiki";
 import Type from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 import {
     isLoadableSyntaxLanguage,
     normalizeSyntaxLanguage,
@@ -30,9 +30,10 @@ const WORKER_START_LIMIT_MS = 30_000;
 const WORKER_JOB_LIMIT_MS = 60_000;
 const WORKER_CONTENTION_LIMIT_MS = 10_000;
 const WORKER_CLEANUP_LIMIT_MS = 10_000;
+const WORKER_IDLE_LIMIT_MS = 120_000;
 
 // Stored entries hold hundreds of thousands of values; only compiled checks stay cheap.
-const storedLinesValidator = Compile(Type.Array(Type.String()));
+const storedLinesValidator = lazyCompile(Type.Array(Type.String()));
 
 const packedLineSchema = Type.Union([
     Type.Null(),
@@ -45,7 +46,7 @@ const packedCodeSchema = Type.Object({
     additionLines: Type.Array(packedLineSchema),
 });
 
-const storedDiffValidator = Compile(
+const storedDiffValidator = lazyCompile(
     Type.Object({
         dark: packedCodeSchema,
         light: Type.Union([Type.Null(), packedCodeSchema]),
@@ -215,6 +216,7 @@ export function createSyntaxTokenizer(
     let bytes = 0;
     let warnedTimeout = false;
     let contentionDeadline: ReturnType<typeof setTimeout> | undefined;
+    let idleDeadline: ReturnType<typeof setTimeout> | undefined;
 
     function restingState(): RestingWorker | undefined {
         if (lifecycle.kind === "stopping") return lifecycle.next;
@@ -248,12 +250,30 @@ export function createSyntaxTokenizer(
         return undefined;
     }
 
+    function clearIdleDeadline(): void {
+        if (idleDeadline !== undefined) clearTimeout(idleDeadline);
+        idleDeadline = undefined;
+    }
+
+    function scheduleIdleShutdown(): void {
+        clearIdleDeadline();
+        idleDeadline = setTimeout(() => {
+            idleDeadline = undefined;
+
+            if (lifecycle.kind === "ready" && queue.length === 0) {
+                stopWorker({ kind: "idle" });
+            }
+        }, WORKER_IDLE_LIMIT_MS);
+        idleDeadline.unref();
+    }
+
     function clearDeadline(): void {
         if (lifecycle.kind === "initializing" || lifecycle.kind === "running")
             clearTimeout(lifecycle.deadline);
 
         if (contentionDeadline !== undefined) clearTimeout(contentionDeadline);
         contentionDeadline = undefined;
+        clearIdleDeadline();
     }
 
     function timeout(work: Work): void {
@@ -595,9 +615,11 @@ export function createSyntaxTokenizer(
         const work = queue.shift();
         if (work === undefined) {
             current.unref();
+            scheduleIdleShutdown();
             return;
         }
 
+        clearIdleDeadline();
         lifecycle = {
             kind: "running",
             worker: current,

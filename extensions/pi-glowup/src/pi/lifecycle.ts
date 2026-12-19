@@ -7,7 +7,6 @@ import {
 } from "../tools/protocol/streaming.ts";
 import { reportExtensionDiagnostic } from "@zigai/pi-extension-internals";
 import Type from "typebox";
-import { Value } from "typebox/value";
 import {
     isEditToolResult,
     isToolCallEventType,
@@ -72,7 +71,7 @@ import {
 import { clearProtocolRenderingState } from "../tools/protocol/renderer.ts";
 import { compactPresentation } from "../rendering/presentation.ts";
 import { emptyComponent } from "../rendering/component.ts";
-import { diffDetailsParser } from "../unknown-values.ts";
+import { diffDetailsParser, lazyCompile } from "../unknown-values.ts";
 import { configureAssistantSeparatorPatch } from "./patches/assistant-separator.ts";
 import { configureAutocompleteCleanupPatch } from "./patches/autocomplete-cleanup.ts";
 import { configureMarkdownSyntaxPatch } from "./patches/markdown-syntax.ts";
@@ -95,14 +94,11 @@ import { createCodeStreamStore, type CodeStreamStore } from "../rendering/stream
 import { installAssistantStreaming } from "../rendering/streaming/assistant-streaming.ts";
 import type { CodePreview } from "../rendering/streaming/presentation.ts";
 
-const opaqueObjectSchema = Type.Object({});
+const opaqueObjectValidator = lazyCompile(Type.Object({}));
 const opaqueObjectParser = {
     parse(value: unknown): object | undefined {
-        try {
-            return Value.Parse(opaqueObjectSchema, value);
-        } catch {
-            return undefined;
-        }
+        if (opaqueObjectValidator.Check(value)) return value;
+        return undefined;
     },
 };
 
@@ -122,6 +118,7 @@ function thirdPartyToolRenderingOptions(
         labelMode: config.toolLabels.mode,
         mutationSettings: config.mutations,
         codemodePreview,
+        showPrologueOmission: () => config.scriptShowPrologueOmission,
         preserveTools:
             preservedFromEnv === undefined
                 ? config.preserveTools

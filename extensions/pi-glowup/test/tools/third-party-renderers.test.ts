@@ -1945,8 +1945,8 @@ describe("third-party tool renderers", () => {
             )
             .render(100);
 
-        expect(lines).toHaveLength(5);
-        expect(lines.join("\n")).toContain("… +26 lines");
+        expect(lines).toHaveLength(6);
+        expect(lines.join("\n")).toContain("… +25 lines");
     });
 
     it("renders finalized plans without duplicating markdown arguments", () => {

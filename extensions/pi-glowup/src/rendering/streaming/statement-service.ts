@@ -14,6 +14,8 @@ declare global {
 /** Competing source budget; an idle worker still accepts one larger source without truncation. */
 export const MAX_STATEMENT_SOURCE_BYTES = 4 * 1024 * 1024;
 
+const STATEMENT_WORKER_IDLE_LIMIT_MS = 120_000;
+
 type Job = {
     readonly bytes: number;
     settled: boolean;
@@ -48,6 +50,29 @@ export function createStatementService(
     let failed = false;
     let retainedBytes = 0;
     let stopping: Promise<number> | undefined;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+    function clearIdleTimer(): void {
+        if (idleTimer !== undefined) {
+            clearTimeout(idleTimer);
+            idleTimer = undefined;
+        }
+    }
+
+    function scheduleIdleStop(): void {
+        clearIdleTimer();
+
+        if (disposed || worker === undefined) return;
+
+        idleTimer = setTimeout(() => {
+            idleTimer = undefined;
+
+            if (!disposed && active === undefined && queue.length === 0) {
+                stop();
+            }
+        }, STATEMENT_WORKER_IDLE_LIMIT_MS);
+        idleTimer.unref();
+    }
 
     function finish(job: Job, response: WorkerResponse | undefined): void {
         if (job.settled) return;
@@ -73,6 +98,8 @@ export function createStatementService(
     }
 
     function stop(): void {
+        clearIdleTimer();
+
         const previous = worker;
         worker = undefined;
 
@@ -108,9 +135,11 @@ export function createStatementService(
         const job = queue.shift();
         if (job === undefined) {
             worker?.unref();
+            scheduleIdleStop();
             return;
         }
 
+        clearIdleTimer();
         active = job;
 
         try {

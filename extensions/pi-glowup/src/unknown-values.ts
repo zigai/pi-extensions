@@ -1,11 +1,31 @@
-import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
+import Type, { type Static, type TProperties, type TSchema } from "typebox";
+import { Compile, type Validator } from "typebox/compile";
 import { Value } from "typebox/value";
 import { jsonObjectParser, type JsonObject, type JsonValue } from "./json-value.ts";
 import { stringParser } from "./json-scalar.ts";
 
+export function lazyCompile<const Schema extends TSchema>(
+    schema: Schema,
+): Pick<Validator<TProperties, Schema>, "Check" | "Parse" | "Type"> {
+    let compiled: Validator<TProperties, Schema> | undefined;
+
+    return {
+        Type(): Schema {
+            return schema;
+        },
+        Check(value): value is Static<Schema> {
+            compiled ??= Compile(schema);
+            return compiled.Check(value);
+        },
+        Parse(value): Static<Schema> {
+            compiled ??= Compile(schema);
+            return compiled.Parse(value);
+        },
+    };
+}
+
 /** Accepts any non-array object, so parse results can be memoized by identity. */
-export const objectValidator = Compile(Type.Unsafe<object>(Type.Object({})));
+export const objectValidator = lazyCompile(Type.Unsafe<object>(Type.Object({})));
 
 export function isRecord(value: JsonValue | undefined): value is JsonObject {
     return jsonObjectParser.parse(value) !== undefined;

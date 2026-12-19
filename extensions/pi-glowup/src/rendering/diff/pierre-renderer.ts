@@ -2,7 +2,7 @@ import { RenderedLineCache, RenderedValueCache } from "../rendered-line-cache.ts
 import { displayDiffPath } from "../path.ts";
 import { asciiStyledWidth, omittedLinesLabel, fitToWidth } from "../component.ts";
 import Type from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 import {
     sliceByColumn,
     type Component,
@@ -43,6 +43,7 @@ import {
     configuredNarrowDiffLayout,
     configuredRenderingAppearanceVersion,
     configuredSideBySideLayout,
+    dim,
     type GlowupRenderTheme,
 } from "../theme.ts";
 import { selectSemanticDiffIndices, type SemanticDiffRowKind } from "./preview-selection.ts";
@@ -59,7 +60,7 @@ const MAX_VIEWPORT_DIFF_RENDER_LINES = 5_000;
 const MAX_CACHED_DIFF_HIGHLIGHTS = 100;
 const DISABLE_INITIAL_DEFER_ENV = "PI_GLOWUP_DISABLE_INITIAL_SYNTAX_DEFER";
 const moduleLoadedAtMs = Date.now();
-const pierreDiffDetailsValidator = Compile(Type.Object({ pierreDiff: Type.Unknown() }));
+const pierreDiffDetailsValidator = lazyCompile(Type.Object({ pierreDiff: Type.Unknown() }));
 
 type HighlightState =
     | { readonly status: "idle" }
@@ -906,21 +907,20 @@ function renderPierreDiffSummary(
     return {
         render(width: number): string[] {
             const safeWidth = Math.max(1, Math.floor(width));
-            const changeStats = `${payload.stats.added.toLocaleString("en-US")} + / ${payload.stats.removed.toLocaleString("en-US")} -`;
-            const headline = `${theme.fg("toolDiffContext", displayDiffPath(payload.path))} ${theme.fg("muted", changeStats)}`;
             const hint = "Use git diff or read the file directly to inspect the full change.";
 
             return [
-                fitToWidth(neutralizeTerminalControls(headline), safeWidth, ""),
                 fitToWidth(
-                    neutralizeTerminalControls(`  └ ${theme.fg("muted", summaryDetail(payload))}`),
+                    neutralizeTerminalControls(
+                        `${dim(theme, "  └ ")}${theme.fg("muted", summaryDetail(payload))}`,
+                    ),
                     safeWidth,
-                    "",
+                    "…",
                 ),
                 fitToWidth(
                     neutralizeTerminalControls(`    ${theme.fg("muted", hint)}`),
                     safeWidth,
-                    "",
+                    "…",
                 ),
             ];
         },

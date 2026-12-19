@@ -840,8 +840,12 @@ describe("actual Pi CLI in a real PTY", () => {
                 scriptPreview: {
                     formatters: {
                         javascript: {
-                            kind: "javascript",
-                            command: [oxfmtExecutable],
+                            kind: "command",
+                            command: [
+                                process.execPath,
+                                "-e",
+                                "process.stdin.resume();process.stdin.on('end',()=>process.exit(2))",
+                            ],
                         },
                     },
                 },

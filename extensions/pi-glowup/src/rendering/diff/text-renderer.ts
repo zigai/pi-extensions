@@ -12,6 +12,7 @@ import {
     muted,
     dim,
     configuredDiffBackgroundStyle,
+    configuredDimUnchangedDiffText,
     configuredDiffContentBackgroundAnsi,
     configuredDiffBackgroundAnsi,
     green,
@@ -197,6 +198,7 @@ type DiffSpanBackground = { readonly open: string; readonly close: string };
 
 type DiffRowBackgrounds = {
     readonly paintsRows: boolean;
+    readonly dimsUnchangedText: boolean;
     readonly insertSpan: DiffSpanBackground | undefined;
     readonly deleteSpan: DiffSpanBackground | undefined;
     readonly insertRow: string | undefined;
@@ -208,6 +210,7 @@ function diffRowBackgrounds(theme: GlowupRenderTheme): DiffRowBackgrounds {
 
     return {
         paintsRows: style === "full-row" || style === "two-tone",
+        dimsUnchangedText: style === "changed-spans" && configuredDimUnchangedDiffText(),
         insertSpan: diffSpanBackground("insert", theme),
         deleteSpan: diffSpanBackground("delete", theme),
         insertRow: diffRowBackgroundAnsi("insert", theme),
@@ -278,14 +281,22 @@ function renderDiffRow(
     if (parsed.kind === "insert") background = backgrounds.insertSpan;
     else if (parsed.kind === "delete") background = backgrounds.deleteSpan;
 
-    const styledContent =
-        background === undefined || options?.changedRanges === undefined
-            ? baseContent
-            : applyBackgroundToTextRanges(
-                  baseContent,
-                  trimRangeWhitespace(parsed.content, options.changedRanges),
-                  background,
-              );
+    let styledContent = baseContent;
+
+    if (options?.changedRanges !== undefined) {
+        const changedRanges = trimRangeWhitespace(parsed.content, options.changedRanges);
+        if (background !== undefined) {
+            styledContent = applyBackgroundToTextRanges(baseContent, changedRanges, background);
+        }
+
+        if (backgrounds.dimsUnchangedText && changedRanges.length > 0) {
+            styledContent = dimUnchangedTextRanges(
+                styledContent,
+                unchangedTextRanges(parsed.content.length, changedRanges),
+                baseContent,
+            );
+        }
+    }
 
     if (parsed.content.length === 0) {
         const styledGutter = styleDiffGutter(parsed.kind, lineNumber, sign, theme);
@@ -320,6 +331,57 @@ function renderDiffRow(
             backgrounds,
         );
     });
+}
+
+function unchangedTextRanges(length: number, changed: readonly TextRange[]): TextRange[] {
+    const unchanged: TextRange[] = [];
+    let start = 0;
+    for (const range of changed) {
+        if (range.start > start) unchanged.push({ start, end: range.start });
+        start = range.end;
+    }
+
+    if (start < length) unchanged.push({ start, end: length });
+
+    return unchanged;
+}
+
+const DIM_REGION_OPEN = "\uE000";
+const DIM_REGION_CLOSE = "\uE001";
+
+// Syntax tokens reset with the bold-close code, which also ends dim, so dim is re-opened after each.
+function dimUnchangedTextRanges(
+    styledContent: string,
+    ranges: readonly TextRange[],
+    sourceContent: string,
+): string {
+    if (sourceContent.includes(DIM_REGION_OPEN) || sourceContent.includes(DIM_REGION_CLOSE)) {
+        return styledContent;
+    }
+
+    const marked = applyBackgroundToTextRanges(styledContent, ranges, {
+        open: DIM_REGION_OPEN,
+        close: DIM_REGION_CLOSE,
+    });
+    const redim = `${ansiStyles.modifier.dim.close}${ansiStyles.modifier.dim.open}`;
+    let output = "";
+    let dimmed = false;
+
+    for (const part of marked.split(/([\uE000\uE001])/u)) {
+        if (part === DIM_REGION_OPEN) {
+            dimmed = true;
+            output += ansiStyles.modifier.dim.open;
+        } else if (part === DIM_REGION_CLOSE) {
+            dimmed = false;
+            output += ansiStyles.modifier.dim.close;
+        } else if (dimmed) {
+            output += part.replaceAll(ansiStyles.modifier.bold.close, redim);
+        } else {
+            output += part;
+        }
+    }
+
+    return output;
 }
 
 function diffSpanBackground(
@@ -536,7 +598,7 @@ function collapsedDiffLineIndices(
 ): readonly number[] {
     return selectSemanticDiffIndices(
         sections.flatMap((lines) =>
-            lines.map((parsed): SemanticDiffRowKind => {
+            Array.from(lines, (parsed): SemanticDiffRowKind => {
                 return !parsed || parsed.kind === "ellipsis" || parsed.kind === "omission"
                     ? "meta"
                     : parsed.kind;
@@ -676,7 +738,7 @@ function createDiffComponent(
             1,
             Math.floor(options.collapsedLineBudget ?? MUTATION_DIFF_PREVIEW_ROWS),
         );
-        const shouldCollapse = !expanded && allDiffLineCount > collapsedLineBudget;
+        const shouldCollapse = !expanded && allDiffLineCount > collapsedLineBudget + 1;
 
         // Share pure parse results between passes, without retaining them across renders.
         const parsedSections = sections.map((section) => section.lines.map(parseDiffLine));

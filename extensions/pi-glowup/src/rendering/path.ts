@@ -54,12 +54,6 @@ export function isPartialInstructionFilePath(path: string | undefined): boolean 
     );
 }
 
-/** Colors a path without rewriting it (shell previews must preserve submitted source). */
-export function filePathText(theme: GlowupRenderTheme, path: string): string {
-    if (isInstructionFilePath(path)) return instructionPathText(theme, path);
-    return pathText(theme, path);
-}
-
 export function formatPathTarget(
     theme: GlowupRenderTheme,
     path: string | undefined,

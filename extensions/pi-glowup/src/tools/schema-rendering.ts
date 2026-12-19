@@ -1,5 +1,4 @@
 import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import {
     jsonObjectParser,
@@ -10,13 +9,13 @@ import {
     type JsonValue,
 } from "../json-value.ts";
 import { stringParser } from "../json-scalar.ts";
-import { objectValidator } from "../unknown-values.ts";
+import { lazyCompile, objectValidator } from "../unknown-values.ts";
 import { output, stack, DEFAULT_GLOWUP_NODE_DECODE_LIMITS } from "./protocol/contract.ts";
 import { createProtocolRenderer, glowupRenderingAdapter } from "./protocol/renderer.ts";
 import { textOutput } from "./built-in/arguments.ts";
 import type { ThirdPartyToolRenderer, ThirdPartyToolRenderingOptions } from "./types.ts";
 
-const definitionValidator = Compile(
+const definitionValidator = lazyCompile(
     Type.Object({ outputSchema: Type.Optional(jsonObjectSchema) }, { additionalProperties: true }),
 );
 const resultSchema = Type.Object(

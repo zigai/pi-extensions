@@ -17,7 +17,15 @@ describe("semantic diff selection", () => {
         "keeps bounded chronological indices and prioritizes all changes when they fit",
         ({ kinds, budget }) => {
             const selected = selectSemanticDiffIndices(kinds, budget);
-            expect(selected.length).toBeLessThanOrEqual(budget);
+            const contentCount = kinds.filter((kind) => kind !== "meta").length;
+            const showsEveryRow = kinds.length <= budget + 1;
+            const showsEveryContentRow = contentCount <= budget + 1;
+            if (showsEveryRow || showsEveryContentRow) {
+                expect(selected.length).toBeLessThanOrEqual(budget + 1);
+            } else {
+                expect(selected.length).toBeLessThanOrEqual(budget);
+            }
+
             expect([...new Set(selected)]).toEqual(selected);
             expect([...selected].sort((left, right) => left - right)).toEqual(selected);
 
@@ -25,7 +33,7 @@ describe("semantic diff selection", () => {
                 expect(index).toBeGreaterThanOrEqual(0);
                 expect(index).toBeLessThan(kinds.length);
 
-                if (kinds.length > budget) {
+                if (kinds.length > budget + 1) {
                     expect(kinds[index]).not.toBe("meta");
                 }
             }
@@ -39,7 +47,7 @@ describe("semantic diff selection", () => {
                 }
             }
 
-            if (kinds.length <= budget) {
+            if (showsEveryRow) {
                 expect(selected).toEqual(kinds.map((_kind, index) => index));
             }
         },
@@ -59,6 +67,16 @@ describe("semantic diff selection", () => {
             );
         },
     );
+
+    it("shows a single would-be omitted row instead of collapsing it", () => {
+        expect(selectSemanticDiffIndices(["context", "insert", "delete", "context"], 3)).toEqual([
+            0, 1, 2, 3,
+        ]);
+
+        expect(
+            selectSemanticDiffIndices(["context", "insert", "delete", "context", "context"], 3),
+        ).toHaveLength(3);
+    });
 
     it("keeps both ends of a context-only preview without metadata rows", () => {
         expect(

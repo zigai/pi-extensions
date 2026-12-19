@@ -6,7 +6,7 @@ export function selectSemanticDiffIndices(
     kinds: readonly SemanticDiffRowKind[],
     lineBudget: number,
 ): readonly number[] {
-    if (kinds.length <= lineBudget) {
+    if (kinds.length <= lineBudget + 1) {
         return kinds.map((_kind, index) => index);
     }
 
@@ -25,7 +25,7 @@ export function selectSemanticDiffIndices(
         }
     }
 
-    if (contentIndices.length <= lineBudget) {
+    if (contentIndices.length <= lineBudget + 1) {
         return contentIndices;
     }
 

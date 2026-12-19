@@ -1,6 +1,6 @@
 import { MouseRegion, type Component } from "@earendil-works/pi-tui";
 import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../unknown-values.ts";
 import { inheritSyntaxComponent } from "../rendering/syntax/component-owner.ts";
 
 const expansionSchema = Type.Object({
@@ -9,7 +9,7 @@ const expansionSchema = Type.Object({
     result: Type.Optional(Type.Boolean()),
 });
 
-const rendererStateValidator = Compile(
+const rendererStateValidator = lazyCompile(
     Type.Object(
         { glowupSectionExpansion: Type.Optional(expansionSchema) },
         { additionalProperties: true },

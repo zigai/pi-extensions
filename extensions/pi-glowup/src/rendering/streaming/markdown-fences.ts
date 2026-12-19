@@ -1,9 +1,9 @@
 import { Lexer } from "marked";
 import Type from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 
-const blockValidator = Compile(Type.Object({ type: Type.String(), raw: Type.String() }));
-const codeValidator = Compile(
+const blockValidator = lazyCompile(Type.Object({ type: Type.String(), raw: Type.String() }));
+const codeValidator = lazyCompile(
     Type.Object({
         type: Type.Literal("code"),
         raw: Type.String(),
@@ -13,7 +13,7 @@ const codeValidator = Compile(
     }),
 );
 
-const quoteValidator = Compile(
+const quoteValidator = lazyCompile(
     Type.Object({
         type: Type.Literal("blockquote"),
         raw: Type.String(),
@@ -22,7 +22,7 @@ const quoteValidator = Compile(
     }),
 );
 
-const listValidator = Compile(
+const listValidator = lazyCompile(
     Type.Object({
         type: Type.Literal("list"),
         raw: Type.String(),

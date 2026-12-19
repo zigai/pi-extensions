@@ -2,6 +2,8 @@ import {
     type GlowupRenderTheme,
     dim,
     type GlowupCallState,
+    configuredRenderingAppearanceVersion,
+    instructionPathText,
     renderShellPrompt,
     muted,
     red,
@@ -25,7 +27,7 @@ import {
     retireSyntaxHighlightSource,
     type SyntaxHighlightOptions,
 } from "../../../rendering/syntax/highlighter.ts";
-import { collapseHome } from "../../../rendering/path.ts";
+import { collapseHome, isInstructionFilePath } from "../../../rendering/path.ts";
 import { createSyntaxComponent } from "../../../rendering/syntax/component-owner.ts";
 import {
     isPreviewMetaLine,
@@ -236,6 +238,8 @@ type ShellHighlightState = {
     readonly commandKind: ShellCommandKind;
     readonly sawScriptOperand: boolean;
     readonly subcommandSeen: boolean;
+    readonly wrapper?: string;
+    readonly expectingTimeoutDuration?: boolean;
 };
 
 type ShellTokenStyleResult = {
@@ -252,11 +256,13 @@ const SUBCOMMAND_SHELL_COMMANDS = new Set([
     "gh",
     "git",
     "go",
+    "just",
     "kubectl",
     "npm",
     "pnpm",
     "systemctl",
     "tmux",
+    "uv",
     "yarn",
 ]);
 
@@ -271,7 +277,20 @@ const INTERPRETER_SHELL_COMMANDS = new Set([
     "tsx",
 ]);
 
-const WRAPPER_SHELL_COMMANDS = new Set(["command", "doas", "env", "exec", "sudo", "time"]);
+const WRAPPER_SHELL_COMMANDS = new Set([
+    "command",
+    "doas",
+    "env",
+    "exec",
+    "nice",
+    "nohup",
+    "pace",
+    "stdbuf",
+    "sudo",
+    "time",
+    "timeout",
+    "xvfb-run",
+]);
 
 const SHELL_RESERVED_WORDS = new Set([
     "case",
@@ -310,8 +329,10 @@ const BOOLEAN_LONG_FLAGS = new Set([
     "all",
     "dry-run",
     "force",
+    "foreground",
     "help",
     "json",
+    "preserve-status",
     "quiet",
     "verbose",
     "version",
@@ -360,7 +381,9 @@ let shellLineCache: { readonly style: string; readonly lines: Map<string, string
 const heredocRowsCache = new Map<string, ReadonlySet<number>>();
 
 function shellLineStyle(theme: GlowupRenderTheme): string {
-    return SHELL_LINE_COLORS.map((color) => theme.fg(color, "x")).join("\0");
+    const colors = SHELL_LINE_COLORS.map((color) => theme.fg(color, "x"));
+    colors.push(instructionPathText(theme, "x"), String(configuredRenderingAppearanceVersion()));
+    return colors.join("\0");
 }
 
 // Shell lines repeat across widths, render passes, and calls; their colors depend only on
@@ -904,8 +927,6 @@ export function renderScriptCall(
     );
 }
 
-const PROMPT_LINE_PREFIX = "  ";
-const PROMPT_CONTINUATION_PREFIX = "    ";
 const MINIMUM_PROMPT_CODE_WIDTH = 12;
 
 function createScriptCallComponent(
@@ -1029,10 +1050,12 @@ function createScriptCallComponent(
             }
         }
 
-        let promptPrefix = `${renderShellPrompt(theme)} `;
+        let promptPrefix = `${renderShellPrompt(theme, state)} `;
         if (options.label !== undefined)
             promptPrefix = `${theme.bold(options.label)} ${promptPrefix}`;
 
+        const linePrefix = "  ";
+        const continuationPrefix = "    ";
         const background = options.background === true;
 
         // A background call returns as soon as its job starts, so its duration says nothing.
@@ -1068,7 +1091,7 @@ function createScriptCallComponent(
                     shellLineHighlighter(theme)(retained.launcher),
                     width - annotationReserve,
                     promptPrefix,
-                    PROMPT_CONTINUATION_PREFIX,
+                    continuationPrefix,
                 ),
             );
         }
@@ -1180,10 +1203,7 @@ function createScriptCallComponent(
                   ? fullHighlighted
                   : collapsedPreview.lines;
 
-        options.onContentWidth?.(
-            Math.max(1, width - visibleWidth(PROMPT_CONTINUATION_PREFIX)),
-            width,
-        );
+        options.onContentWidth?.(Math.max(1, width - visibleWidth(continuationPrefix)), width);
 
         const wrappedLines = highlighted.map((line, index) => {
             const meta = isPreviewMetaLine(line);
@@ -1194,8 +1214,8 @@ function createScriptCallComponent(
                 wrapped: wrapSinglePhysicalLineWithContinuation(
                     styled,
                     onPromptRow ? width - annotationReserve : width,
-                    onPromptRow ? promptPrefix : PROMPT_LINE_PREFIX,
-                    PROMPT_CONTINUATION_PREFIX,
+                    onPromptRow ? promptPrefix : linePrefix,
+                    continuationPrefix,
                 ),
             };
         });
@@ -1254,8 +1274,8 @@ function createScriptCallComponent(
                 ...wrapSinglePhysicalLineWithContinuation(
                     muted(theme, marker),
                     width,
-                    PROMPT_LINE_PREFIX,
-                    PROMPT_CONTINUATION_PREFIX,
+                    linePrefix,
+                    continuationPrefix,
                 ),
             );
         }
@@ -1427,6 +1447,7 @@ function shellPart(theme: GlowupRenderTheme, part: WordPart, quoted: boolean): s
 
 // Bash expands a leading `~` only in an unquoted word, so only those words may show it.
 function shellPathText(theme: GlowupRenderTheme, token: string): string {
+    if (isInstructionFilePath(token)) return instructionPathText(theme, collapseHome(token));
     return shellText(theme, collapseHome(token));
 }
 
@@ -1477,6 +1498,11 @@ function shellStateAfterOperand(state: ShellHighlightState): ShellHighlightState
         expectingFlagValue: false,
         sawScriptOperand: state.sawScriptOperand || state.commandKind === "interpreter",
     };
+}
+
+function shellFlagValueConsumed(state: ShellHighlightState, token: string): boolean {
+    if (state.wrapper === "timeout" && /^-[ks]$/u.test(token)) return true;
+    return shellFlagConsumesValue(token);
 }
 
 function shouldStyleShellSubcommand(state: ShellHighlightState, token: string): boolean {
@@ -1532,8 +1558,22 @@ function styleShellToken(
             styled: styleShellFlagToken(theme, token),
             state: {
                 ...state,
-                expectingFlagValue: shellFlagConsumesValue(token),
+                expectingFlagValue: shellFlagValueConsumed(state, token),
             },
+        };
+    }
+
+    if (state.expectingFlagValue && state.wrapper !== undefined && state.expectsCommand) {
+        return {
+            styled: tildeExpandingShellValue(theme, token),
+            state: { ...state, expectingFlagValue: false },
+        };
+    }
+
+    if (state.expectingTimeoutDuration === true && state.expectsCommand) {
+        return {
+            styled: shellValue(theme, token),
+            state: { ...state, expectingTimeoutDuration: false },
         };
     }
 
@@ -1558,7 +1598,15 @@ function styleShellToken(
 
     if (state.expectsCommand) {
         if (isShellWrapperCommand(token)) {
-            return { styled: shellCommand(theme, token), state: initialShellHighlightState };
+            const wrapper = shellCommandName(token);
+            return {
+                styled: shellCommand(theme, token),
+                state: {
+                    ...initialShellHighlightState,
+                    wrapper,
+                    expectingTimeoutDuration: wrapper === "timeout",
+                },
+            };
         }
 
         let styled = shellCommand(theme, token);

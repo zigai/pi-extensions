@@ -59,7 +59,7 @@ export function boundedExpandedResult(output: string | undefined): string | unde
             ? output
             : `${takeGraphemePrefix(output, halfCharacterBudget)}\n… output truncated …\n${takeGraphemeSuffix(output, halfCharacterBudget)}`;
     const lines = characterBounded.replace(/\r\n?/gu, "\n").split("\n");
-    if (lines.length <= MAX_EXPANDED_RESULT_LINES) return characterBounded;
+    if (lines.length <= MAX_EXPANDED_RESULT_LINES + 1) return characterBounded;
 
     const headCount = Math.ceil(MAX_EXPANDED_RESULT_LINES / 2);
     const tailCount = Math.floor(MAX_EXPANDED_RESULT_LINES / 2);
@@ -82,12 +82,12 @@ export function renderSimpleResult(
     let renderOptions: GlowupOutputRenderOptions = {
         expanded: options.expanded,
         mode: "headTail",
-        maxPreviewLines: 4,
+        maxPreviewLines: 5,
         noOutputLabel: null,
         invalidate: context.invalidate,
     };
     if (language !== undefined) {
-        renderOptions = { ...renderOptions, syntax: { language } };
+        renderOptions = { ...renderOptions, dimContent: false, syntax: { language } };
     }
 
     return renderGlowupOutput(theme, output, renderOptions);

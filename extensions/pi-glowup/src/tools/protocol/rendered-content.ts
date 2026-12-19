@@ -1,7 +1,7 @@
 import { Markdown, type MarkdownTheme } from "@earendil-works/pi-tui";
 import ansiStyles from "ansi-styles";
 import { omittedLinesLabel, fitToWidth } from "../../rendering/component.ts";
-import { dim, type GlowupRenderTheme } from "../../rendering/theme.ts";
+import { muted, type GlowupRenderTheme } from "../../rendering/theme.ts";
 import { trimEdgeBlankLines } from "../../rendering/output.ts";
 import { highlightCodeOutput } from "../../rendering/syntax/code-component.ts";
 import {
@@ -30,9 +30,9 @@ export function previewRenderedRows(
                 : (preview?.collapsedLines ?? defaultCollapsed),
         ),
     );
-    if (rows.length <= limit) return [...rows];
+    if (rows.length <= limit + 1) return [...rows];
 
-    const marker = fitToWidth(dim(theme, omittedLinesLabel(rows.length - limit)), width, "…");
+    const marker = fitToWidth(muted(theme, omittedLinesLabel(rows.length - limit)), width, "…");
     if (expanded || mode === "head") return [...rows.slice(0, limit), marker];
 
     const head = Math.ceil(limit / 2);

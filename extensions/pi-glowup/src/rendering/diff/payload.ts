@@ -1,5 +1,5 @@
 import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 import {
     getFiletypeFromFileName,
     parsePatchFiles,
@@ -118,9 +118,9 @@ const restoredPayloadSchema = Type.Object({
 });
 
 // Pierre diff details are checked on every render of a mutation row.
-const restoredPayloadValidator = Compile(restoredPayloadSchema);
+const restoredPayloadValidator = lazyCompile(restoredPayloadSchema);
 const payloadRecordSchema = Type.Record(Type.String(), Type.Unknown());
-const payloadRecordValidator = Compile(payloadRecordSchema);
+const payloadRecordValidator = lazyCompile(payloadRecordSchema);
 
 type RestoredPayload = Static<typeof restoredPayloadSchema>;
 type PayloadRecord = Static<typeof payloadRecordSchema>;

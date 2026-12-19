@@ -17,9 +17,9 @@ export const jsonValueSchema = Type.Cyclic(
 
 export const jsonObjectSchema = Type.Record(Type.String(), jsonValueSchema);
 
-// Renderers validate tool arguments and results on every frame.
-const jsonValueValidator = Compile(jsonValueSchema);
-const jsonObjectValidator = Compile(jsonObjectSchema);
+// Renderers validate tool arguments and results on every frame; compile lazily on first use.
+let jsonValueValidator: ReturnType<typeof Compile<typeof jsonValueSchema>> | undefined;
+let jsonObjectValidator: ReturnType<typeof Compile<typeof jsonObjectSchema>> | undefined;
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonArray = ReadonlyArray<JsonValue>;
@@ -36,8 +36,10 @@ export function isJsonArray(value: JsonValue | undefined): value is JsonArray {
 export const jsonValueParser = {
     parse(value: unknown): JsonValue | undefined {
         try {
-            if (value === undefined || value === null || !jsonValueValidator.Check(value))
-                return undefined;
+            if (value === undefined || value === null) return undefined;
+
+            jsonValueValidator ??= Compile(jsonValueSchema);
+            if (!jsonValueValidator.Check(value)) return undefined;
 
             return value;
         } catch {
@@ -48,8 +50,10 @@ export const jsonValueParser = {
 
 export const jsonObjectParser = {
     parse(value: unknown): JsonObject | undefined {
-        if (value === undefined || value === null || !jsonObjectValidator.Check(value))
-            return undefined;
+        if (value === undefined || value === null) return undefined;
+
+        jsonObjectValidator ??= Compile(jsonObjectSchema);
+        if (!jsonObjectValidator.Check(value)) return undefined;
 
         return value;
     },

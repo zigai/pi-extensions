@@ -21,7 +21,7 @@ import { formatMutationStats } from "./tool-header.ts";
 import { mutationPayloads } from "../tools/protocol/mutation-renderer.ts";
 import { renderGlowupOutput, type GlowupOutputRenderOptions } from "./output.ts";
 import { toolStatusLabel, type ToolLabelMode } from "./status-labels.ts";
-import { dim, type GlowupRenderTheme } from "./theme.ts";
+import { dim, muted, type GlowupRenderTheme } from "./theme.ts";
 import {
     call,
     code,
@@ -249,7 +249,7 @@ function nodeRows(
                     node.noOutputLabel !== undefined &&
                     node.noOutputLabel !== null
                 )
-                    rendered = wrapStyledText(dim(theme, node.noOutputLabel), width);
+                    rendered = wrapStyledText(muted(theme, node.noOutputLabel), width);
 
                 rows = previewRenderedRows(
                     rendered,
@@ -297,7 +297,12 @@ function nodeRows(
                     return "meta";
                 });
                 let indices: readonly number[] = file.lines.map((_line, index) => index);
-                if (!full) indices = selectSemanticDiffIndices(kinds, mutations.previewLines);
+                if (!full) {
+                    indices = selectSemanticDiffIndices(kinds, mutations.previewLines);
+                    if (file.lines.length - indices.length === 1) {
+                        indices = file.lines.map((_line, index) => index);
+                    }
+                }
 
                 const body = indices.flatMap((index) => {
                     const line = file.lines[index];
@@ -316,7 +321,7 @@ function nodeRows(
                 });
                 const omitted = file.lines.length - indices.length;
                 if (omitted > 0)
-                    body.push(fitToWidth(theme.fg("dim", omittedLinesLabel(omitted)), width, "…"));
+                    body.push(fitToWidth(muted(theme, omittedLinesLabel(omitted)), width, "…"));
 
                 return [header, ...body];
             });

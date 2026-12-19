@@ -78,6 +78,7 @@ export type CodemodePreviewReadOptions = {
     readonly contentWidth: number;
     readonly completed: boolean;
     readonly expanded: boolean;
+    readonly showPrologueOmission?: boolean;
 };
 
 export function createCodemodePreview(formatterAccessor?: () => ScriptBlockFormatter | undefined) {
@@ -292,9 +293,9 @@ export function createCodemodePreview(formatterAccessor?: () => ScriptBlockForma
                 return preview.code;
 
             const omission = omitLeadingImportPrologue(preview.code, "javascript", 0);
-            return omission !== undefined
-                ? `… ${omission.omittedLines} import/setup lines omitted\n${omission.code}`
-                : preview.code;
+            if (omission === undefined) return preview.code;
+            if (read?.showPrologueOmission !== true) return omission.code;
+            return `… ${omission.omittedLines} import/setup lines omitted\n${omission.code}`;
         },
         schedule(options: CodemodeSchedule): void {
             recordScriptAnalysis({
@@ -521,6 +522,7 @@ export function createCodemodeRenderer(
             Pick<ReturnType<typeof createCodemodePreview>, "analyze">
         > = createCodemodePreview(),
     streamCode?: CodePreview,
+    showPrologueOmission: () => boolean = () => false,
 ): ThirdPartyToolRenderer {
     return {
         codeSource: callSource,
@@ -564,6 +566,7 @@ export function createCodemodeRenderer(
                                 contentWidth: Math.max(1, width - 4),
                                 completed,
                                 expanded,
+                                showPrologueOmission: showPrologueOmission(),
                             });
                             code = formatted ?? sourceCode;
                         }
@@ -623,13 +626,24 @@ export function createCodemodeRenderer(
                             mode: "head",
                             maxPreviewLines: 5,
                             noOutputLabel: null,
+                            invalidate: context.invalidate,
                         },
                     );
 
-                    return makeComponent((width) => [
-                        ...rows.flatMap((row) => wrapPrefixedLine(row, width, "  │ ", "  │ ")),
-                        ...output.render(width),
-                    ]);
+                    return makeComponent((width) => {
+                        const outputLines = output.render(width);
+                        const rail = dim(theme, "  │ ");
+                        const cap = dim(theme, "  └ ");
+                        const capped = outputLines.length === 0;
+                        const rendered = rows.flatMap((row, index) => {
+                            if (capped && index === rows.length - 1)
+                                return wrapPrefixedLine(row, width, cap, "    ");
+
+                            return wrapPrefixedLine(row, width, rail, rail);
+                        });
+
+                        return [...rendered, ...outputLines];
+                    });
                 },
             );
         },

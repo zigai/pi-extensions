@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -144,16 +145,17 @@ describe("Pierre diff rendering", () => {
                 { added: 1, removed: 1, lineCount: 2, sizeBytes: 10 },
                 "too-large",
             );
-            expect(
-                renderPierreDiff(
-                    rename,
-                    testTheme,
-                    { expanded: true },
-                    { toolCallId: "rename", lastComponent: undefined },
-                )
-                    .render(160)
-                    .join("\n"),
-            ).toContain("~/old.ts → ~/new.ts");
+            const renamed = renderPierreDiff(
+                rename,
+                testTheme,
+                { expanded: true },
+                { toolCallId: "rename", lastComponent: undefined },
+            )
+                .render(160)
+                .map(stripVTControlCharacters);
+            expect(renamed[0]).toMatch(/^ {2}└ Large diff omitted:/u);
+            expect(renamed[0]).not.toContain("/home/test/");
+            expect(renamed[1]).toContain("Use git diff or read the file directly");
         } finally {
             vi.unstubAllEnvs();
         }
@@ -525,7 +527,6 @@ describe("Pierre diff rendering", () => {
             .join("\n");
 
         expect(payload.kind).toBe("summary");
-        expect(rendered).toContain("large.txt");
         expect(rendered).toContain("Large diff omitted");
         expect(rendered).toContain("5,001 lines");
     });

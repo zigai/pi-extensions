@@ -172,7 +172,8 @@ const appearanceSchema = Type.Object(
             "Instruction-file path foreground; null inherits the active Pi theme.",
         ),
         dimUnchangedDiffText: Type.Boolean({
-            description: "Dim unchanged text around changed intraline spans.",
+            description:
+                "Dim unchanged text around changed intraline spans when diffBackgroundStyle is changed-spans.",
         }),
     },
     {
@@ -477,7 +478,7 @@ const scriptPreviewSchema = Type.Object(
         }),
         shellOutputStyle: Type.Union([Type.Literal("terminal"), Type.Literal("gutter")], {
             description:
-                "Show Bash command output flush left like a terminal, or behind a dim ▏ gutter.",
+                "Show Bash command output flush left like a terminal, or behind a dim │ gutter.",
         }),
         formatters: Type.Record(Type.String(), scriptFormatterProfileSchema, {
             description:

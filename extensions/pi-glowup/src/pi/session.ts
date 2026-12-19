@@ -5,7 +5,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { warnPiInternalPatchUnavailable } from "@zigai/pi-extension-internals";
 import Type, { type Static } from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../unknown-values.ts";
 import type { ToolExecutionInstance } from "../tools/built-in/context.ts";
 import {
     createExplorationFeature,
@@ -25,7 +25,7 @@ const rowSchema = Type.Object(
     { additionalProperties: true },
 );
 
-const rowValidator = Compile(rowSchema);
+const rowValidator = lazyCompile(rowSchema);
 
 type RenderedRow = Static<typeof rowSchema>;
 

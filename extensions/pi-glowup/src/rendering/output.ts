@@ -246,6 +246,7 @@ export function isPreviewMetaLine(line: string): boolean {
         line.startsWith("… +") ||
         /^… \d+ import\/setup lines omitted$/u.test(line) ||
         line === "… command preview truncated while streaming" ||
+        line === "… output truncated …" ||
         line === "… preview truncated" ||
         line === "… script preview truncated" ||
         line === "… write preview truncated"
@@ -493,7 +494,7 @@ export function renderGlowupOutput(
             }
 
             const label = noOutputLabel ?? "(no output)";
-            return [fitToWidth(`${prefixFirst}${muted(theme, label)}`, width, "")];
+            return [fitToWidth(`${prefixFirst}${muted(theme, label)}`, width, "…")];
         }
 
         const visible = [...rawLines];
@@ -567,7 +568,7 @@ export function renderGlowupOutput(
                 fitToWidth(
                     `${prefixRest}${muted(theme, omittedLinesLabel(rows.length - limit))}`,
                     width,
-                    "",
+                    "…",
                 ),
             ];
         }

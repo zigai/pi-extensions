@@ -5,7 +5,7 @@ import {
     syntaxHighlightingVersion,
 } from "../../rendering/syntax/highlighter.ts";
 import Type from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 import { normalizedCodeLines } from "../../text-boundaries.ts";
 
 const MARKDOWN_PATCH_KEY = Symbol.for("zigai.pi-glowup.syntax-markdown");
@@ -85,7 +85,7 @@ export type MarkdownSyntaxPatchStats = {
 
 const MAX_CACHED_WIDTHS = 2;
 
-const markdownSourceValidator = Compile(
+const markdownSourceValidator = lazyCompile(
     Type.Object({
         text: Type.String(),
         paddingX: Type.Number(),
@@ -94,7 +94,7 @@ const markdownSourceValidator = Compile(
         }),
     }),
 );
-const transformedSourceValidator = Compile(Type.String());
+const transformedSourceValidator = lazyCompile(Type.String());
 const markdownOwners = new WeakMap<MarkdownInstance, MarkdownOwner>();
 let activeMarkdownOwner: MarkdownOwner | undefined;
 let activeMarkdownInvalidation: (() => void) | undefined;

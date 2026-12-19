@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import Type from "typebox";
-import { Compile } from "typebox/compile";
+import { lazyCompile } from "../../unknown-values.ts";
 import { Value } from "typebox/value";
 import { jsonValueParser } from "../../json-value.ts";
 import { outputSchemaParser } from "../../tools/schema-rendering.ts";
@@ -51,10 +51,10 @@ const THIRD_PARTY_RENDERER_PATCH_STATE_KEY = Symbol.for(
     "zigai.pi-glowup.third-party-renderer-state",
 );
 const MAX_THIRD_PARTY_RENDERERS = 100;
-const rowInvalidationValidator = Compile(
+const rowInvalidationValidator = lazyCompile(
     Type.Object({ invalidate: Type.Function([], Type.Void()) }),
 );
-const deferredRowRefreshValidator = Compile(
+const deferredRowRefreshValidator = lazyCompile(
     Type.Object({
         args: Type.Unknown(),
         updateArgs: Type.Function([Type.Unknown()], Type.Void()),

@@ -1,1 +1,1 @@
-069fa72806aa8d95583c87a13f6b6b6fa9c090eefe878eae8e096bfc05cea813  test/tools/protocol/golden/protocol-decoding.json
+f4a43ce2f8e4a93011c5fffc674e3196239a9f8ef15ab76417fe766ee4af163f  test/tools/protocol/golden/protocol-decoding.json

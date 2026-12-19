@@ -10,7 +10,7 @@ import {
 } from "../../rendering/status-labels.ts";
 import { browserLifecycleLabels } from "./browser-labels.ts";
 import type { ThirdPartyToolRenderContext, ThirdPartyToolRenderer } from "../types.ts";
-import { renderExpandableSection } from "../section-expansion.ts";
+import { renderExpandableSection, sectionContent } from "../section-expansion.ts";
 import {
     callState,
     DEFAULT_TOOL_CALL_PREVIEW_LINES,
@@ -359,23 +359,47 @@ export function createMcpGatewayRenderer(
     labelMode: ToolLabelMode = "static",
 ): ThirdPartyToolRenderer {
     return {
-        renderCall(args, theme, context) {
-            if (shouldDeferSimpleToolCall(context)) return emptyComponent();
+        renderCall(args, theme, sectionContext) {
+            return renderExpandableSection(sectionContext, "call", (expanded) => {
+                const context = { ...sectionContext, expanded };
+                if (shouldDeferSimpleToolCall(context)) return emptyComponent();
 
-            const summary = summarizeMcpGatewayArgs(jsonValueParser.parse(args), context);
+                const summary = summarizeMcpGatewayArgs(jsonValueParser.parse(args), context);
 
-            return renderThirdPartyCall(theme, {
-                state: callState(context),
-                statusText: toolStatusLabel(labelMode, context, mcpLifecycleLabels(summary.label)),
-                body: summary.body,
-                maxRenderedLines: DEFAULT_TOOL_CALL_PREVIEW_LINES,
-                expanded: context.expanded,
+                return renderThirdPartyCall(theme, {
+                    state: callState(context),
+                    statusText: toolStatusLabel(
+                        labelMode,
+                        context,
+                        mcpLifecycleLabels(summary.label),
+                    ),
+                    body: summary.body,
+                    maxRenderedLines: DEFAULT_TOOL_CALL_PREVIEW_LINES,
+                    expanded: context.expanded,
+                });
             });
         },
         renderResult(result, options, theme, context) {
-            return renderSimpleResult(theme, result, options, context);
+            return renderExpandableSection(
+                { ...context, expanded: options.expanded },
+                "result",
+                (expanded) => renderSimpleResult(theme, result, { ...options, expanded }, context),
+            );
         },
     };
+}
+
+function protocolCallContext(
+    context: ThirdPartyToolRenderContext,
+    probe: boolean,
+    streamCode: CodePreview,
+): ThirdPartyToolRenderContext {
+    if (probe) {
+        const { invalidate: _invalidate, lastComponent: _previous, ...rest } = context;
+        return { ...rest, streamCode, renderProbe: true };
+    }
+
+    return { ...context, lastComponent: sectionContent(context.lastComponent), streamCode };
 }
 
 export function createChromeDevtoolsMcpRenderer(
@@ -384,49 +408,64 @@ export function createChromeDevtoolsMcpRenderer(
     streamCode?: CodePreview,
 ): ThirdPartyToolRenderer {
     return {
-        renderCall(args, theme, context) {
-            const command = baseToolName(toolName).replace(/^chrome[-_]?devtools(?:__|[_-])?/i, "");
-            const label = MCP_COMMAND_LABELS.get(command) ?? `MCP ${baseToolName(toolName)}`;
-            const parsedArgs = jsonValueParser.parse(args);
-            const record = jsonObjectParser.parse(parsedArgs);
-            const script = record === undefined ? undefined : getNonEmptyString(record, "function");
-            if (command === "evaluate_script" && script !== undefined && streamCode !== undefined) {
-                const labels = mcpLifecycleLabels(label);
-
-                return renderProtocolNode(
-                    call(
-                        {
-                            static: labels.static,
-                            running: labels.active,
-                            completed: labels.completed,
-                        },
-                        {
-                            body: code(script, {
-                                syntax: { language: "javascript" },
-                                preview: { mode: "head", collapsedLines: 8 },
-                            }),
-                        },
-                    ),
-                    theme,
-                    { ...context, streamCode },
-                    labelMode,
+        renderCall(args, theme, sectionContext) {
+            return renderExpandableSection(sectionContext, "call", (expanded, probe) => {
+                const context = { ...sectionContext, expanded };
+                const command = baseToolName(toolName).replace(
+                    /^chrome[-_]?devtools(?:__|[_-])?/i,
+                    "",
                 );
-            }
+                const label = MCP_COMMAND_LABELS.get(command) ?? `MCP ${baseToolName(toolName)}`;
+                const parsedArgs = jsonValueParser.parse(args);
+                const record = jsonObjectParser.parse(parsedArgs);
+                const script =
+                    record === undefined ? undefined : getNonEmptyString(record, "function");
+                if (
+                    command === "evaluate_script" &&
+                    script !== undefined &&
+                    streamCode !== undefined
+                ) {
+                    const labels = mcpLifecycleLabels(label);
 
-            if (shouldDeferSimpleToolCall(context)) return emptyComponent();
-            return renderThirdPartyCall(theme, {
-                state: callState(context),
-                statusText: toolStatusLabel(labelMode, context, mcpLifecycleLabels(label)),
-                body:
-                    parsedArgs === undefined
-                        ? previewArgsForContext(args, context)
-                        : summarizeChromeArgs(command, parsedArgs, context),
-                maxRenderedLines: DEFAULT_TOOL_CALL_PREVIEW_LINES,
-                expanded: context.expanded,
+                    return renderProtocolNode(
+                        call(
+                            {
+                                static: labels.static,
+                                running: labels.active,
+                                completed: labels.completed,
+                            },
+                            {
+                                body: code(script, {
+                                    syntax: { language: "javascript" },
+                                    preview: { mode: "head", collapsedLines: 8 },
+                                }),
+                            },
+                        ),
+                        theme,
+                        protocolCallContext(context, probe, streamCode),
+                        labelMode,
+                    );
+                }
+
+                if (shouldDeferSimpleToolCall(context)) return emptyComponent();
+                return renderThirdPartyCall(theme, {
+                    state: callState(context),
+                    statusText: toolStatusLabel(labelMode, context, mcpLifecycleLabels(label)),
+                    body:
+                        parsedArgs === undefined
+                            ? previewArgsForContext(args, context)
+                            : summarizeChromeArgs(command, parsedArgs, context),
+                    maxRenderedLines: DEFAULT_TOOL_CALL_PREVIEW_LINES,
+                    expanded: context.expanded,
+                });
             });
         },
         renderResult(result, options, theme, context) {
-            return renderSimpleResult(theme, result, options, context);
+            return renderExpandableSection(
+                { ...context, expanded: options.expanded },
+                "result",
+                (expanded) => renderSimpleResult(theme, result, { ...options, expanded }, context),
+            );
         },
     };
 }

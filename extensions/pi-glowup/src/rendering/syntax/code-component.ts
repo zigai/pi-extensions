@@ -108,12 +108,10 @@ export function detectStructuredOutputLanguage(text: string | undefined): string
 }
 
 function looksLikeJson(text: string): boolean {
-    if (
-        !(
-            (text.startsWith("{") && text.endsWith("}")) ||
-            (text.startsWith("[") && text.endsWith("]"))
-        )
-    ) {
+    if (!(
+        (text.startsWith("{") && text.endsWith("}")) ||
+        (text.startsWith("[") && text.endsWith("]"))
+    )) {
         return false;
     }
 
@@ -129,8 +127,12 @@ function looksLikeXml(text: string): boolean {
     return /^<\??[A-Za-z][\s\S]*>$/.test(text) && /<\/?[A-Za-z][^>]*>/.test(text);
 }
 
+const NON_SHELL_LOG_LINE =
+    /^\s*(?:npm\s+(?:notice|warn|info|http|sill|verb|error|timing)\b|ERR!|fatal:|warning:|node\s+v\d|[A-Za-z][\w.-]*:(?:\s|$))/iu;
+
 function looksLikeShellSnippet(text: string): boolean {
     const firstLine = text.split("\n", 1)[0] ?? "";
+    if (NON_SHELL_LOG_LINE.test(firstLine)) return false;
     return /^\s*(?:[$#]\s+)?(?:npm|pnpm|yarn|bun|node|python|python3|git|rg|grep|find|sed|awk|curl|mkdir|rm|cp|mv|cat|ls|cd)(?=$|[\t ]+(?![\t ]|ERR!(?:\s|$)|error\b))/u.test(
         firstLine,
     );

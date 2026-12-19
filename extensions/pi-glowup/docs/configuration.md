@@ -53,18 +53,18 @@ specific guardrail.
 
 ### Diff appearance
 
-| Option                                | Values/default                          | Purpose                                                        |
-| ------------------------------------- | --------------------------------------- | -------------------------------------------------------------- |
-| `appearance.diffBackgroundStyle`      | `two-tone`, `changed-spans`, `full-row` | Select row and intraline background treatment.                 |
-| `appearance.diffLineNumberStyle`      | `dual`, `single`                        | Select the compact unified line-number gutter.                 |
-| `appearance.narrowDiffLayout`         | `paired`, `traditional`                 | Pair similar replacements or group deletions before additions. |
-| `appearance.sideBySideLayout`         | `content-aware`, `fixed`                | Select content-fit or fixed-width split eligibility.           |
-| `appearance.addedRowBackground`       | `#213A2B`                               | Set the base addition shade; `null` derives it from Pi.        |
-| `appearance.deletedRowBackground`     | `#4A221D`                               | Set the base deletion shade; `null` derives it from Pi.        |
-| `appearance.addedContentBackground`   | `#0D5728`                               | Set the stronger added shade; `null` derives it.               |
-| `appearance.deletedContentBackground` | `#762925`                               | Set the stronger deleted shade; `null` derives it.             |
-| `appearance.dimUnchangedDiffText`     | `false`                                 | Dim unchanged text around changed spans.                       |
-| `appearance.instructionPathColor`     | `null` or `#RRGGBB`                     | Override Skill and AGENTS path text.                           |
+| Option                                | Values/default                          | Purpose                                                                                          |
+| ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `appearance.diffBackgroundStyle`      | `two-tone`, `changed-spans`, `full-row` | Select row and intraline background treatment.                                                   |
+| `appearance.diffLineNumberStyle`      | `dual`, `single`                        | Select the compact unified line-number gutter.                                                   |
+| `appearance.narrowDiffLayout`         | `paired`, `traditional`                 | Pair similar replacements or group deletions before additions.                                   |
+| `appearance.sideBySideLayout`         | `content-aware`, `fixed`                | Select content-fit or fixed-width split eligibility.                                             |
+| `appearance.addedRowBackground`       | `#213A2B`                               | Set the base addition shade; `null` derives it from Pi.                                          |
+| `appearance.deletedRowBackground`     | `#4A221D`                               | Set the base deletion shade; `null` derives it from Pi.                                          |
+| `appearance.addedContentBackground`   | `#0D5728`                               | Set the stronger added shade; `null` derives it.                                                 |
+| `appearance.deletedContentBackground` | `#762925`                               | Set the stronger deleted shade; `null` derives it.                                               |
+| `appearance.dimUnchangedDiffText`     | `false`                                 | Dim unchanged text around changed intraline spans when `diffBackgroundStyle` is `changed-spans`. |
+| `appearance.instructionPathColor`     | `null` or `#RRGGBB`                     | Override Skill and AGENTS path text.                                                             |
 
 For compatibility with the previous appearance, `addedRowBackground` and
 `deletedRowBackground` remain the only semantic backgrounds used by `changed-spans` and
@@ -97,7 +97,7 @@ For compatibility with the previous appearance, `addedRowBackground` and
 | `scriptPreview.showPrologueOmission`      | `false`          | Show a count row for omitted leading setup imports.             |
 | `scriptPreview.shellLayout`               | `"auto"`         | Choose when composed Bash commands are safely reflowed.         |
 | `scriptPreview.shellOperatorPosition`     | `"trailing"`     | Place Bash chain operators before or after reflowed breaks.     |
-| `scriptPreview.shellOutputStyle`          | `"gutter"`       | Show Bash output flush left, or behind a dim `▏` gutter.        |
+| `scriptPreview.shellOutputStyle`          | `"gutter"`       | Show Bash output flush left, or behind a dim `│` gutter.        |
 | `scriptPreview.formatters`                | `{}`             | Commands that format script previews through stdin/stdout.      |
 
 ### Render diagnostics

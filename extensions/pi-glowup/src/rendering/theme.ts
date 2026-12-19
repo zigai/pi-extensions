@@ -158,7 +158,8 @@ function success(theme: GlowupRenderTheme, text: string): string {
 
 const SHELL_PROMPT_COLOR = "#F5C542";
 
-export function renderShellPrompt(theme: GlowupRenderTheme): string {
+export function renderShellPrompt(theme: GlowupRenderTheme, state?: GlowupCallState): string {
+    if (state === "error") return red(theme, theme.bold("$"));
     return `${trueColorOpen(SHELL_PROMPT_COLOR, false)}${theme.bold("$")}${ansiStyles.color.close}`;
 }
 

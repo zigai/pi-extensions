@@ -152,11 +152,23 @@ function configSchemaErrorSummary(input: JsonValue): string {
     return messages.join("; ") || "invalid settings shape";
 }
 
+let cachedDefaultGlowupConfig: GlowupConfig | undefined;
+
+function validatedDefaultSettings(): Static<typeof settingsSchema> {
+    const defaults: unknown = extensionSettingsDefinition.defaultSettings;
+    if (Value.Check(settingsSchema, defaults)) return defaults;
+
+    return Value.Decode(settingsSchema, extensionSettingsDefinition.defaultSettings);
+}
+
 export function createDefaultGlowupConfig(reportWarning?: ConfigWarningReporter): GlowupConfig {
-    return normalizeGlowupConfig(
-        Value.Decode(settingsSchema, extensionSettingsDefinition.defaultSettings),
-        reportWarning,
-    );
+    if (reportWarning === undefined && cachedDefaultGlowupConfig !== undefined) {
+        return cachedDefaultGlowupConfig;
+    }
+
+    const config = normalizeGlowupConfig(validatedDefaultSettings(), reportWarning);
+    if (reportWarning === undefined) cachedDefaultGlowupConfig = config;
+    return config;
 }
 
 export function parseGlowupConfig(
@@ -175,13 +187,10 @@ export function parseGlowupConfig(
         options.reportWarning?.(
             `[pi-glowup] Ignoring invalid ${options.source ?? "config"}: ${configSchemaErrorSummary(candidate)}`,
         );
-        return normalizeGlowupConfig(
-            Value.Decode(settingsSchema, extensionSettingsDefinition.defaultSettings),
-            options.reportWarning,
-        );
+        return createDefaultGlowupConfig(options.reportWarning);
     }
 
-    return normalizeGlowupConfig(Value.Decode(settingsSchema, candidate), options.reportWarning);
+    return normalizeGlowupConfig(candidate, options.reportWarning);
 }
 
 export function getGlowupGlobalConfigPath(agentDir: string = getAgentDir()): string {

@@ -78,6 +78,7 @@ export type ThirdPartyToolRenderingOptions = {
     readonly labelMode?: ToolLabelMode;
     readonly mutationSettings?: MutationSettings;
     readonly streamCode?: CodePreview;
+    readonly showPrologueOmission?: () => boolean;
 
     readonly codemodePreview?: {
         get(
@@ -87,6 +88,7 @@ export type ThirdPartyToolRenderingOptions = {
                 readonly contentWidth: number;
                 readonly completed: boolean;
                 readonly expanded: boolean;
+                readonly showPrologueOmission?: boolean;
             },
         ): string | undefined;
 

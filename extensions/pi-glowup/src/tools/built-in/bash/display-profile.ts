@@ -98,8 +98,9 @@ export async function prepareFormatterCommand(
                     { mode: 0o600, signal },
                 );
 
-                let filename = "script.js";
-                if (profile.kind === "typescript") filename = "script.ts";
+                // Oxfmt parses .js and .ts as scripts, rejecting top-level `for await`.
+                let filename = "script.mjs";
+                if (profile.kind === "typescript") filename = "script.mts";
                 if (language === "tsx") filename = "script.tsx";
                 if (language === "jsx") filename = "script.jsx";
                 args.push("--config", config, "--stdin-filepath", filename);

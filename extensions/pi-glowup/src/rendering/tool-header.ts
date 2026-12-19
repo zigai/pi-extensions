@@ -7,11 +7,10 @@ import {
     dim,
     green,
     red,
-    pathText,
 } from "./theme.ts";
 import { wrapPrefixedLine, makeComponent, omittedLinesLabel } from "./component.ts";
 import { type Component } from "@earendil-works/pi-tui";
-import { formatPathTarget, collapseHome } from "./path.ts";
+import { formatPathTarget } from "./path.ts";
 
 export type ReadActionArgs = {
     readonly path?: string;
@@ -201,7 +200,7 @@ export function formatReadAction(
 export function formatFindAction(theme: GlowupRenderTheme, args: FindActionArgs): string {
     const parts = [`${actionText(theme, "Find")} ${args.pattern ?? "*"}`];
     if (args.path !== undefined && args.path.length > 0) {
-        parts.push(`in ${pathText(theme, collapseHome(args.path))}`);
+        parts.push(`in ${formatPathTarget(theme, args.path)}`);
     }
 
     if (args.limit !== undefined) {
@@ -214,7 +213,7 @@ export function formatFindAction(theme: GlowupRenderTheme, args: FindActionArgs)
 export function formatGrepAction(theme: GlowupRenderTheme, args: GrepActionArgs): string {
     const parts = [`${actionText(theme, "Search")} ${args.pattern ?? ""}`.trim()];
     if (args.path !== undefined && args.path.length > 0) {
-        parts.push(`in ${pathText(theme, collapseHome(args.path))}`);
+        parts.push(`in ${formatPathTarget(theme, args.path)}`);
     }
 
     if (args.glob !== undefined && args.glob.length > 0) {
@@ -229,9 +228,7 @@ export function formatGrepAction(theme: GlowupRenderTheme, args: GrepActionArgs)
 }
 
 export function formatLsAction(theme: GlowupRenderTheme, args: LsActionArgs): string {
-    const parts = [
-        `${actionText(theme, "List")} ${pathText(theme, collapseHome(args.path ?? "."))}`,
-    ];
+    const parts = [`${actionText(theme, "List")} ${formatPathTarget(theme, args.path ?? ".")}`];
     if (args.limit !== undefined) {
         parts.push(muted(theme, `limit ${args.limit}`));
     }
