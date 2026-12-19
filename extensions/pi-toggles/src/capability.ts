@@ -38,10 +38,9 @@ function escapeIdPart(value: string): string {
 }
 
 export function normalizeSourceInfo(sourceInfo: SourceInfo): CapabilitySource {
-    const normalizedPath =
-        sourceInfo.baseDir !== undefined && isAbsolute(sourceInfo.path)
-            ? relative(sourceInfo.baseDir, sourceInfo.path)
-            : sourceInfo.path;
+    let normalizedPath = sourceInfo.path;
+    if (sourceInfo.baseDir !== undefined && isAbsolute(sourceInfo.path))
+        normalizedPath = relative(sourceInfo.baseDir, sourceInfo.path).replaceAll("\\", "/");
 
     return {
         source: sourceInfo.source,
