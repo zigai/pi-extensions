@@ -103,37 +103,38 @@ test("loadMentionProjectSettings uses defaults and scaffolds global config", asy
 test.skipIf(process.platform === "win32")(
     "loadMentionProjectSettings falls back when config becomes unreadable",
     async () => {
-    const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-project-settings-cwd-"));
-    try {
-        await writeJson(globalConfigPath, {
-            trigger: "@",
-            roots: ["~/Projects"],
-        });
+        const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-project-settings-cwd-"));
+        try {
+            await writeJson(globalConfigPath, {
+                trigger: "@",
+                roots: ["~/Projects"],
+            });
 
-        assert.deepEqual(loadMentionProjectSettings(context(cwd, true)), {
-            trigger: "@",
-            roots: ["~/Projects"],
-            gitReposOnly: true,
-            includeDotFolders: false,
-            completionSuffix: " ",
-            initialSuggestions: { strategy: "frecency", pinned: [] },
-        });
+            assert.deepEqual(loadMentionProjectSettings(context(cwd, true)), {
+                trigger: "@",
+                roots: ["~/Projects"],
+                gitReposOnly: true,
+                includeDotFolders: false,
+                completionSuffix: " ",
+                initialSuggestions: { strategy: "frecency", pinned: [] },
+            });
 
-        await chmod(globalConfigPath, 0);
+            await chmod(globalConfigPath, 0);
 
-        assert.deepEqual(loadMentionProjectSettings(context(cwd, true)), {
-            trigger: "#",
-            roots: [],
-            gitReposOnly: true,
-            includeDotFolders: false,
-            completionSuffix: " ",
-            initialSuggestions: { strategy: "frecency", pinned: [] },
-        });
-    } finally {
-        await chmod(globalConfigPath, 0o600).catch(() => undefined);
-        await rm(cwd, { recursive: true, force: true });
-    }
-});
+            assert.deepEqual(loadMentionProjectSettings(context(cwd, true)), {
+                trigger: "#",
+                roots: [],
+                gitReposOnly: true,
+                includeDotFolders: false,
+                completionSuffix: " ",
+                initialSuggestions: { strategy: "frecency", pinned: [] },
+            });
+        } finally {
+            await chmod(globalConfigPath, 0o600).catch(() => undefined);
+            await rm(cwd, { recursive: true, force: true });
+        }
+    },
+);
 
 test("loadMentionProjectSettings applies global settings and trusted project overrides", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-project-settings-cwd-"));

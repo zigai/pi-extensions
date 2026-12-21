@@ -105,41 +105,42 @@ test("loadMentionSkillSettings uses defaults and scaffolds global config", async
 test.skipIf(process.platform === "win32")(
     "loadMentionSkillSettings falls back when config becomes unreadable",
     async () => {
-    const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-settings-cwd-"));
-    try {
-        await writeJson(globalConfigPath, {
-            trigger: "#",
-            hideSlashSkills: false,
-        });
+        const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-settings-cwd-"));
+        try {
+            await writeJson(globalConfigPath, {
+                trigger: "#",
+                hideSlashSkills: false,
+            });
 
-        assert.deepEqual(loadMentionSkillSettings(context(cwd, true)), {
-            trigger: "#",
-            hideSlashSkills: false,
-            completionSuffix: " ",
-            initialSuggestions: {
-                strategy: "frecency",
-                pinned: [],
-                projectSkillsFirst: false,
-            },
-        });
+            assert.deepEqual(loadMentionSkillSettings(context(cwd, true)), {
+                trigger: "#",
+                hideSlashSkills: false,
+                completionSuffix: " ",
+                initialSuggestions: {
+                    strategy: "frecency",
+                    pinned: [],
+                    projectSkillsFirst: false,
+                },
+            });
 
-        await chmod(globalConfigPath, 0);
+            await chmod(globalConfigPath, 0);
 
-        assert.deepEqual(loadMentionSkillSettings(context(cwd, true)), {
-            trigger: "$",
-            hideSlashSkills: true,
-            completionSuffix: " ",
-            initialSuggestions: {
-                strategy: "frecency",
-                pinned: [],
-                projectSkillsFirst: false,
-            },
-        });
-    } finally {
-        await chmod(globalConfigPath, 0o600).catch(() => undefined);
-        await rm(cwd, { recursive: true, force: true });
-    }
-});
+            assert.deepEqual(loadMentionSkillSettings(context(cwd, true)), {
+                trigger: "$",
+                hideSlashSkills: true,
+                completionSuffix: " ",
+                initialSuggestions: {
+                    strategy: "frecency",
+                    pinned: [],
+                    projectSkillsFirst: false,
+                },
+            });
+        } finally {
+            await chmod(globalConfigPath, 0o600).catch(() => undefined);
+            await rm(cwd, { recursive: true, force: true });
+        }
+    },
+);
 
 test("loadMentionSkillSettings applies global settings and trusted project overrides", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "pi-mention-settings-cwd-"));
