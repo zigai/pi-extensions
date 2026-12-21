@@ -101,7 +101,7 @@ Rules enforced by the compiler include:
 | `last`   | Keep the last value.                                             |
 | `append` | Append values. Valid for collection arguments.                   |
 
-Collection arguments default to append. `multi-enum` deduplicates selections, while `string-list` preserves repeated items. Required collections must contain at least one item or entry. Because collection values use comma-separated CLI syntax, `multi-enum.values` and `string-list` items may not contain commas. String-list items must also be non-empty and may not start or end with whitespace. Key-value keys must be non-empty, trimmed, and contain neither commas nor equals signs; values may not contain commas.
+Collection arguments default to append. `multi-enum` deduplicates selections, while `string-list` preserves repeated items. Required collections must contain at least one item or entry. Because collection values use comma-separated CLI syntax, `multi-enum.values` and `string-list` items must be non-empty and may not contain commas or start or end with whitespace. Key-value keys must be non-empty, trimmed, and contain neither commas nor equals signs; values may not contain commas.
 
 ## Groups
 

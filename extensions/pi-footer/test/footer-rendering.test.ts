@@ -585,3 +585,35 @@ test("adapts thinking meter across varied model capability shapes", () => {
     assert.equal(renderLevel(nonReasoningModel, "off"), "off");
     assert.equal(renderLevel(threeLevelModel, "future-level"), "future-level");
 });
+
+test("footer collapses exact HOME and child paths without corrupting sibling prefixes", () => {
+    const previousHome = process.env.HOME;
+    const renderPath = (home: string, cwd: string): string => {
+        process.env.HOME = home;
+        const component = createFooterComponent(
+            { ...footerContext(), cwd },
+            footerData(null, new Map()),
+            () => "medium",
+            () => undefined,
+            {
+                ...DEFAULT_FOOTER_CONFIG,
+                layout: { left: ["path"], right: [], hidden: [] },
+            },
+        );
+
+        return stripAnsi(component.render(200)[0] ?? "").trim();
+    };
+
+    try {
+        assert.equal(renderPath("/srv/test", "/srv/test-other/project"), "/srv/test-other/project");
+        assert.equal(renderPath("/srv/test", "/srv/test"), "~");
+        assert.equal(renderPath("/srv/test", "/srv/test/project"), "~/project");
+        assert.equal(renderPath("/srv/test/", "/srv/test/project"), "~/project");
+    } finally {
+        if (previousHome === undefined) {
+            delete process.env.HOME;
+        } else {
+            process.env.HOME = previousHome;
+        }
+    }
+});

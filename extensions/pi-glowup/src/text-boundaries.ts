@@ -34,7 +34,7 @@ export function sgrSequenceEnd(text: string, start: number): number | undefined 
     let index = start + 2;
     while (
         index < text.length &&
-        index - start < MAX_SGR_SEQUENCE_CHARACTERS &&
+        index - start < MAX_SGR_SEQUENCE_CHARACTERS - 1 &&
         isSgrParameter(text.charCodeAt(index))
     ) {
         index += 1;

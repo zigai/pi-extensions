@@ -185,8 +185,12 @@ export function parseTranscript(content: string): Occurrence[] {
             continue;
         }
 
-        const parsed: unknown = JSON.parse(line);
-        entries.push(parsed);
+        try {
+            const parsed: unknown = JSON.parse(line);
+            entries.push(parsed);
+        } catch {
+            entries.push(undefined);
+        }
     }
 
     if (header === undefined) throw new Error("Invalid session header");

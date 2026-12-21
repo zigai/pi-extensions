@@ -338,6 +338,44 @@ describe("parseTypedCommandArgs", () => {
         assert.deepEqual(parsed.values.tags, ["api"]);
     });
 
+    it("round-trips multi-enum values containing internal whitespace and rejects untrimmed serialization", () => {
+        const internalSpaceCommand = defineTypedCommand({
+            name: "space-demo",
+            description: "demo",
+            args: { tag: { type: "multi-enum", values: ["foo bar", "baz"] } },
+            run() {},
+        });
+
+        const raw = internalSpaceCommand.serialize({ tag: ["foo bar", "baz"] });
+        const parsed = internalSpaceCommand.parse(raw);
+        assert.equal(raw, '--tag="foo bar,baz"');
+        assert.equal(parsed.status, "success");
+
+        if (parsed.status === "success") {
+            assert.deepEqual(parsed.value, { tag: ["foo bar", "baz"] });
+        }
+
+        assert.throws(
+            () =>
+                defineTypedCommand({
+                    name: "bad-space-demo",
+                    description: "demo",
+                    args: { tag: { type: "multi-enum", values: [" b"] } },
+                    run() {},
+                }),
+            /values may not start or end with whitespace/,
+        );
+
+        const uncompiled: RegisteredTypedCommand = {
+            ...command,
+            args: { tag: { type: "multi-enum", values: [" b"] } },
+        };
+        assert.throws(
+            () => serializeTypedCommandArgs(uncompiled, { tag: [" b"] }),
+            /may not start or end with whitespace/,
+        );
+    });
+
     it("accepts negative numeric flag values", () => {
         const parsed = parseTypedCommandArgs(command, "--env dev --count -1");
         assert.equal(parsed.values.count, undefined);

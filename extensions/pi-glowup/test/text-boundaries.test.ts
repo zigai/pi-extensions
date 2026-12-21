@@ -4,6 +4,7 @@ import {
     hasNonWhitespaceText,
     normalizedCodeLines,
     neutralizeTerminalControls,
+    sgrSequenceEnd,
     takeGraphemePrefix,
     takeGraphemeSuffix,
     truncateGraphemeText,
@@ -87,5 +88,19 @@ describe("text boundaries", () => {
 
         expect(sanitized).toContain("␛[");
         expect(sanitized).not.toContain("\u001b[");
+    });
+
+    it("enforces the 64-character cap on SGR sequences inclusively", () => {
+        const maxLengthSgr = `\u001b[${"1".repeat(61)}m`;
+        const overCapSgr = `\u001b[${"1".repeat(62)}m`;
+
+        expect(maxLengthSgr.length).toBe(64);
+        expect(sgrSequenceEnd(maxLengthSgr, 0)).toBe(64);
+        expect(neutralizeTerminalControls(maxLengthSgr)).toBe(maxLengthSgr);
+
+        expect(overCapSgr.length).toBe(65);
+        expect(sgrSequenceEnd(overCapSgr, 0)).toBeUndefined();
+        expect(neutralizeTerminalControls(overCapSgr)).toContain("␛[");
+        expect(neutralizeTerminalControls(overCapSgr)).not.toContain("\u001b[");
     });
 });

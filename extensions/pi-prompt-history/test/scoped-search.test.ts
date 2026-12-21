@@ -292,3 +292,35 @@ test("live replacement/deletion and reopen do not retain stale indexed prompts",
     expect(index.query("").map((row) => row.text)).toEqual(["fresh"]);
     source.cancel();
 });
+
+test("parseTranscript skips malformed body lines containing user while keeping positional slots and valid prompts", () => {
+    const header = JSON.stringify({ type: "session", id: "s1", cwd: "/tmp" });
+    const first = JSON.stringify({
+        type: "message",
+        message: { role: "user", content: "first prompt" },
+    });
+    const last = JSON.stringify({
+        type: "message",
+        message: { role: "user", content: "last prompt" },
+    });
+    const content = [header, first, 'notjson "user" line', last].join("\n");
+
+    const rows = parseTranscript(content);
+
+    expect(rows).toEqual([
+        {
+            session: "s1",
+            entry: "1",
+            timestamp: "1970-01-01T00:00:00.000Z",
+            cwd: "/tmp",
+            text: "first prompt",
+        },
+        {
+            session: "s1",
+            entry: "3",
+            timestamp: "1970-01-01T00:00:00.000Z",
+            cwd: "/tmp",
+            text: "last prompt",
+        },
+    ]);
+});

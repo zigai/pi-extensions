@@ -182,6 +182,8 @@ describe("typed command schema", () => {
             },
             many: { type: "multi-enum", values: ["a"], minItems: 3, maxItems: 1 },
             commaMulti: { type: "multi-enum", values: ["a,b"] },
+            leadingSpaceMulti: { type: "multi-enum", values: [" b"] },
+            trailingSpaceMulti: { type: "multi-enum", values: ["b "] },
             duplicateMultiDefault: {
                 type: "multi-enum",
                 values: ["a"],
@@ -210,6 +212,8 @@ describe("typed command schema", () => {
         );
         assert.match(text, /many\.minItems must be less than or equal to maxItems/);
         assert.match(text, /commaMulti\.values may not contain commas/);
+        assert.match(text, /leadingSpaceMulti\.values may not start or end with whitespace/);
+        assert.match(text, /trailingSpaceMulti\.values may not start or end with whitespace/);
         assert.match(text, /duplicateMultiDefault\.default .* may not contain duplicate values/);
         assert.match(
             text,

@@ -1,17 +1,17 @@
-import Type, { type Static } from "typebox";
+import Type from "typebox";
 import { Compile } from "typebox/compile";
-import { jsonValueSchema } from "./json-value.ts";
+import { isValidJsonContainer, type JsonArray } from "./json-value.ts";
 
 const stringSchema = Type.String();
 const numberSchema = Type.Number();
 const booleanSchema = Type.Boolean();
-const jsonArraySchema = Type.Array(jsonValueSchema);
+const arraySchema = Type.Unsafe<JsonArray>(Type.Array(Type.Unknown()));
 let stringValidator: ReturnType<typeof Compile<typeof stringSchema>> | undefined;
 let numberValidator: ReturnType<typeof Compile<typeof numberSchema>> | undefined;
 let booleanValidator: ReturnType<typeof Compile<typeof booleanSchema>> | undefined;
-let jsonArrayValidator: ReturnType<typeof Compile<typeof jsonArraySchema>> | undefined;
+let arrayValidator: ReturnType<typeof Compile<typeof arraySchema>> | undefined;
 
-export type JsonArray = Static<typeof jsonArraySchema>;
+export type { JsonArray };
 
 export const stringParser = {
     parse(value: unknown): string | undefined {
@@ -40,9 +40,10 @@ export const booleanParser = {
 export const jsonArrayParser = {
     parse(value: unknown): JsonArray | undefined {
         try {
-            jsonArrayValidator ??= Compile(jsonArraySchema);
-            if (jsonArrayValidator.Check(value)) return value;
-            return undefined;
+            arrayValidator ??= Compile(arraySchema);
+            if (!arrayValidator.Check(value) || !isValidJsonContainer(value)) return undefined;
+
+            return value;
         } catch {
             return undefined;
         }

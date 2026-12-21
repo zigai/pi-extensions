@@ -34,7 +34,7 @@ const compiledMatchers = new WeakMap<ModelOverlay, readonly RegExp[]>();
 export function resolveModelsManifestPath(env: NodeJS.ProcessEnv = process.env): string {
     const xdgDataHome = env.XDG_DATA_HOME;
     let dataHome: string;
-    if (xdgDataHome !== undefined && xdgDataHome.trim() !== "") {
+    if (xdgDataHome !== undefined && path.isAbsolute(xdgDataHome)) {
         dataHome = xdgDataHome;
     } else {
         dataHome = path.join(homedir(), ".local", "share");

@@ -1021,6 +1021,13 @@ export function validateArgumentValue(
                 };
             }
 
+            if (value.some((item) => item.trim() !== item)) {
+                return {
+                    ok: false,
+                    message: `${displayName} items may not start or end with whitespace`,
+                };
+            }
+
             if (new Set(value).size !== value.length) {
                 return {
                     ok: false,
@@ -1618,6 +1625,16 @@ function validateTypeSpecificRules(
                         "values",
                         "argument.values.comma",
                         `${name}.values may not contain commas`,
+                    );
+                }
+
+                if (definition.type === "multi-enum" && value.trim() !== value) {
+                    addArgumentDiagnostic(
+                        diagnostics,
+                        name,
+                        "values",
+                        "argument.values.whitespace",
+                        `${name}.values may not start or end with whitespace`,
                     );
                 }
 

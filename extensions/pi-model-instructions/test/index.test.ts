@@ -7,6 +7,7 @@ import { registerModelInstructions, type ModelInstructionsHost } from "../src/in
 import {
     matchGlob,
     resetModelOverlayCache,
+    resolveModelsManifestPath,
     resolveOverlaysForModel,
     type ModelOverlay,
 } from "../src/models.ts";
@@ -53,6 +54,27 @@ describe("model overlay matching", () => {
         expect(
             resolveOverlaysForModel(overlays, { provider: "anthropic", id: "claude-opus-5-5" }),
         ).toBeUndefined();
+    });
+
+    it("ignores relative or blank XDG_DATA_HOME values and uses absolute overrides", () => {
+        const expectedSuffix = path.join(
+            ".local",
+            "share",
+            "skills",
+            "instructions",
+            "models.json",
+        );
+
+        for (const env of [{}, { XDG_DATA_HOME: "" }, { XDG_DATA_HOME: "relative/data dir" }]) {
+            const resolved = resolveModelsManifestPath(env);
+            expect(path.isAbsolute(resolved)).toBe(true);
+            expect(resolved.endsWith(expectedSuffix)).toBe(true);
+        }
+
+        const absoluteOverride = path.resolve("/tmp", "custom-xdg-data");
+        expect(resolveModelsManifestPath({ XDG_DATA_HOME: absoluteOverride })).toBe(
+            path.join(absoluteOverride, "skills", "instructions", "models.json"),
+        );
     });
 });
 

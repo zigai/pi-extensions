@@ -86,8 +86,14 @@ function formatTokens(count: number): string {
 }
 
 function collapseHome(path: string): string {
-    const home = process.env.HOME ?? process.env.USERPROFILE;
-    if (home !== undefined && home.length > 0 && path.startsWith(home)) {
+    const rawHome = process.env.HOME ?? process.env.USERPROFILE;
+    if (rawHome === undefined) return path;
+
+    const home = rawHome.replace(/[/\\]+$/, "");
+    if (
+        home.length > 0 &&
+        (path === home || path.startsWith(`${home}/`) || path.startsWith(`${home}\\`))
+    ) {
         return `~${path.slice(home.length)}`;
     }
 

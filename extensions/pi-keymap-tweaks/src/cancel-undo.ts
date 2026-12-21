@@ -1,4 +1,6 @@
-import { existsSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
@@ -236,9 +238,22 @@ function submittedText(
 }
 
 function writeEntries(file: string, entries: readonly (SessionHeader | SessionEntry)[]): void {
-    const temporary = `${file}.${process.pid}.tmp`;
-    writeFileSync(temporary, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
-    renameSync(temporary, file);
+    mkdirSync(dirname(file), { recursive: true });
+
+    const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+
+    try {
+        writeFileSync(temporary, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
+        renameSync(temporary, file);
+    } catch (cause: unknown) {
+        try {
+            unlinkSync(temporary);
+        } catch {
+            // Preserve the original write/rename error when temp cleanup also fails.
+        }
+
+        throw cause;
+    }
 }
 
 function hasConversation(entries: readonly SessionEntry[]): boolean {
@@ -278,6 +293,15 @@ function pruneUndoneTurn(manager: SessionManager, userEntryId: string): void {
     if (!matchesGetters) return;
 
     const remaining = entries.slice(0, start);
+    const remainingConversation = hasConversation(remaining);
+    const file = manager.getSessionFile();
+    if (state.persist && state.flushed && file !== undefined) {
+        if (remainingConversation) {
+            writeEntries(file, [header, ...remaining]);
+        } else if (existsSync(file)) {
+            unlinkSync(file);
+        }
+    }
 
     fileEntries.splice(start + 1);
 
@@ -287,16 +311,9 @@ function pruneUndoneTurn(manager: SessionManager, userEntryId: string): void {
         labelTimestampsById.delete(id);
     }
 
-    const file = manager.getSessionFile();
-    if (!state.persist || !state.flushed || file === undefined) return;
-
-    if (hasConversation(remaining)) {
-        writeEntries(file, [header, ...remaining]);
-        return;
+    if (state.persist && state.flushed && file !== undefined && !remainingConversation) {
+        state.flushed = false;
     }
-
-    if (existsSync(file)) unlinkSync(file);
-    state.flushed = false;
 }
 
 function joinEditorText(restored: string, current: string): string {
