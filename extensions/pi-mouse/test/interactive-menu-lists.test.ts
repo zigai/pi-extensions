@@ -62,11 +62,11 @@ function createFakeTui() {
 }
 
 function install(
-    interactiveMenuMouse = true,
+    interactiveMenus = true,
     fake: ReturnType<typeof createFakeTui> = createFakeTui(),
 ) {
     const handle = installInteractiveMenuListsPatch(
-        { interactiveMenuMouse },
+        { interactiveMenus },
         { getTui: () => fake.tui, getTheme: () => undefined },
     );
 
@@ -284,10 +284,10 @@ test("select list update toggles hover without reinstalling", () => {
         const list = createSelectList(3);
         const plain = list.render(WIDTH);
 
-        handle.update({ interactiveMenuMouse: false });
+        handle.update({ interactiveMenus: false });
         assert.equal(list.handleMouse(mouseEvent({ type: "move", y: 1 })), undefined);
         assert.deepEqual(list.render(WIDTH), plain);
-        handle.update({ interactiveMenuMouse: true });
+        handle.update({ interactiveMenus: true });
         list.handleMouse(mouseEvent({ type: "move", y: 1 }));
         assert.equal(hasEscape(list.render(WIDTH)[1]), true);
     } finally {
@@ -332,7 +332,7 @@ test("explicit null prototypes warn and leave Pi untouched", async () => {
     const settingsBefore = ownRenderAndMouse(SettingsList.prototype);
     const diagnostics = await captureDiagnostics(() => {
         const handle = installInteractiveMenuListsPatch(
-            { interactiveMenuMouse: true },
+            { interactiveMenus: true },
             {
                 getTui: () => undefined,
                 getTheme: () => undefined,
@@ -342,15 +342,15 @@ test("explicit null prototypes warn and leave Pi untouched", async () => {
         );
         assert.deepEqual(ownRenderAndMouse(SelectList.prototype), selectBefore);
         assert.deepEqual(ownRenderAndMouse(SettingsList.prototype), settingsBefore);
-        handle.update({ interactiveMenuMouse: false });
+        handle.update({ interactiveMenus: false });
         handle.dispose();
     });
 
     assert.deepEqual(
         diagnostics.map((entry) => entry.message),
         [
-            "[pi-ui-tweaks] interactive select list mouse unavailable; Pi internals may have changed",
-            "[pi-ui-tweaks] interactive settings list mouse unavailable; Pi internals may have changed",
+            "[pi-mouse] interactive select list mouse unavailable; Pi internals may have changed",
+            "[pi-mouse] interactive settings list mouse unavailable; Pi internals may have changed",
         ],
     );
 });

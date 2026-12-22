@@ -96,7 +96,7 @@ test("upgrades button-motion mouse sequence to all-motion on beforeTerminalStart
     const { proto, terminal } = createFakeAltScreenPrototype();
     const handle = installMultiplexerAllMotionMousePatch(
         createContext(),
-        { fullscreenMultiplexerAllMotionMouse: true },
+        { multiplexerAllMotionMouse: true },
         proto,
         { TMUX: "/tmp/tmux" },
     );
@@ -106,7 +106,7 @@ test("upgrades button-motion mouse sequence to all-motion on beforeTerminalStart
         assert.equal(terminal.writes.length, 1);
         assert.equal(terminal.writes[0]?.includes(ENABLE_ALL_MOTION_MOUSE), true);
         assert.equal(terminal.writes[0]?.includes(ENABLE_BUTTON_MOTION_MOUSE), false);
-        handle.update({ fullscreenMultiplexerAllMotionMouse: false });
+        handle.update({ multiplexerAllMotionMouse: false });
         proto.beforeTerminalStart.call({ terminal });
         assert.equal(terminal.writes.length, 2);
         assert.equal(terminal.writes[1]?.includes(ENABLE_BUTTON_MOTION_MOUSE), true);
@@ -130,7 +130,7 @@ test("does not inject ?1003h when mouse tracking is disabled or already all-moti
     };
     const handle = installMultiplexerAllMotionMousePatch(
         createContext(),
-        { fullscreenMultiplexerAllMotionMouse: true },
+        { multiplexerAllMotionMouse: true },
         proto,
         { TMUX: "/tmp/tmux" },
     );
@@ -157,22 +157,22 @@ test("immediately upgrades a started TuiAltScreen in tmux and reverts on update(
         const writesBeforePatch = terminal.writes.length;
         const handle = installMultiplexerAllMotionMousePatch(
             createContext(tui),
-            { fullscreenMultiplexerAllMotionMouse: true },
+            { multiplexerAllMotionMouse: true },
             undefined,
             { TMUX: "/tmp/tmux-1000/default,1,0" },
         );
 
         try {
             assert.deepEqual(terminal.writes.slice(writesBeforePatch), [ENABLE_ANY_EVENT_MOUSE]);
-            handle.update({ fullscreenMultiplexerAllMotionMouse: true });
+            handle.update({ multiplexerAllMotionMouse: true });
             assert.deepEqual(terminal.writes.slice(writesBeforePatch), [ENABLE_ANY_EVENT_MOUSE]);
-            handle.update({ fullscreenMultiplexerAllMotionMouse: false });
+            handle.update({ multiplexerAllMotionMouse: false });
             assert.deepEqual(terminal.writes.slice(writesBeforePatch), [
                 ENABLE_ANY_EVENT_MOUSE,
                 REVERT_TO_BUTTON_MOTION_MOUSE,
             ]);
 
-            handle.update({ fullscreenMultiplexerAllMotionMouse: true });
+            handle.update({ multiplexerAllMotionMouse: true });
             assert.deepEqual(terminal.writes.slice(writesBeforePatch), [
                 ENABLE_ANY_EVENT_MOUSE,
                 REVERT_TO_BUTTON_MOTION_MOUSE,
@@ -205,7 +205,7 @@ test("skips live terminal upgrade outside multiplexers or when fullscreen mouse 
         const writesBeforePatch = directTerminal.writes.length;
         const directHandle = installMultiplexerAllMotionMousePatch(
             createContext(directTui),
-            { fullscreenMultiplexerAllMotionMouse: true },
+            { multiplexerAllMotionMouse: true },
             undefined,
             { TERM: "xterm-ghostty" },
         );
@@ -223,7 +223,7 @@ test("skips live terminal upgrade outside multiplexers or when fullscreen mouse 
         const writesBeforePatch = regularTerminal.writes.length;
         const handle = installMultiplexerAllMotionMousePatch(
             createContext(regularTui),
-            { fullscreenMultiplexerAllMotionMouse: true },
+            { multiplexerAllMotionMouse: true },
             undefined,
             { TMUX: "/tmp/tmux" },
         );
@@ -243,7 +243,7 @@ test("skips live terminal upgrade outside multiplexers or when fullscreen mouse 
         const writesBeforePatch = mouseDisabledTerminal.writes.length;
         const handle = installMultiplexerAllMotionMousePatch(
             createContext(mouseDisabledTui),
-            { fullscreenMultiplexerAllMotionMouse: true },
+            { multiplexerAllMotionMouse: true },
             undefined,
             { TMUX: "/tmp/tmux" },
         );
@@ -260,7 +260,7 @@ test("skips live terminal upgrade outside multiplexers or when fullscreen mouse 
     const writesAfterStop = stoppedTerminal.writes.length;
     const stoppedHandle = installMultiplexerAllMotionMousePatch(
         createContext(stoppedTui),
-        { fullscreenMultiplexerAllMotionMouse: true },
+        { multiplexerAllMotionMouse: true },
         undefined,
         { TMUX: "/tmp/tmux" },
     );
@@ -272,11 +272,11 @@ test("warns and returns a no-op handle when TuiAltScreen prototype is unavailabl
     const diagnostics = await captureDiagnostics(() => {
         const handle = installMultiplexerAllMotionMousePatch(
             createContext(),
-            { fullscreenMultiplexerAllMotionMouse: true },
+            { multiplexerAllMotionMouse: true },
             null,
             { TMUX: "/tmp/tmux" },
         );
-        handle.update({ fullscreenMultiplexerAllMotionMouse: false });
+        handle.update({ multiplexerAllMotionMouse: false });
         handle.dispose();
     });
 

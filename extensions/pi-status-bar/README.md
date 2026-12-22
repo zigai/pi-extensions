@@ -16,6 +16,8 @@ This package intentionally stays single-line and status-focused. For richer UI a
 pi install npm:@zigai/pi-status-bar
 ```
 
+For hover highlights inside `tmux`, `zellij`, or `screen`, install [`@zigai/pi-mouse`](../pi-mouse), which enables `?1003h` all-motion mouse tracking in multiplexers.
+
 <!-- pi-extension-settings:start -->
 ## Configuration
 

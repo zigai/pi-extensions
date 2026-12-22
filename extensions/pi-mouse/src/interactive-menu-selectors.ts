@@ -1,5 +1,6 @@
 import {
     ExtensionSelectorComponent,
+    InteractiveMode,
     ModelSelectorComponent,
     OAuthSelectorComponent,
     SessionSelectorComponent,
@@ -7,8 +8,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import {
+    installLinkedMethodPatch,
     installLinkedRenderPatch,
-    loadPiInternalModule,
     warnPiInternalPatchUnavailable,
 } from "@zigai/pi-extension-internals";
 import {
@@ -20,24 +21,27 @@ import {
     type PatchableListPrototype,
 } from "@zigai/pi-tui-mouse";
 
-const SCOPE = "pi-ui-tweaks";
-const MODEL_SELECTOR_PATCH_KEY = Symbol.for("zigai.pi-ui-tweaks.interactive-menu.model-selector");
+const SCOPE = "pi-mouse";
+const MODEL_SELECTOR_PATCH_KEY = Symbol.for("zigai.pi-mouse.interactive-menu.model-selector");
 const EXTENSION_SELECTOR_PATCH_KEY = Symbol.for(
-    "zigai.pi-ui-tweaks.interactive-menu.extension-selector",
+    "zigai.pi-mouse.interactive-menu.extension-selector",
 );
-const OAUTH_SELECTOR_PATCH_KEY = Symbol.for("zigai.pi-ui-tweaks.interactive-menu.oauth-selector");
+const OAUTH_SELECTOR_PATCH_KEY = Symbol.for("zigai.pi-mouse.interactive-menu.oauth-selector");
 const SCOPED_MODELS_SELECTOR_PATCH_KEY = Symbol.for(
-    "zigai.pi-ui-tweaks.interactive-menu.scoped-models-selector",
+    "zigai.pi-mouse.interactive-menu.scoped-models-selector",
 );
-const SESSION_LIST_PATCH_KEY = Symbol.for("zigai.pi-ui-tweaks.interactive-menu.session-list");
-const TREE_LIST_PATCH_KEY = Symbol.for("zigai.pi-ui-tweaks.interactive-menu.tree-list");
+const SESSION_LIST_PATCH_KEY = Symbol.for("zigai.pi-mouse.interactive-menu.session-list");
+const TREE_LIST_PATCH_KEY = Symbol.for("zigai.pi-mouse.interactive-menu.tree-list");
+
+// Set by pi-tree while its preview pane shares each row with the list.
+const TREE_PREVIEW_LEFT_WIDTH_KEY = Symbol.for("zigai.pi.tree-timestamps.preview-left-width");
 const MODEL_SELECTOR_MAX_VISIBLE = 10;
 const EXTENSION_SELECTOR_MAX_VISIBLE = 10;
 const OAUTH_SELECTOR_MAX_VISIBLE = 8;
 const SESSION_LIST_HEADER_ROWS = 2;
 
 export type InteractiveMenuSelectorsConfig = {
-    readonly interactiveMenuMouse: boolean;
+    readonly interactiveMenus: boolean;
 };
 
 export type InteractiveMenuSelectorsDeps = {
@@ -71,6 +75,7 @@ type MenuInstance = {
     treeList?: unknown;
     filteredNodes?: unknown;
     maxVisibleLines?: unknown;
+    [TREE_PREVIEW_LEFT_WIDTH_KEY]?: unknown;
 };
 
 type MenuPrototype = PatchableListPrototype<MenuInstance>;
@@ -160,15 +165,14 @@ function hasSearchInputMouse(value: unknown): value is SearchInputWithMouse {
     return isObject(value) && "handleMouse" in value && typeof value.handleMouse === "function";
 }
 
-function isScopedModelsModule(
-    value: unknown,
-): value is { readonly ScopedModelsSelectorComponent: { readonly prototype: unknown } } {
-    return (
-        isObject(value) &&
-        "ScopedModelsSelectorComponent" in value &&
-        typeof value.ScopedModelsSelectorComponent === "function" &&
-        "prototype" in value.ScopedModelsSelectorComponent
-    );
+type SelectorFactory = (done: () => void) => { readonly component: MenuInstance };
+
+type SelectorHost = {
+    showSelector(create: SelectorFactory): void;
+};
+
+function isSelectorHost(value: unknown): value is SelectorHost {
+    return isObject(value) && "showSelector" in value && typeof value.showSelector === "function";
 }
 
 function isString(value: unknown): value is string {
@@ -333,19 +337,25 @@ function createTreeListAdapter(): MenuAdapter {
         setSelectedIndex(instance, index) {
             instance.selectedIndex = index;
         },
-        getVisibleRowSpans: (instance) => flatRowSpans(instance, spec),
+        getVisibleRowSpans(instance) {
+            const spans = flatRowSpans(instance, spec);
+            const maxWidth = instance[TREE_PREVIEW_LEFT_WIDTH_KEY];
+            if (!isFiniteNumber(maxWidth) || maxWidth <= 0) return spans;
+
+            return spans.map((span) => ({ ...span, maxWidth }));
+        },
     };
 }
 
-export async function installInteractiveMenuSelectorsPatch(
+export function installInteractiveMenuSelectorsPatch(
     config: InteractiveMenuSelectorsConfig,
     deps: InteractiveMenuSelectorsDeps,
-): Promise<InteractiveMenuSelectorsHandle> {
+): InteractiveMenuSelectorsHandle {
     let current = config;
     let disposed = false;
     const installed: Disposable[] = [];
     const isDisposed = (): boolean => disposed;
-    const isEnabled = (): boolean => !disposed && current.interactiveMenuMouse;
+    const isEnabled = (): boolean => !disposed && current.interactiveMenus;
 
     const installList = (
         feature: string,
@@ -438,6 +448,60 @@ export async function installInteractiveMenuSelectorsPatch(
         }
     };
 
+    // Bundled Pi does not export this component, and its unbundled module is a different class, so
+    // the prototype is only reachable through an instance Pi shows.
+    const installScopedModelsCapture = (): void => {
+        const feature = "scoped models selector mouse support";
+        const host: unknown = InteractiveMode.prototype;
+        if (!isSelectorHost(host)) {
+            warnPiInternalPatchUnavailable(SCOPE, feature);
+            return;
+        }
+
+        let attempted = false;
+        const patchShownSelector = (component: MenuInstance): void => {
+            if (attempted || isDisposed()) return;
+            if (component.constructor.name !== "ScopedModelsSelectorComponent") return;
+
+            attempted = true;
+
+            const prototype = menuPrototypeOf(component);
+            if (prototype === undefined) {
+                warnPiInternalPatchUnavailable(SCOPE, feature);
+                return;
+            }
+
+            installList(
+                feature,
+                prototype,
+                createContainerListAdapter({
+                    itemsKey: "filteredItems",
+                    maxVisibleKey: "maxVisible",
+                }),
+                SCOPED_MODELS_SELECTOR_PATCH_KEY,
+            );
+        };
+
+        try {
+            installed.push(
+                installLinkedMethodPatch(
+                    host,
+                    "showSelector",
+                    (predecessor) =>
+                        function (this: SelectorHost, create: SelectorFactory): void {
+                            predecessor.call(this, (done) => {
+                                const created = create(done);
+                                patchShownSelector(created.component);
+                                return created;
+                            });
+                        },
+                ),
+            );
+        } catch (cause: unknown) {
+            warnPiInternalPatchUnavailable(SCOPE, feature, cause);
+        }
+    };
+
     installList(
         "model selector mouse support",
         ModelSelectorComponent.prototype,
@@ -497,32 +561,7 @@ export async function installInteractiveMenuSelectorsPatch(
         },
     );
 
-    const scopedModelsPrototype = await loadPiInternalModule(
-        "modes/interactive/components/scoped-models-selector.js",
-        {
-            scope: SCOPE,
-            feature: "scoped models selector mouse support",
-            parse(module) {
-                if (!isScopedModelsModule(module)) return undefined;
-
-                const prototype = module.ScopedModelsSelectorComponent.prototype;
-                if (!isMenuPrototype(prototype)) return undefined;
-
-                return prototype;
-            },
-        },
-    );
-    if (scopedModelsPrototype !== undefined && !isDisposed()) {
-        installList(
-            "scoped models selector mouse support",
-            scopedModelsPrototype,
-            createContainerListAdapter({
-                itemsKey: "filteredItems",
-                maxVisibleKey: "maxVisible",
-            }),
-            SCOPED_MODELS_SELECTOR_PATCH_KEY,
-        );
-    }
+    installScopedModelsCapture();
 
     return {
         update(next): void {

@@ -4,7 +4,6 @@ import type {
     SessionShutdownEvent,
     SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
 import {
     registerExtensionDiagnostics,
     reportExtensionDiagnostic,
@@ -20,15 +19,12 @@ import { installCompactStartupBootstrap, installCompactStartupPatch } from "./co
 import { installIdenticalSkillWarningsPatch } from "./identical-skill-warnings.ts";
 import { installInputBorderPatch } from "./input-border.ts";
 import { installInputPromptPrefixPatch } from "./input-prompt-prefix.ts";
-import { installInteractiveMenuListsPatch } from "./interactive-menu-lists.ts";
-import { installInteractiveMenuSelectorsPatch } from "./interactive-menu-selectors.ts";
 import { installModelSelectorPeakPatch } from "./model-selector-peak.ts";
 import { installModelSelectorPinsPatch } from "./model-selector-pins.ts";
 import { installModelSelectorHintPatch } from "./model-selector-hint.ts";
 import { installModelSelectorProviderBadgePatch } from "./model-selector-provider-badge.ts";
 import { installModelStatusPatch } from "./model-status.ts";
 import { installMainScreenSynchronizedOutputPatch } from "./main-screen-synchronized-output.ts";
-import { installMultiplexerAllMotionMousePatch } from "./multiplexer-all-motion-mouse.ts";
 import { installPasteCollapseEditor, installPasteCollapsePatch } from "./paste-collapse.ts";
 import { installPreserveCompactionHistoryPatch } from "./preserve-compaction-history.ts";
 import {
@@ -99,19 +95,10 @@ async function installUiTweaks(
     const collect = (handle: UiTweaksHandle): void => {
         installed.push(handle);
     };
-    let liveTui: TUI | undefined;
-    const menuMouseDeps = {
-        getTui: () => liveTui,
-        getTheme: () => ctx.ui.theme,
-    };
 
     try {
         if (config.mainScreenSynchronizedOutput) {
             collect(installMainScreenSynchronizedOutputPatch(config));
-        }
-
-        if (config.fullscreenMultiplexerAllMotionMouse) {
-            collect(installMultiplexerAllMotionMousePatch(ctx, config));
         }
 
         if (config.autocompleteAboveInput || config.restoreContentAfterAutocompleteClose) {
@@ -182,22 +169,6 @@ async function installUiTweaks(
         }
 
         const asyncPatches: Array<Promise<void>> = [];
-        if (config.interactiveMenuMouse) {
-            if (ctx.hasUI) {
-                ctx.ui.setWidget("pi-ui-tweaks-menu-mouse-tui", (instance) => {
-                    liveTui = instance;
-
-                    return { render: () => [], invalidate: () => {} };
-                });
-                ctx.ui.setWidget("pi-ui-tweaks-menu-mouse-tui", undefined);
-            }
-
-            collect(installInteractiveMenuListsPatch(config, menuMouseDeps));
-            asyncPatches.push(
-                installInteractiveMenuSelectorsPatch(config, menuMouseDeps).then(collect),
-            );
-        }
-
         if (config.neutralBorderColor) {
             asyncPatches.push(installNeutralBorderColorPatch(config).then(collect));
         }

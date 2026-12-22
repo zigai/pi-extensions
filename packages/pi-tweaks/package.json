@@ -45,6 +45,7 @@
     "@zigai/pi-model-filter": "0.6.1",
     "@zigai/pi-model-instructions": "0.1.0",
     "@zigai/pi-model-modes": "0.9.1",
+    "@zigai/pi-mouse": "0.1.0",
     "@zigai/pi-plain-user-messages": "0.2.0",
     "@zigai/pi-prompt-history": "0.2.0",
     "@zigai/pi-response-renderer": "0.2.0",
@@ -80,6 +81,7 @@
     "@zigai/pi-model-filter",
     "@zigai/pi-model-instructions",
     "@zigai/pi-model-modes",
+    "@zigai/pi-mouse",
     "@zigai/pi-plain-user-messages",
     "@zigai/pi-prompt-history",
     "@zigai/pi-response-renderer",
@@ -94,6 +96,7 @@
     "extensions": [
       "./node_modules/@zigai/pi-model-filter/src/index.ts",
       "./node_modules/@zigai/pi-ui-tweaks/src/index.ts",
+      "./node_modules/@zigai/pi-mouse/src/index.ts",
       "./node_modules/@zigai/pi-model-alias/src/index.ts",
       "./node_modules/@zigai/pi-tree/src/index.ts",
       "./node_modules/@zigai/pi-footer/src/index.ts",

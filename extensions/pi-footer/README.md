@@ -30,6 +30,8 @@ to restore the original label, e.g. `GPT-6.1 Sol · medium`. The default is `"sq
 pi install npm:@zigai/pi-footer
 ```
 
+For hover highlights inside `tmux`, `zellij`, or `screen`, install [`@zigai/pi-mouse`](../pi-mouse), which enables `?1003h` all-motion mouse tracking in multiplexers.
+
 <!-- pi-extension-settings:start -->
 ## Configuration
 

@@ -102,6 +102,7 @@
     "extensions": [
       "./extensions/pi-model-filter/src/index.ts",
       "./extensions/pi-ui-tweaks/src/index.ts",
+      "./extensions/pi-mouse/src/index.ts",
       "./extensions/pi-model-alias/src/index.ts",
       "./extensions/pi-tree/src/index.ts",
       "./extensions/pi-footer/src/index.ts",

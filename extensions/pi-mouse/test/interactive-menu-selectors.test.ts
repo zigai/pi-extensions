@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
     ExtensionSelectorComponent,
     initTheme,
+    InteractiveMode,
     ModelSelectorComponent,
     OAuthSelectorComponent,
     SessionSelectorComponent,
@@ -11,6 +12,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
     stripTerminalSequences,
+    Text,
+    truncateToWidth,
     type Component,
     type TuiMouseEvent,
     type TuiMouseEventResult,
@@ -19,8 +22,6 @@ import { loadPiInternalModule } from "@zigai/pi-extension-internals";
 import { beforeAll, describe, test } from "vitest";
 
 import { installInteractiveMenuSelectorsPatch } from "../src/interactive-menu-selectors.ts";
-import { installModelSelectorHintPatch } from "../src/model-selector-hint.ts";
-import { installModelSelectorPinsPatch } from "../src/model-selector-pins.ts";
 
 const WIDTH = 100;
 const ITEM_COUNT = 25;
@@ -45,6 +46,7 @@ type Subject = {
     readonly selectedIndex: () => number;
     readonly confirmed: () => readonly string[];
     readonly prototypes: () => readonly Prototype[];
+    readonly show?: () => void;
     dispose(): void;
 };
 
@@ -163,14 +165,43 @@ function ownDescriptors(prototype: Prototype): unknown[] {
     ]);
 }
 
-async function installPatch(enabled = true) {
+function installPatch(enabled = true) {
     return installInteractiveMenuSelectorsPatch(
-        { interactiveMenuMouse: enabled },
+        { interactiveMenus: enabled },
         { getTui: () => undefined, getTheme: () => undefined },
     );
 }
 
 function noop(): void {}
+
+type SelectorHostFixture = {
+    disposeActiveSelector(): void;
+    readonly editorContainer: { clear(): void; addChild(): void };
+    readonly ui: { setFocus(): void; requestRender(): void };
+};
+
+type SelectorShowingPrototype = {
+    showSelector(
+        this: SelectorHostFixture,
+        create: () => { component: Component; focus: Component },
+    ): void;
+};
+
+function canShowSelectors(value: unknown): value is SelectorShowingPrototype {
+    return isObject(value) && "showSelector" in value && typeof value.showSelector === "function";
+}
+
+function showThroughPi(component: Component): void {
+    const prototype: unknown = InteractiveMode.prototype;
+    if (!canShowSelectors(prototype)) assert.fail("showSelector not found");
+
+    const host: SelectorHostFixture = {
+        disposeActiveSelector: noop,
+        editorContainer: { clear: noop, addChild: noop },
+        ui: { setFocus: noop, requestRender: noop },
+    };
+    prototype.showSelector.call(host, () => ({ component, focus: component }));
+}
 
 function modelItems(count: number) {
     return range(count).map((index) => ({
@@ -311,12 +342,15 @@ const scenarios: readonly Scenario[] = [
                 assert.fail("scoped models selector not created");
             }
 
+            showThroughPi(created);
+
             return {
                 component: created,
                 labels: models.map((model) => model.id),
                 selectedIndex: () => selectedIndexOf(created),
                 confirmed: () => toggled,
-                prototypes: () => [prototypeOfInstance(created)],
+                prototypes: () => [InteractiveMode.prototype, prototypeOfInstance(created)],
+                show: () => showThroughPi(created),
                 dispose: noop,
             };
         },
@@ -422,7 +456,7 @@ beforeAll(() => {
 for (const scenario of scenarios) {
     describe(scenario.name, () => {
         test("hover highlights a row without moving the selection", async () => {
-            const patch = await installPatch();
+            const patch = installPatch();
             const subject = await scenario.create(ITEM_COUNT);
             try {
                 const before = subject.component.render(WIDTH);
@@ -445,7 +479,7 @@ for (const scenario of scenarios) {
         });
 
         test("wheel moves the selection by one row and clamps at both ends", async () => {
-            const patch = await installPatch();
+            const patch = installPatch();
             const subject = await scenario.create(ITEM_COUNT);
             try {
                 assert.equal(wheel(subject, 1)?.render, true);
@@ -464,7 +498,7 @@ for (const scenario of scenarios) {
         });
 
         test("press keeps the selection and click selects and confirms the row", async () => {
-            const patch = await installPatch();
+            const patch = installPatch();
             const subject = await scenario.create(ITEM_COUNT);
             try {
                 const row = rowOf(subject.component, subject.labels[4] ?? "");
@@ -480,7 +514,7 @@ for (const scenario of scenarios) {
         });
 
         test("rows map correctly after the list scrolls", async () => {
-            const patch = await installPatch();
+            const patch = installPatch();
             const subject = await scenario.create(ITEM_COUNT);
             try {
                 for (let step = 0; step < 20; step += 1) wheel(subject, 1);
@@ -504,7 +538,7 @@ for (const scenario of scenarios) {
         });
 
         test("mouse input is ignored while disabled and resumes when enabled", async () => {
-            const patch = await installPatch(false);
+            const patch = installPatch(false);
             const subject = await scenario.create(ITEM_COUNT);
             try {
                 const before = subject.component.render(WIDTH);
@@ -516,7 +550,7 @@ for (const scenario of scenarios) {
                 click(subject.component, row);
                 assert.equal(subject.selectedIndex(), 0);
                 assert.deepEqual(subject.confirmed(), []);
-                patch.update({ interactiveMenuMouse: true });
+                patch.update({ interactiveMenus: true });
                 send(subject.component, "move", row);
                 assert.notDeepEqual(subject.component.render(WIDTH), before);
             } finally {
@@ -528,8 +562,9 @@ for (const scenario of scenarios) {
         test("dispose restores every patched prototype", async () => {
             const subject = await scenario.create(ITEM_COUNT);
             const before = subject.prototypes().map(ownDescriptors);
-            const patch = await installPatch();
+            const patch = installPatch();
             try {
+                subject.show?.();
                 subject.component.render(WIDTH);
                 assert.notDeepEqual(subject.prototypes().map(ownDescriptors), before);
                 patch.dispose();
@@ -547,7 +582,7 @@ describe("session list", () => {
     if (scenario === undefined) throw new Error("missing session scenario");
 
     test("the search input row stays clickable and never confirms a session", async () => {
-        const patch = await installPatch();
+        const patch = installPatch();
         const subject = await scenario.create(ITEM_COUNT);
         try {
             const searchRow = rowOf(subject.component, subject.labels[0] ?? "") - 2;
@@ -564,7 +599,7 @@ describe("session list", () => {
     });
 
     test("clicks do not confirm a session while a delete confirmation is open", async () => {
-        const patch = await installPatch();
+        const patch = installPatch();
         const subject = await scenario.create(ITEM_COUNT);
         try {
             subject.component.render(WIDTH);
@@ -607,7 +642,7 @@ describe("tree list", () => {
             },
         });
 
-        const patch = await installPatch();
+        const patch = installPatch();
         const subject = await scenario.create(ITEM_COUNT);
         try {
             const before = subject.component.render(WIDTH);
@@ -625,43 +660,85 @@ describe("tree list", () => {
                 Reflect.defineProperty(listPrototype, "render", descriptor);
         }
     });
+
+    test("keeps hover and clicks to the left of a preview pane", async () => {
+        const previewLeftWidthKey = Symbol.for("zigai.pi.tree-timestamps.preview-left-width");
+        const leftWidth = 40;
+        const probe = await scenario.create(ITEM_COUNT);
+        const listPrototype = probe.prototypes().at(1);
+        if (listPrototype === undefined) assert.fail("missing tree list prototype");
+
+        const descriptor = Object.getOwnPropertyDescriptor(listPrototype, "render");
+        const original: unknown = descriptor?.value;
+        if (!isRenderFunction(original)) assert.fail("tree list render is not a function");
+
+        Reflect.defineProperty(listPrototype, "render", {
+            configurable: true,
+            writable: true,
+            value(this: Component): string[] {
+                Reflect.set(this, previewLeftWidthKey, leftWidth);
+
+                return original
+                    .call(this, leftWidth)
+                    .map((line) => `${truncateToWidth(line, leftWidth, "", true)} │ preview`);
+            },
+        });
+
+        const patch = installPatch();
+        const subject = await scenario.create(ITEM_COUNT);
+        try {
+            const before = subject.component.render(WIDTH);
+            const row = rowOf(subject.component, subject.labels[5] ?? "");
+
+            send(subject.component, "move", row);
+            const hovered = subject.component.render(WIDTH)[row] ?? "";
+            const untinted = hovered.slice(hovered.lastIndexOf("\u001b[49m"));
+            assert.notEqual(hovered, before[row]);
+            assert.equal(stripTerminalSequences(untinted), " │ preview");
+            send(subject.component, "move", row, { x: leftWidth });
+            assert.deepEqual(subject.component.render(WIDTH), before);
+            send(subject.component, "press", row, { x: leftWidth + 5 });
+            send(subject.component, "click", row, { x: leftWidth + 5 });
+            assert.deepEqual(subject.confirmed(), []);
+        } finally {
+            patch.dispose();
+
+            if (descriptor !== undefined) {
+                Reflect.defineProperty(listPrototype, "render", descriptor);
+            }
+        }
+    });
 });
 
 describe("model selector", () => {
-    test("rows map correctly when the compact layout and pinned models are active", async () => {
-        const hint = installModelSelectorHintPatch({
-            compactModelSelector: true,
-            hideModelProviderHint: true,
-        });
-        const pins = installModelSelectorPinsPatch(
-            { pinnedModels: ["prov/model-07"], highlightSelectedModelProvider: false },
-            () => ({ fg: (_color, text) => text }),
-        );
-        const patch = await installPatch();
+    test("rows map correctly when another extension adds rows above the list", async () => {
+        const patch = installPatch();
         const subject = createModelSubject(ITEM_COUNT);
         try {
-            const before = subject.component.render(WIDTH);
-            const row = rowOf(subject.component, "model-02");
-            send(subject.component, "move", row);
-            const after = subject.component.render(WIDTH);
+            const selector = subject.component;
+            if (!(selector instanceof ModelSelectorComponent)) assert.fail("not a model selector");
+
+            selector.children.unshift(new Text("extra heading", 0, 0));
+            const before = selector.render(WIDTH);
+            const row = rowOf(selector, "model-02");
+            send(selector, "move", row);
+            const after = selector.render(WIDTH);
             assert.notEqual(after[row], before[row]);
             assert.deepEqual(
                 after.filter((_line, index) => index !== row),
                 before.filter((_line, index) => index !== row),
             );
 
-            click(subject.component, row);
+            click(selector, row);
             assert.deepEqual(subject.confirmed(), ["model-02"]);
         } finally {
             subject.dispose();
             patch.dispose();
-            pins.dispose();
-            hint.dispose();
         }
     });
 
     test("clicking the search input is not treated as a list click", async () => {
-        const patch = await installPatch();
+        const patch = installPatch();
         const subject = createModelSubject(ITEM_COUNT);
         try {
             const searchRow = rowOf(subject.component, "model-00") - 2;

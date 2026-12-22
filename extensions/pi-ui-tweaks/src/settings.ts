@@ -42,14 +42,12 @@ const UiTweaksConfigSchema = Type.Object(
         compactStartup: Type.Optional(Type.Boolean()),
         dimInputBorder: Type.Optional(Type.Boolean()),
         enabled: Type.Optional(Type.Boolean()),
-        fullscreenMultiplexerAllMotionMouse: Type.Optional(Type.Boolean()),
         hideAutocompleteScrollInfo: Type.Optional(Type.Boolean()),
         hideIdenticalSkillWarnings: Type.Optional(Type.Boolean()),
         hideModelChangeStatus: Type.Optional(Type.Boolean()),
         hideModelProviderHint: Type.Optional(Type.Boolean()),
         hideSlashCommandSourceTags: Type.Optional(Type.Boolean()),
         highlightSelectedModelProvider: Type.Optional(Type.Boolean()),
-        interactiveMenuMouse: Type.Optional(Type.Boolean()),
         offPeakRules: Type.Optional(Type.Array(PeakRuleSchema)),
         deepseekHolidayCalendar: Type.Optional(Type.Array(PeakHolidaySchema)),
         pinnedModels: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
@@ -78,14 +76,12 @@ const DEFAULT_UI_TWEAKS_CONFIG: UiTweaksConfig = {
     compactModelSelector: true,
     compactStartup: false,
     dimInputBorder: true,
-    fullscreenMultiplexerAllMotionMouse: true,
     hideAutocompleteScrollInfo: true,
     hideIdenticalSkillWarnings: true,
     hideModelChangeStatus: true,
     hideModelProviderHint: true,
     hideSlashCommandSourceTags: true,
     highlightSelectedModelProvider: true,
-    interactiveMenuMouse: true,
     pinnedModels: [],
     offPeakRules: [],
     deepseekHolidayCalendar: [],
@@ -158,14 +154,12 @@ function buildUiTweaksConfig(settings: UiTweaksSettings): UiTweaksConfig {
             compactModelSelector: false,
             compactStartup: false,
             dimInputBorder: false,
-            fullscreenMultiplexerAllMotionMouse: false,
             hideAutocompleteScrollInfo: false,
             hideIdenticalSkillWarnings: false,
             hideModelChangeStatus: false,
             hideModelProviderHint: false,
             hideSlashCommandSourceTags: false,
             highlightSelectedModelProvider: false,
-            interactiveMenuMouse: false,
             pinnedModels: [],
             offPeakRules: [],
             deepseekHolidayCalendar: [],
@@ -198,9 +192,6 @@ function buildUiTweaksConfig(settings: UiTweaksSettings): UiTweaksConfig {
             settings.compactModelSelector ?? DEFAULT_UI_TWEAKS_CONFIG.compactModelSelector,
         compactStartup: settings.compactStartup ?? DEFAULT_UI_TWEAKS_CONFIG.compactStartup,
         dimInputBorder: settings.dimInputBorder ?? DEFAULT_UI_TWEAKS_CONFIG.dimInputBorder,
-        fullscreenMultiplexerAllMotionMouse:
-            settings.fullscreenMultiplexerAllMotionMouse ??
-            DEFAULT_UI_TWEAKS_CONFIG.fullscreenMultiplexerAllMotionMouse,
         hideAutocompleteScrollInfo:
             settings.hideAutocompleteScrollInfo ??
             DEFAULT_UI_TWEAKS_CONFIG.hideAutocompleteScrollInfo,
@@ -217,8 +208,6 @@ function buildUiTweaksConfig(settings: UiTweaksSettings): UiTweaksConfig {
         highlightSelectedModelProvider:
             settings.highlightSelectedModelProvider ??
             DEFAULT_UI_TWEAKS_CONFIG.highlightSelectedModelProvider,
-        interactiveMenuMouse:
-            settings.interactiveMenuMouse ?? DEFAULT_UI_TWEAKS_CONFIG.interactiveMenuMouse,
         offPeakRules: settings.offPeakRules ?? DEFAULT_UI_TWEAKS_CONFIG.offPeakRules,
         deepseekHolidayCalendar:
             settings.deepseekHolidayCalendar ?? DEFAULT_UI_TWEAKS_CONFIG.deepseekHolidayCalendar,

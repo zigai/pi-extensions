@@ -17,14 +17,12 @@ import {
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 
-const SELECT_LIST_MOUSE_PATCH = Symbol.for("zigai.pi-ui-tweaks.interactive-menu-select-list-mouse");
-const SETTINGS_LIST_MOUSE_PATCH = Symbol.for(
-    "zigai.pi-ui-tweaks.interactive-menu-settings-list-mouse",
-);
+const SELECT_LIST_MOUSE_PATCH = Symbol.for("zigai.pi-mouse.interactive-menu-select-list-mouse");
+const SETTINGS_LIST_MOUSE_PATCH = Symbol.for("zigai.pi-mouse.interactive-menu-settings-list-mouse");
 const SETTINGS_SEARCH_ROW_OFFSET = 2;
 
 export type InteractiveMenuListsConfig = {
-    readonly interactiveMenuMouse: boolean;
+    readonly interactiveMenus: boolean;
 };
 
 export type InteractiveMenuListsDeps = {
@@ -215,7 +213,7 @@ function installListPatch<TInstance extends object>(
     input: ListPatchInput<TInstance>,
 ): InteractiveListMouseHandle | undefined {
     if (input.prototype === null) {
-        warnPiInternalPatchUnavailable("pi-ui-tweaks", input.feature);
+        warnPiInternalPatchUnavailable("pi-mouse", input.feature);
         return undefined;
     }
 
@@ -232,7 +230,7 @@ export function installInteractiveMenuListsPatch(
     config: InteractiveMenuListsConfig,
     deps: InteractiveMenuListsDeps,
 ): InteractiveMenuListsHandle {
-    let enabled = config.interactiveMenuMouse;
+    let enabled = config.interactiveMenus;
     let disposed = false;
     const isEnabled = (): boolean => enabled;
     let selectListPrototype = deps.selectListPrototype;
@@ -266,7 +264,7 @@ export function installInteractiveMenuListsPatch(
 
     return {
         update(next): void {
-            if (!disposed) enabled = next.interactiveMenuMouse;
+            if (!disposed) enabled = next.interactiveMenus;
         },
 
         dispose(): void {

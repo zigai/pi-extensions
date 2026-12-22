@@ -51,11 +51,6 @@
       "default": true,
       "description": "Dim the input editor's horizontal border lines."
     },
-    "fullscreenMultiplexerAllMotionMouse": {
-      "type": "boolean",
-      "default": true,
-      "description": "Enable fullscreen all-motion mouse tracking (?1003h) inside tmux, Zellij, and GNU Screen."
-    },
     "hideAutocompleteScrollInfo": {
       "type": "boolean",
       "default": true,
@@ -85,11 +80,6 @@
       "type": "boolean",
       "default": true,
       "description": "Highlight the selected model provider."
-    },
-    "interactiveMenuMouse": {
-      "type": "boolean",
-      "default": true,
-      "description": "Enable hover highlights, mouse-wheel scrolling, and click selection in Pi's built-in menus (/model, /resume, /tree, slash commands, and settings)."
     },
     "offPeakRules": {
       "type": "array",

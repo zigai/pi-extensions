@@ -7,10 +7,8 @@ import {
     warnPiInternalPatchUnavailable,
 } from "@zigai/pi-extension-internals";
 
-const MULTIPLEXER_ALL_MOTION_MOUSE_PATCH = Symbol.for(
-    "zigai.pi-ui-tweaks.multiplexer-all-motion-mouse-patched",
-);
-const WIDGET_KEY = "pi-ui-tweaks-multiplexer-all-motion-mouse";
+const MULTIPLEXER_ALL_MOTION_MOUSE_PATCH = Symbol.for("pi-mouse.multiplexerAllMotionMouse.v1");
+const WIDGET_KEY = "pi-mouse-multiplexer-all-motion-mouse";
 
 export const ENABLE_BUTTON_MOTION_MOUSE = "\u001b[?1000h\u001b[?1002h\u001b[?1004h\u001b[?1006h";
 export const ENABLE_ALL_MOTION_MOUSE =
@@ -48,7 +46,7 @@ export type MultiplexerAllMotionMouseContext = {
 };
 
 export type MultiplexerAllMotionMouseConfig = {
-    readonly fullscreenMultiplexerAllMotionMouse: boolean;
+    readonly multiplexerAllMotionMouse: boolean;
 };
 
 export type MultiplexerAllMotionMouseHandle = {
@@ -110,7 +108,7 @@ export function installMultiplexerAllMotionMousePatch(
     env: NodeJS.ProcessEnv = process.env,
 ): MultiplexerAllMotionMouseHandle {
     if (target === null) {
-        warnPiInternalPatchUnavailable("pi-ui-tweaks", "multiplexer all-motion mouse");
+        warnPiInternalPatchUnavailable("pi-mouse", "multiplexer all-motion mouse");
 
         return { update(): void {}, dispose(): void {} };
     }
@@ -136,7 +134,7 @@ export function installMultiplexerAllMotionMousePatch(
         (predecessor, current) =>
             function beforeTerminalStartWithAllMotionMouse(this: PatchableAltScreen): void {
                 const terminal = this.terminal;
-                if (!current().fullscreenMultiplexerAllMotionMouse || terminal === undefined) {
+                if (!current().multiplexerAllMotionMouse || terminal === undefined) {
                     predecessor.call(this);
                     return;
                 }
@@ -193,14 +191,14 @@ export function installMultiplexerAllMotionMousePatch(
         }
     };
 
-    syncLiveTerminal(config.fullscreenMultiplexerAllMotionMouse);
+    syncLiveTerminal(config.multiplexerAllMotionMouse);
 
     return {
         update(nextConfig: MultiplexerAllMotionMouseConfig): void {
             if (disposed) return;
 
             prototypePatch.update(nextConfig);
-            syncLiveTerminal(nextConfig.fullscreenMultiplexerAllMotionMouse);
+            syncLiveTerminal(nextConfig.multiplexerAllMotionMouse);
         },
         dispose(): void {
             if (disposed) return;

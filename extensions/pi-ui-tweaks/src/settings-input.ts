@@ -66,14 +66,12 @@ export type UiTweaksConfig = {
     readonly compactModelSelector: boolean;
     readonly compactStartup: boolean;
     readonly dimInputBorder: boolean;
-    readonly fullscreenMultiplexerAllMotionMouse: boolean;
     readonly hideAutocompleteScrollInfo: boolean;
     readonly hideIdenticalSkillWarnings: boolean;
     readonly hideModelChangeStatus: boolean;
     readonly hideModelProviderHint: boolean;
     readonly hideSlashCommandSourceTags: boolean;
     readonly highlightSelectedModelProvider: boolean;
-    readonly interactiveMenuMouse: boolean;
     readonly pinnedModels: readonly string[];
     readonly offPeakRules: readonly PeakRule[];
     readonly deepseekHolidayCalendar: readonly PeakHoliday[];
@@ -112,14 +110,12 @@ export type UiTweaksSettings = {
     compactStartup?: boolean;
     dimInputBorder?: boolean;
     enabled?: boolean;
-    fullscreenMultiplexerAllMotionMouse?: boolean;
     hideAutocompleteScrollInfo?: boolean;
     hideIdenticalSkillWarnings?: boolean;
     hideModelChangeStatus?: boolean;
     hideModelProviderHint?: boolean;
     hideSlashCommandSourceTags?: boolean;
     highlightSelectedModelProvider?: boolean;
-    interactiveMenuMouse?: boolean;
     pinnedModels?: string[];
     offPeakRules?: PeakRule[];
     deepseekHolidayCalendar?: PeakHoliday[];
@@ -184,11 +180,6 @@ export const extensionSettingsInput = {
                 default: true,
                 description: "Dim the input editor's horizontal border lines.",
             }),
-            fullscreenMultiplexerAllMotionMouse: Type.Boolean({
-                default: true,
-                description:
-                    "Enable fullscreen all-motion mouse tracking (?1003h) inside tmux, Zellij, and GNU Screen.",
-            }),
             hideAutocompleteScrollInfo: Type.Boolean({
                 default: true,
                 description: "Hide autocomplete scroll-position text.",
@@ -213,11 +204,6 @@ export const extensionSettingsInput = {
             highlightSelectedModelProvider: Type.Boolean({
                 default: true,
                 description: "Highlight the selected model provider.",
-            }),
-            interactiveMenuMouse: Type.Boolean({
-                default: true,
-                description:
-                    "Enable hover highlights, mouse-wheel scrolling, and click selection in Pi's built-in menus (/model, /resume, /tree, slash commands, and settings).",
             }),
             offPeakRules: Type.Array(PeakRuleSchema, {
                 default: [],
