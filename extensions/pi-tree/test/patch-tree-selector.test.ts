@@ -14,8 +14,9 @@ import { test } from "vitest";
 
 import treeTimestampsExtension from "../src/index.ts";
 import { PATCH_KEY, patchTreeSelector } from "../src/patch-tree-selector.ts";
+import { calculatePreviewLayout } from "../src/preview.ts";
 import type { FlatTreeNode, TreeNode } from "../src/tree-node.ts";
-import type { TreeListInstance } from "../src/tree-state.ts";
+import { TREE_PREVIEW_LEFT_WIDTH_KEY, type TreeListInstance } from "../src/tree-state.ts";
 
 const FILTER_ALL_KEY = "\x01";
 
@@ -478,6 +479,11 @@ test("tree selector patch composes input, status, timestamps, preview, and narro
         assert.deepEqual(tree.handledInputs, [FILTER_ALL_KEY]);
         assert.equal(tree.getStatusLabels(), "  Filter: Default | Time: Relative | Preview: On");
         assert.match(tree.render(100).join("\n"), /entry.* │ Selected response preview/);
+        const previewState: TreeListInstance = tree;
+        assert.equal(
+            previewState[TREE_PREVIEW_LEFT_WIDTH_KEY],
+            calculatePreviewLayout(100)?.leftWidth,
+        );
         activeTheme = {
             ...fakeTheme(),
             fg(_role: string, text: string): string {
@@ -487,6 +493,8 @@ test("tree selector patch composes input, status, timestamps, preview, and narro
         assert.match(tree.render(100).join("\n"), /new:Selected response preview/);
         assert.match(tree.getEntryDisplayText(node, false), /new:.* ago entry$/);
         assert.deepEqual(tree.render(40), ["native:40"]);
+        assert.equal(previewState[TREE_PREVIEW_LEFT_WIDTH_KEY], undefined);
+        tree.render(100);
 
         setKeybindings(
             new KeybindingsManager({
@@ -504,6 +512,7 @@ test("tree selector patch composes input, status, timestamps, preview, and narro
         assert.deepEqual(persistedPreviewValues, [false]);
         assert.match(tree.getStatusLabels(), /Preview: Off/);
         assert.deepEqual(tree.render(100), ["native:100"]);
+        assert.equal(previewState[TREE_PREVIEW_LEFT_WIDTH_KEY], undefined);
         tree.handleInput("x");
         assert.deepEqual(tree.handledInputs, [FILTER_ALL_KEY, "x"]);
     } finally {

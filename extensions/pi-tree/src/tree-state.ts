@@ -9,6 +9,9 @@ import type { TreeTimestampMode } from "./timestamps.ts";
 
 export const TREE_TIMESTAMP_MODE_KEY = Symbol.for("zigai.pi.tree-timestamps.mode");
 export const TREE_PREVIEW_ENABLED_KEY = Symbol.for("zigai.pi.tree-timestamps.preview-enabled");
+export const TREE_PREVIEW_LEFT_WIDTH_KEY = Symbol.for(
+    "zigai.pi.tree-timestamps.preview-left-width",
+);
 
 export type TreeListInstance = {
     activePathIds?: Set<string>;
@@ -20,6 +23,7 @@ export type TreeListInstance = {
     showLabelTimestamps?: boolean;
     [TREE_TIMESTAMP_MODE_KEY]?: TreeTimestampMode;
     [TREE_PREVIEW_ENABLED_KEY]?: boolean;
+    [TREE_PREVIEW_LEFT_WIDTH_KEY]?: number;
     formatLabelTimestamp?: (timestamp: string) => string;
     getStatusLabels?: () => string;
     handleInput?: (keyData: string) => void;

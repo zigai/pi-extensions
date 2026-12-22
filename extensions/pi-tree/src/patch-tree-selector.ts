@@ -17,6 +17,7 @@ import {
     setTreePreviewEnabled,
     setTreeTimestampMode,
     TREE_PREVIEW_ENABLED_KEY,
+    TREE_PREVIEW_LEFT_WIDTH_KEY,
     TREE_TIMESTAMP_MODE_KEY,
     type TreeListInstance,
 } from "./tree-state.ts";
@@ -411,7 +412,9 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
             width: number,
         ): string[] {
             const layout = calculatePreviewLayout(width);
+
             applyConfiguredMaxVisibleLinesFromState(this, patchState);
+            this[TREE_PREVIEW_LEFT_WIDTH_KEY] = undefined;
 
             if (!getTreePreviewEnabledFromState(this, patchState) || layout === null) {
                 return originalRender.call(this, width);
@@ -426,6 +429,8 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
             if (!isTreeTheme(candidateTheme)) return originalRender.call(this, width);
 
             const theme = candidateTheme;
+            this[TREE_PREVIEW_LEFT_WIDTH_KEY] = layout.leftWidth;
+
             const selectedIndex = this.selectedIndex ?? 0;
             const maxVisibleLines = this.maxVisibleLines ?? filteredNodes.length;
             const startIndex = Math.max(
