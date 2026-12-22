@@ -106,13 +106,32 @@ describe("formatter output store", () => {
         "runs again when the formatter executable is replaced",
         async () => {
             const setup = fixture();
-            await formatterFor(setup)(input);
+            const wrapper = join(setup.root, "upper");
+            writeFileSync(
+                wrapper,
+                `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(setup.program)} "$@"\n`,
+                { mode: 0o755 },
+            );
+            const runWrapper = () => {
+                const formatter = createCommandScriptFormatter(
+                    parseScriptFormatterCommandsValue({
+                        python: { kind: "command", command: [wrapper] },
+                    }),
+                    () => {},
+                    createFormatterOutputStore(setup.store, () => {}),
+                );
+                if (formatter === undefined) throw new Error("Expected a formatter");
+
+                return formatter(input);
+            };
+
+            await runWrapper();
             await storedEntries(setup, 1);
 
             const later = new Date(Date.now() + 60_000);
-            utimesSync(setup.program, later, later);
+            utimesSync(wrapper, later, later);
 
-            await formatterFor(setup)(input);
+            await runWrapper();
             expect(setup.runs()).toBe(2);
         },
     );
