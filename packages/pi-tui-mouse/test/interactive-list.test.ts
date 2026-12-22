@@ -216,6 +216,33 @@ describe("applyRowHoverBackground", () => {
         assert.ok(result.startsWith(`${ESC}[48;5;99mrow`));
         assert.equal(visibleWidth(result), 5);
     });
+
+    test("tints only the columns before maxWidth and restores the style beyond them", () => {
+        const line = `${ESC}[32mleft${ESC}[2m|right`;
+        const result = applyRowHoverBackground(line, 10, undefined, 4);
+
+        assert.equal(
+            result,
+            `${HOVER_BG}${ESC}[32mleft${BG_RESET}${ESC}[0m${ESC}[32m${ESC}[2m|right`,
+        );
+    });
+
+    test("pads a line shorter than maxWidth only up to maxWidth", () => {
+        const result = applyRowHoverBackground("ab", 10, undefined, 4);
+        assert.equal(result, `${HOVER_BG}ab  ${BG_RESET}`);
+    });
+
+    test("leaves a wide character that straddles maxWidth in place and untinted", () => {
+        const result = applyRowHoverBackground("ab世cd", 10, undefined, 3);
+        assert.equal(result, `${HOVER_BG}ab${BG_RESET}${ESC}[0m世cd`);
+    });
+
+    test("does not count hyperlink sequences toward maxWidth", () => {
+        const open = `${ESC}]8;;https://example.com${ESC}\\`;
+        const close = `${ESC}]8;;\u0007`;
+        const result = applyRowHoverBackground(`${open}link${close} rest`, 20, undefined, 4);
+        assert.equal(result, `${HOVER_BG}${open}link${BG_RESET}${ESC}[0m${close} rest`);
+    });
 });
 
 describe("installInteractiveListMouse hover rendering", () => {
@@ -513,6 +540,32 @@ describe("installInteractiveListMouse full mode", () => {
         hoverRow(list, ROW_OFFSET + 2);
         list.handleMouse(makeMouseEvent({ type: "click", button: "left", y: ROW_OFFSET + 2 }));
         assert.equal(list.render(40), list.lines);
+    });
+
+    test("columns past a row's maxWidth neither hover nor click it, but still scroll", () => {
+        const prototype = createPrototype();
+        const adapter = createAdapter();
+        installList(prototype, {
+            adapter: {
+                ...adapter,
+                getVisibleRowSpans: (list) =>
+                    adapter.getVisibleRowSpans(list).map((span) => ({ ...span, maxWidth: 10 })),
+            },
+        });
+        const list = new FakeList();
+        Object.setPrototypeOf(list, prototype);
+        const outside = { x: 10, y: ROW_OFFSET + 2 };
+
+        list.handleMouse(makeMouseEvent({ type: "move", x: 9, y: ROW_OFFSET + 2 }));
+        assert.notEqual(list.render(40), list.lines);
+        list.handleMouse(makeMouseEvent({ type: "move", ...outside }));
+        assert.equal(list.render(40), list.lines);
+        list.handleMouse(makeMouseEvent({ type: "press", button: "left", ...outside }));
+        list.handleMouse(makeMouseEvent({ type: "click", button: "left", ...outside }));
+        assert.equal(list.selected, 0);
+        assert.deepEqual(list.confirmed, []);
+        list.handleMouse(makeMouseEvent({ type: "wheel", wheelDelta: 1, ...outside }));
+        assert.equal(list.selected, 1);
     });
 
     test("inactive instances delegate every event", () => {

@@ -13,6 +13,7 @@ export type InteractiveListRowSpan = {
     readonly itemIndex: number;
     readonly startRow: number;
     readonly height: number;
+    readonly maxWidth?: number;
 };
 
 export type InteractiveListAdapter<TInstance extends object> = {
@@ -73,12 +74,16 @@ function isPatchRecord<TInstance extends object>(value: unknown): value is Patch
     );
 }
 
-function findSpanAtRow(
+function findSpanAt(
     spans: readonly InteractiveListRowSpan[],
+    column: number,
     row: number,
 ): InteractiveListRowSpan | undefined {
     for (const span of spans) {
-        if (row >= span.startRow && row < span.startRow + span.height) return span;
+        if (row < span.startRow || row >= span.startRow + span.height) continue;
+        if (span.maxWidth !== undefined && column >= span.maxWidth) continue;
+
+        return span;
     }
 
     return undefined;
@@ -88,7 +93,7 @@ function buildHitZones(spans: readonly InteractiveListRowSpan[], event: TuiMouse
     return spans.map((span) => ({
         x: 0,
         y: span.startRow,
-        width: event.width,
+        width: span.maxWidth ?? event.width,
         height: span.height,
         id: String(span.itemIndex),
     }));
@@ -256,7 +261,7 @@ export function installInteractiveListMouse<TInstance extends object>(
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined => {
         const state = getState(instance);
-        const span = findSpanAtRow(policy.adapter.getVisibleRowSpans(instance), event.y);
+        const span = findSpanAt(policy.adapter.getVisibleRowSpans(instance), event.x, event.y);
         if (span === undefined) {
             state.pressedItemIndex = undefined;
             return delegate(instance, event);
@@ -275,7 +280,7 @@ export function installInteractiveListMouse<TInstance extends object>(
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined => {
         const state = getState(instance);
-        const span = findSpanAtRow(policy.adapter.getVisibleRowSpans(instance), event.y);
+        const span = findSpanAt(policy.adapter.getVisibleRowSpans(instance), event.x, event.y);
         const targetIndex = state.pressedItemIndex ?? span?.itemIndex;
 
         state.pressedItemIndex = undefined;
@@ -319,7 +324,12 @@ export function installInteractiveListMouse<TInstance extends object>(
             const end = Math.min(span.startRow + span.height, lines.length);
             for (let row = Math.max(span.startRow, 0); row < end; row += 1) {
                 output ??= [...lines];
-                output[row] = applyRowHoverBackground(lines[row] ?? "", width, theme);
+                output[row] = applyRowHoverBackground(
+                    lines[row] ?? "",
+                    width,
+                    theme,
+                    span.maxWidth,
+                );
             }
         }
 
