@@ -1,6 +1,6 @@
 import {
     RenderedLineCache,
-    clearCompletedLineCache,
+    RenderedLineCacheGroup,
     completedLineCacheStats,
 } from "../../rendering/rendered-line-cache.ts";
 import { glowupRenderingAdapter } from "../../tools/protocol/renderer.ts";
@@ -115,6 +115,7 @@ type RenderInvalidation = {
 };
 
 type CompletedRenderSlots = {
+    generation: number;
     call?: CompletedRender;
     result?: CompletedRender;
     readonly invalidations: Partial<Record<RenderSlot, RenderInvalidation>>;
@@ -304,9 +305,9 @@ function sameRenderSignature(previous: readonly unknown[], current: readonly unk
 const completedComponentBases = new WeakMap<Component, Component>();
 const completedComponentCaches = new WeakMap<Component, RenderedLineCache>();
 
-function wrapWithLineCache(component: Component): Component {
+function wrapWithLineCache(component: Component, group?: RenderedLineCacheGroup): Component {
     const base = completedComponentBases.get(component) ?? component;
-    const cache = new RenderedLineCache();
+    const cache = new RenderedLineCache(group);
     const wrapper: Component = {
         render(width) {
             const cached = cache.get(width);
@@ -339,6 +340,13 @@ function releaseCompletedRender(render: CompletedRender | undefined): void {
 
 class CompletedRenderStore {
     private readonly slotsByInstance = new WeakMap<ToolExecutionInstance, CompletedRenderSlots>();
+    private readonly lineCacheGroup = new RenderedLineCacheGroup();
+    private generation = 0;
+
+    reset(): void {
+        this.generation += 1;
+        this.lineCacheGroup.clear();
+    }
 
     clearInstance(instance: ToolExecutionInstance): void {
         const slots = this.slotsByInstance.get(instance);
@@ -368,7 +376,16 @@ class CompletedRenderStore {
         readonly render: (invalidate: () => void, useFallback: () => void) => Component;
     }): Component {
         const definition = options.instance.toolDefinition;
-        const cached = this.slotsByInstance.get(options.instance)?.[options.slot];
+        const existingSlots = this.slotsByInstance.get(options.instance);
+        let cached: CompletedRender | undefined;
+        if (existingSlots?.generation === this.generation) {
+            cached = existingSlots[options.slot];
+        } else if (existingSlots !== undefined) {
+            this.clearInstance(options.instance);
+            delete existingSlots.invalidations.call;
+            delete existingSlots.invalidations.result;
+            existingSlots.generation = this.generation;
+        }
 
         // Fallback availability can change without new arguments or results. Only delegated
         // output depends on that callback; Glowup-owned output ignores unused native changes.
@@ -401,11 +418,11 @@ class CompletedRenderStore {
 
         let component = rendered;
         if (options.cacheLines === true) {
-            component = wrapWithLineCache(rendered);
+            component = wrapWithLineCache(rendered, this.lineCacheGroup);
         }
 
         const slots = this.slotsByInstance.get(options.instance);
-        if (slots !== undefined) {
+        if (slots !== undefined && slots.generation === this.generation) {
             slots[options.slot] = { component, signature: options.signature, definition, fallback };
         }
 
@@ -419,8 +436,13 @@ class CompletedRenderStore {
     ): RenderInvalidation {
         let slots = this.slotsByInstance.get(instance);
         if (slots === undefined) {
-            slots = { invalidations: {} };
+            slots = { generation: this.generation, invalidations: {} };
             this.slotsByInstance.set(instance, slots);
+        } else if (slots.generation !== this.generation) {
+            this.clearInstance(instance);
+            delete slots.invalidations.call;
+            delete slots.invalidations.result;
+            slots.generation = this.generation;
         }
 
         const previous = slots.invalidations[slot];
@@ -430,15 +452,21 @@ class CompletedRenderStore {
         }
 
         const row = new WeakRef(instance);
+        const generation = this.generation;
         const invalidation: RenderInvalidation = {
             rendered: undefined,
             refresh,
             invalidate: () => {
+                if (this.generation !== generation) return;
+
                 const current = row.deref();
                 if (current === undefined) return;
 
-                const owner = this.slotsByInstance.get(current)?.invalidations[slot];
-                if (owner === undefined) return;
+                const currentSlots = this.slotsByInstance.get(current);
+                if (currentSlots === undefined || currentSlots.generation !== generation) return;
+
+                const owner = currentSlots.invalidations[slot];
+                if (owner !== invalidation) return;
 
                 this.clearInstance(current);
                 owner.rendered?.invalidate();
@@ -689,8 +717,7 @@ export function configureBuiltInToolRendererPatch(
     if (existingState !== undefined) {
         existingState.enabled = true;
         existingState.renderingOptions = options;
-        clearCompletedLineCache();
-        existingState.completedRenders = new CompletedRenderStore();
+        existingState.completedRenders.reset();
         return;
     }
 
@@ -984,7 +1011,7 @@ function restoreBuiltInRendererPatch(
     state: BuiltInRendererPatchState,
 ): void {
     state.enabled = false;
-    clearCompletedLineCache();
+    state.completedRenders.reset();
 
     if (
         prototype.getCallRenderer !== state.wrappers.getCallRenderer ||
@@ -1019,8 +1046,7 @@ export function configureThirdPartyToolRendererPatch(
     if (existingState !== undefined) {
         existingState.enabled = true;
         existingState.renderingOptions = options;
-        clearCompletedLineCache();
-        existingState.completedRenders = new CompletedRenderStore();
+        existingState.completedRenders.reset();
         existingState.rendererCache.clear();
         return;
     }
@@ -1118,7 +1144,7 @@ export function configureThirdPartyToolRendererPatch(
                 );
                 const toolName = instanceToolName(this);
                 if (renderer === undefined || toolName === undefined) {
-                    return undefined;
+                    return originalGetResultRenderer?.call(this);
                 }
 
                 const callback = (
@@ -1224,7 +1250,7 @@ function restoreThirdPartyRendererPatch(
     state: ThirdPartyRendererPatchState,
 ): void {
     state.enabled = false;
-    clearCompletedLineCache();
+    state.completedRenders.reset();
     state.rendererCache.clear();
 
     if (

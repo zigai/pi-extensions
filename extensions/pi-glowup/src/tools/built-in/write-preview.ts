@@ -585,8 +585,9 @@ class StreamingWritePreviewComponent implements Component {
     private sourceNewlineCount = 0;
     private renderedSourceLength = 0;
     private readonly sections: WriteSectionCache = { entry: undefined };
+    private input: StreamingWriteUpdate;
 
-    constructor(private input: StreamingWriteUpdate) {
+    constructor(input: StreamingWriteUpdate) {
         // The host may mutate an args object in place between updates. Snapshot
         // its primitive fields, sharing the current string rather than copying it.
         this.input = { ...input, args: { ...input.args } };

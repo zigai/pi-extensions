@@ -1056,7 +1056,6 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
 
         if (!lifecycle.isSameLifecycle(stopping)) return;
 
-        Reflect.set(pi, EXTENSION_LOADED_KEY, false);
         lifecycle.markStopped(owner, generation);
     }
 

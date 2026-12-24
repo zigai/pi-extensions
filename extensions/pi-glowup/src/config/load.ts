@@ -68,7 +68,10 @@ function mergeConfigInputs(base: JsonValue, override: JsonValue): JsonValue {
 
     const merged = { ...baseRecord };
     for (const [key, value] of Object.entries(overrideRecord)) {
-        merged[key] = mergeConfigInputs(merged[key] ?? null, value);
+        if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+        let previous: JsonValue = null;
+        if (Object.hasOwn(merged, key)) previous = merged[key] ?? null;
+        merged[key] = mergeConfigInputs(previous, value);
     }
 
     return merged;

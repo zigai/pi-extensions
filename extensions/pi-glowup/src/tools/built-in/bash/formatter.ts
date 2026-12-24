@@ -458,6 +458,7 @@ class FormatterResultCache {
         if (bytes > this.maxBytes) return;
 
         this.outputBytes -= this.outputs.get(key)?.bytes ?? 0;
+        this.outputs.delete(key);
         this.outputs.set(key, { output, bytes });
         this.outputBytes += bytes;
         while (this.outputs.size > this.maxEntries || this.outputBytes > this.maxBytes) {
@@ -568,18 +569,35 @@ export function createCommandScriptFormatter(
         const options: ScriptBlockFormatterOptions = {
             ...(targetWidth !== undefined && { targetWidth }),
         };
+        let transient = false;
         const probe = (async () => {
             const release = await formatterSlots.acquire(options);
-            if (release === undefined) return false;
+            if (release === undefined) {
+                transient = true;
+                return false;
+            }
 
             const run = await runProfile(command, language, "", options, release, undefined);
-            return run?.outcome === "formatted";
+            if (
+                run === undefined ||
+                run.outcome === "cancelled" ||
+                run.outcome === "timeout" ||
+                run.signal !== undefined
+            ) {
+                transient = true;
+                return false;
+            }
+
+            return run.outcome === "formatted";
         })();
 
         health.set(language, probe);
 
         const accepted = await probe;
-        if (health.get(language) === probe) health.set(language, accepted);
+        if (health.get(language) === probe) {
+            if (transient) health.delete(language);
+            else health.set(language, accepted);
+        }
 
         return accepted;
     };

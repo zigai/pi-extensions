@@ -1058,10 +1058,7 @@ export function createNativeBashFeature(
             if (!context.argsComplete && !context.isError) {
                 signalForLanguage = (language, renderState, preservePrevious) =>
                     livePreviews.signalFor(toolCallId, language, renderState, preservePrevious);
-
-                if (knownPrograms === undefined)
-                    signal = livePreviews.currentSignal(context.toolCallId);
-                else signal = livePreviews.signalFor(context.toolCallId, invocation.language);
+                signal = livePreviews.currentSignal(context.toolCallId);
             }
 
             return renderStreamingScriptCall(

@@ -209,10 +209,13 @@ function classifyComponent(component: Component): ChatComponentKind | undefined 
 }
 
 class AnswerSeparator implements Component {
-    constructor(
-        private readonly owner: AssistantRenderInstance,
-        private readonly isEnabled: () => boolean,
-    ) {}
+    private readonly owner: AssistantRenderInstance;
+    private readonly isEnabled: () => boolean;
+
+    constructor(owner: AssistantRenderInstance, isEnabled: () => boolean) {
+        this.owner = owner;
+        this.isEnabled = isEnabled;
+    }
 
     render(width: number): string[] {
         if (!this.isEnabled() || this.owner[ASSISTANT_SEPARATOR_RENDER_KEY] !== true) return [];

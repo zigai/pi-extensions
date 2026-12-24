@@ -159,11 +159,10 @@ type ProtocolMutationUpdate = {
 class ProtocolMutationComponent implements Component {
     private diffComponents = new Map<string, Component>();
     private rendered: Component;
+    private readonly toolCallId: string;
 
-    constructor(
-        private readonly toolCallId: string,
-        update: ProtocolMutationUpdate,
-    ) {
+    constructor(toolCallId: string, update: ProtocolMutationUpdate) {
+        this.toolCallId = toolCallId;
         this.rendered = this.build(update);
     }
 

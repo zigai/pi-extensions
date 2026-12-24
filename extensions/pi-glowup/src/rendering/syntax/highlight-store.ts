@@ -149,7 +149,14 @@ export function createSyntaxHighlightStore(
         const path = await fileFor(key);
         if (path === undefined) return;
 
-        prepared ??= mkdir(directory, { recursive: true }).then(prune);
+        if (prepared === undefined) {
+            const attempt = mkdir(directory, { recursive: true }).then(prune);
+            prepared = attempt;
+            attempt.catch(() => {
+                if (prepared === attempt) prepared = undefined;
+            });
+        }
+
         await prepared;
 
         // Another session may read the same entry; it sees either nothing or all of it.

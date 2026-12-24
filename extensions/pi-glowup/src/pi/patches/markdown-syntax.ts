@@ -10,14 +10,6 @@ import { normalizedCodeLines } from "../../text-boundaries.ts";
 
 const MARKDOWN_PATCH_KEY = Symbol.for("zigai.pi-glowup.syntax-markdown");
 const MARKDOWN_PATCH_STATE_KEY = Symbol.for("zigai.pi-glowup.syntax-markdown.state");
-let markdownSyntaxEnabled = false;
-let markdownRenderInjections = 0;
-let markdownThemePatchAttempts = 0;
-let markdownThemePatches = 0;
-let markdownThemePatchHits = 0;
-let markdownThemePatchFailures = 0;
-let markdownThinkingThemeSuppressions = 0;
-let markdownThinkingThemeSuppressionFailures = 0;
 
 type MarkdownInstance = {
     readonly theme?: MarkdownTheme;
@@ -48,6 +40,13 @@ type MarkdownLineCache = {
 
 type MarkdownPatchState = {
     enabled: boolean;
+    renderInjections: number;
+    themePatchAttempts: number;
+    themePatches: number;
+    themePatchHits: number;
+    themePatchFailures: number;
+    thinkingThemeSuppressions: number;
+    thinkingThemeSuppressionFailures: number;
     readonly lineCaches: WeakMap<MarkdownInstance, MarkdownLineCache> | undefined;
     readonly originalRender: MarkdownPrototype["render"];
     readonly wrapperRender: MarkdownRender;
@@ -98,11 +97,12 @@ const transformedSourceValidator = lazyCompile(Type.String());
 const markdownOwners = new WeakMap<MarkdownInstance, MarkdownOwner>();
 let activeMarkdownOwner: MarkdownOwner | undefined;
 let activeMarkdownInvalidation: (() => void) | undefined;
+let activeMarkdownState: MarkdownPatchState | undefined;
 
 function highlightMarkdownCode(code: string, language?: string): string[] {
     if (activeMarkdownOwner !== undefined) activeMarkdownOwner.highlighted = true;
 
-    if (!markdownSyntaxEnabled) return normalizedCodeLines(code);
+    if (activeMarkdownState?.enabled !== true) return normalizedCodeLines(code);
 
     return highlightSyntaxCode(code, language, { invalidate: activeMarkdownInvalidation });
 }
@@ -110,16 +110,17 @@ function highlightMarkdownCode(code: string, language?: string): string[] {
 export function markdownSyntaxPatchStats(
     prototype: MarkdownPrototype = Markdown.prototype,
 ): MarkdownSyntaxPatchStats {
+    const state = prototype[MARKDOWN_PATCH_STATE_KEY];
     return {
-        highlightingEnabled: markdownSyntaxEnabled,
-        renderPatchEnabled: prototype[MARKDOWN_PATCH_STATE_KEY]?.enabled === true,
-        renderInjections: markdownRenderInjections,
-        themePatchAttempts: markdownThemePatchAttempts,
-        themePatches: markdownThemePatches,
-        themePatchHits: markdownThemePatchHits,
-        themePatchFailures: markdownThemePatchFailures,
-        thinkingThemeSuppressions: markdownThinkingThemeSuppressions,
-        thinkingThemeSuppressionFailures: markdownThinkingThemeSuppressionFailures,
+        highlightingEnabled: state?.enabled === true,
+        renderPatchEnabled: state?.enabled === true,
+        renderInjections: state?.renderInjections ?? 0,
+        themePatchAttempts: state?.themePatchAttempts ?? 0,
+        themePatches: state?.themePatches ?? 0,
+        themePatchHits: state?.themePatchHits ?? 0,
+        themePatchFailures: state?.themePatchFailures ?? 0,
+        thinkingThemeSuppressions: state?.thinkingThemeSuppressions ?? 0,
+        thinkingThemeSuppressionFailures: state?.thinkingThemeSuppressionFailures ?? 0,
     };
 }
 
@@ -129,8 +130,6 @@ export function configureMarkdownSyntaxPatch(
 ): void {
     const state = prototype[MARKDOWN_PATCH_STATE_KEY];
     if (!enabled) {
-        markdownSyntaxEnabled = false;
-
         if (state !== undefined) {
             state.enabled = false;
 
@@ -151,8 +150,6 @@ export function configureMarkdownSyntaxPatch(
         return;
     }
 
-    markdownSyntaxEnabled = true;
-
     if (state !== undefined) {
         state.enabled = true;
         return;
@@ -167,6 +164,7 @@ export function configureMarkdownSyntaxPatch(
     if (originalSetText !== undefined && originalInvalidate !== undefined)
         lineCaches = new WeakMap();
 
+    let patchState: MarkdownPatchState;
     const wrapperRender = function renderWithGlowupSyntax(this: MarkdownInstance, width: number) {
         if (prototype[MARKDOWN_PATCH_STATE_KEY]?.enabled === false)
             return originalRender?.call(this, width) ?? [];
@@ -225,16 +223,19 @@ export function configureMarkdownSyntaxPatch(
 
         const previousOwner = activeMarkdownOwner;
         const previousInvalidation = activeMarkdownInvalidation;
+        const previousState = activeMarkdownState;
         activeMarkdownOwner = owner;
         activeMarkdownInvalidation = owner.invalidate;
+        activeMarkdownState = patchState;
 
-        const restoreSyntaxTheme = prepareSyntaxTheme(this);
+        const restoreSyntaxTheme = prepareSyntaxTheme(this, patchState);
         let lines: readonly string[];
         try {
             lines = originalRender?.call(this, width) ?? [];
         } finally {
             activeMarkdownOwner = previousOwner;
             activeMarkdownInvalidation = previousInvalidation;
+            activeMarkdownState = previousState;
             restoreSyntaxTheme?.();
         }
 
@@ -265,8 +266,15 @@ export function configureMarkdownSyntaxPatch(
     }
 
     prototype.render = wrapperRender;
-    prototype[MARKDOWN_PATCH_STATE_KEY] = {
+    patchState = {
         enabled: true,
+        renderInjections: 0,
+        themePatchAttempts: 0,
+        themePatches: 0,
+        themePatchHits: 0,
+        themePatchFailures: 0,
+        thinkingThemeSuppressions: 0,
+        thinkingThemeSuppressionFailures: 0,
         lineCaches,
         originalRender,
         wrapperRender,
@@ -275,6 +283,7 @@ export function configureMarkdownSyntaxPatch(
         originalInvalidate,
         wrapperInvalidate,
     };
+    prototype[MARKDOWN_PATCH_STATE_KEY] = patchState;
     prototype[MARKDOWN_PATCH_KEY] = true;
 }
 
@@ -337,26 +346,30 @@ function restoreMarkdownMethod<Name extends "render" | "setText" | "invalidate">
     prototype[name] = method;
 }
 
-function prepareSyntaxTheme(instance: MarkdownInstance): (() => void) | undefined {
+function prepareSyntaxTheme(
+    instance: MarkdownInstance,
+    state: MarkdownPatchState,
+): (() => void) | undefined {
     const theme = instance.theme;
     if (theme === undefined) {
         return undefined;
     }
 
     if (isThinkingMarkdown(instance)) {
-        return suppressSyntaxMarkdownTheme(theme);
+        return suppressSyntaxMarkdownTheme(theme, state);
     }
 
-    markdownRenderInjections += 1;
+    state.renderInjections += 1;
     const originalHighlightDescriptor = Object.getOwnPropertyDescriptor(theme, "highlightCode");
-    patchSyntaxMarkdownTheme(theme);
+    patchSyntaxMarkdownTheme(theme, state);
 
-    return () => restoreSyntaxMarkdownTheme(theme, originalHighlightDescriptor);
+    return () => restoreSyntaxMarkdownTheme(theme, originalHighlightDescriptor, state);
 }
 
 function restoreSyntaxMarkdownTheme(
     theme: MarkdownTheme,
     originalHighlightDescriptor: PropertyDescriptor | undefined,
+    state: MarkdownPatchState,
 ): void {
     try {
         if (originalHighlightDescriptor === undefined) {
@@ -366,20 +379,23 @@ function restoreSyntaxMarkdownTheme(
 
         Reflect.defineProperty(theme, "highlightCode", originalHighlightDescriptor);
     } catch {
-        markdownThemePatchFailures += 1;
+        state.themePatchFailures += 1;
     }
 }
 
-function suppressSyntaxMarkdownTheme(theme: MarkdownTheme): (() => void) | undefined {
+function suppressSyntaxMarkdownTheme(
+    theme: MarkdownTheme,
+    state: MarkdownPatchState,
+): (() => void) | undefined {
     const highlightCode = theme.highlightCode;
     if (highlightCode !== highlightMarkdownCode) {
         return undefined;
     }
 
-    markdownThinkingThemeSuppressions += 1;
+    state.thinkingThemeSuppressions += 1;
 
     if (!Reflect.deleteProperty(theme, "highlightCode")) {
-        markdownThinkingThemeSuppressionFailures += 1;
+        state.thinkingThemeSuppressionFailures += 1;
         return undefined;
     }
 
@@ -387,32 +403,32 @@ function suppressSyntaxMarkdownTheme(theme: MarkdownTheme): (() => void) | undef
         try {
             theme.highlightCode = highlightCode;
         } catch {
-            markdownThinkingThemeSuppressionFailures += 1;
+            state.thinkingThemeSuppressionFailures += 1;
         }
     };
 }
 
-function patchSyntaxMarkdownTheme(theme: MarkdownTheme): void {
+function patchSyntaxMarkdownTheme(theme: MarkdownTheme, state: MarkdownPatchState): void {
     if (theme.highlightCode === highlightMarkdownCode) {
-        markdownThemePatchHits += 1;
+        state.themePatchHits += 1;
         return;
     }
 
-    markdownThemePatchAttempts += 1;
+    state.themePatchAttempts += 1;
 
     try {
         theme.highlightCode = highlightMarkdownCode;
     } catch {
-        markdownThemePatchFailures += 1;
+        state.themePatchFailures += 1;
         return;
     }
 
     if (theme.highlightCode === highlightMarkdownCode) {
-        markdownThemePatches += 1;
+        state.themePatches += 1;
         return;
     }
 
-    markdownThemePatchFailures += 1;
+    state.themePatchFailures += 1;
 }
 
 function isThinkingMarkdown(instance: MarkdownInstance): boolean {

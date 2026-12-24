@@ -39,7 +39,10 @@ export function createEmbeddedProgramService(parser = createStatementService()) 
 
         // An active worker still owns its source until its response arrives. Do not
         // cancel it and immediately submit another job against that same capacity.
-        if (entry !== active) retainedBytes -= entry.bytes;
+        if (entry !== active) {
+            retainedBytes -= entry.bytes;
+            entry.controller.abort();
+        }
         entry.invalidations.clear();
         entry.complete();
     }
@@ -183,7 +186,10 @@ export function createEmbeddedProgramService(parser = createStatementService()) 
     function clear(): void {
         generation++;
 
-        for (const [source, entry] of entries) remove(source, entry);
+        for (const [source, entry] of entries) {
+            entry.controller.abort();
+            remove(source, entry);
+        }
     }
 
     async function dispose(): Promise<void> {

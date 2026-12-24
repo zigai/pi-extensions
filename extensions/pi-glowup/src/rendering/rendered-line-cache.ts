@@ -11,11 +11,13 @@ type CacheState = {
     value?: unknown;
     width?: number | undefined;
     lines?: readonly string[] | undefined;
+    group?: Set<CacheState> | undefined;
 };
 
 type LineState = {
     width: number | undefined;
     lines: readonly string[] | undefined;
+    group?: Set<CacheState> | undefined;
 };
 
 // The LRU/finalizer hold only reclaimable data state, never component owners.
@@ -40,6 +42,8 @@ function release(state: CacheState): void {
     }
 
     derivedStates.delete(state);
+    state.group?.delete(state);
+    state.group = undefined;
     state.value = undefined;
     state.width = undefined;
     state.lines = undefined;
@@ -81,8 +85,21 @@ export function completedLineCacheStats() {
     };
 }
 
+export class RenderedLineCacheGroup {
+    readonly states = new Set<CacheState>();
+
+    clear(): void {
+        for (const state of [...this.states]) release(state);
+    }
+}
+
 export class RenderedLineCache {
     private readonly state: LineState = { width: undefined, lines: undefined };
+    private readonly group: RenderedLineCacheGroup | undefined;
+
+    constructor(group?: RenderedLineCacheGroup) {
+        this.group = group;
+    }
 
     has(width: number): boolean {
         return this.state.width === width && this.state.lines !== undefined;
@@ -119,6 +136,11 @@ export class RenderedLineCache {
 
         this.state.width = width;
         this.state.lines = lines;
+        if (this.group !== undefined) {
+            this.state.group = this.group.states;
+            this.group.states.add(this.state);
+        }
+
         retained.set(this.state, bytes);
         retainedBytes += bytes;
         finalizer.register(this, this.state, this.state);

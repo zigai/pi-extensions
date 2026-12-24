@@ -1968,4 +1968,43 @@ describe("Pierre diff rendering", () => {
         expect(lines.some((line) => stripAnsi(line).trimEnd() === "2 2")).toBe(true);
         expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
     });
+
+    it("invalidates cached lines when rendering appearance changes between renders", () => {
+        const payload = buildPierreDiffPayload({
+            path: "a.ts",
+            oldContent: "const a = 1;\n",
+            newContent: "const a = 2;\n",
+            oldSizeBytes: 13,
+            newSizeBytes: 13,
+            canBuildPierreDiff: true,
+        });
+        if (!payload) {
+            throw new Error("expected Pierre payload");
+        }
+
+        try {
+            configureRenderingAppearance({
+                ...DEFAULT_APPEARANCE,
+                diffLineNumberStyle: "dual",
+            });
+            const component = renderPierreDiff(
+                payload,
+                testTheme,
+                { expanded: true },
+                { lastComponent: undefined, invalidate() {} },
+            );
+            const dualLines = component.render(80);
+
+            configureRenderingAppearance({
+                ...DEFAULT_APPEARANCE,
+                diffLineNumberStyle: "single",
+            });
+            const singleLines = component.render(80);
+
+            expect(singleLines).not.toBe(dualLines);
+            expect(singleLines[0]).not.toEqual(dualLines[0]);
+        } finally {
+            configureRenderingAppearance(DEFAULT_APPEARANCE);
+        }
+    });
 });

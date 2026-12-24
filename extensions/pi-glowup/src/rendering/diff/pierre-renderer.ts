@@ -664,11 +664,17 @@ class PierreDiffComponent implements Component {
     render(width: number): readonly string[] {
         const safeWidth = Math.max(1, Math.floor(width));
         const nextSyntaxVersion = syntaxHighlightingVersion();
-        if (this.syntaxVersion !== nextSyntaxVersion) {
+        const nextAppearanceVersion = configuredRenderingAppearanceVersion();
+        if (
+            this.syntaxVersion !== nextSyntaxVersion ||
+            this.appearanceVersion !== nextAppearanceVersion
+        ) {
+            const syntaxChanged = this.syntaxVersion !== nextSyntaxVersion;
             this.syntaxVersion = nextSyntaxVersion;
-            this.highlightState = { status: "idle" };
+            this.appearanceVersion = nextAppearanceVersion;
+            if (syntaxChanged) this.highlightState = { status: "idle" };
             this.invalidate();
-            this.maybeRefreshHighlightedDiff();
+            if (syntaxChanged) this.maybeRefreshHighlightedDiff();
         }
 
         const cachedLines = this.cachedLinesByWidth.get(safeWidth)?.get(safeWidth);
@@ -724,6 +730,11 @@ class PierreDiffComponent implements Component {
     private cacheRenderedLines(width: number, lines: string[]): string[] {
         const cache = this.cachedLinesByWidth.get(width) ?? new RenderedLineCache();
         cache.set(width, lines);
+        if (!cache.has(width)) {
+            this.cachedLinesByWidth.delete(width);
+            return lines;
+        }
+
         this.cachedLinesByWidth.delete(width);
         this.cachedLinesByWidth.set(width, cache);
 
@@ -1223,23 +1234,30 @@ function renderSplitRow(
         ];
     }
 
-    const fallbackFocus = replacementFocusColumns(
-        row.deletion.spans.map((span) => span.text).join(""),
-        row.addition.spans.map((span) => span.text).join(""),
-    );
+    let beforeFocus: number | undefined;
+    let afterFocus: number | undefined;
+    if (focusChanged) {
+        const fallbackFocus = replacementFocusColumns(
+            row.deletion.spans.map((span) => span.text).join(""),
+            row.addition.spans.map((span) => span.text).join(""),
+        );
+        beforeFocus = fallbackFocus.before;
+        afterFocus = fallbackFocus.after;
+    }
+
     const deletionLines = renderSplitCell(
         row.deletion,
         leftWidth,
         lineNumberWidth,
         focusChanged,
-        fallbackFocus.before,
+        beforeFocus,
     );
     const additionLines = renderSplitCell(
         row.addition,
         rightWidth,
         lineNumberWidth,
         focusChanged,
-        fallbackFocus.after,
+        afterFocus,
     );
     const rowCount = Math.max(deletionLines.length, additionLines.length);
     const rendered: string[] = [];
@@ -1546,6 +1564,7 @@ function ansiTransition(previous: AnsiStyle | undefined, next: AnsiStyle): strin
     return transitions.join("");
 }
 
+const MAX_ANSI_COLOR_CACHE_ENTRIES = 512;
 const foregroundSequences = new Map<string, string>();
 const backgroundSequences = new Map<string, string>();
 
@@ -1564,6 +1583,11 @@ function colorSequence(
     sequence = styles.close;
     if (isAnsiStyle(color)) sequence = color;
     else if (rgb !== undefined) sequence = styles.ansi16m(rgb.red, rgb.green, rgb.blue);
+
+    if (sequences.size >= MAX_ANSI_COLOR_CACHE_ENTRIES) {
+        const oldest = sequences.keys().next();
+        if (oldest.done !== true) sequences.delete(oldest.value);
+    }
 
     sequences.set(color, sequence);
 

@@ -8,8 +8,11 @@ import type { EmbeddedProgram } from "./embedded-programs.ts";
 /** Keeps the first confidently detected interpreter identity stable for one tool call. */
 export class StreamingScriptIdentityStore {
     private readonly identities = new Map<string, Pick<ScriptInvocation, "label" | "language">>();
+    private readonly maxEntries: number;
 
-    constructor(private readonly maxEntries: number = 300) {}
+    constructor(maxEntries: number = 300) {
+        this.maxEntries = maxEntries;
+    }
 
     resolve(
         toolCallId: string,

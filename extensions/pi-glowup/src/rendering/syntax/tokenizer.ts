@@ -761,7 +761,7 @@ export function createSyntaxTokenizer(
             releaseContention();
             cancellation.onUnavailable?.("backpressure");
 
-            if (isAborted(cancellation.signal)) return enqueue(request, cancellation);
+            if (isAborted(cancellation.signal)) return undefined;
 
             if (capacityDemand.registerRetry(cancellation)) {
                 return undefined;

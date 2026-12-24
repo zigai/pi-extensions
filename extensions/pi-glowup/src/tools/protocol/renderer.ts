@@ -26,11 +26,13 @@ export function clearProtocolRenderingState(): void {
 
 class ProtocolMutationCallSlot implements Component {
     private hidden = false;
+    private readonly toolCallId: string;
+    private component: Component;
 
-    constructor(
-        private readonly toolCallId: string,
-        private component: Component,
-    ) {}
+    constructor(toolCallId: string, component: Component) {
+        this.toolCallId = toolCallId;
+        this.component = component;
+    }
 
     belongsTo(toolCallId: string): boolean {
         return this.toolCallId === toolCallId;

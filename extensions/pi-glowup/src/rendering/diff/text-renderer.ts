@@ -256,9 +256,7 @@ function renderDiffRow(
         sign = "";
     } else if (parsed.kind === "insert") {
         sign = "+";
-    }
-
-    if (parsed.kind === "delete") {
+    } else if (parsed.kind === "delete") {
         sign = "-";
     }
 

@@ -2426,4 +2426,67 @@ describe("tool execution patches", () => {
         configureBuiltInToolRendererPatch(false, undefined, lruProto);
         configureCompletedLineCache({ maxBytes: 64 * 1024 * 1024, maxEntries: 10_000 });
     });
+
+    it("scopes patch cache resets and ignores stale invalidation callbacks after reconfigure", () => {
+        const prototype = createPrototype();
+        const unrelatedCache = new RenderedLineCache();
+        unrelatedCache.set(80, ["unrelated"]);
+
+        let capturedInvalidate: (() => void) | undefined;
+        let renders = 0;
+        let refreshes = 0;
+        configureBuiltInToolRendererPatch(
+            true,
+            {
+                renderCall(_toolName, _args, _theme, context) {
+                    renders += 1;
+                    if (renders === 1) capturedInvalidate = context.invalidate;
+                    return { render: () => [`render-${renders}`], invalidate: noop };
+                },
+                renderResult: () => undefined,
+            },
+            prototype,
+        );
+
+        const instance: FakeToolExecutionInstance = {
+            toolName: "read",
+            builtInToolDefinition: {},
+        };
+        const args = { path: "a.ts" };
+        const context = {
+            ...renderContext,
+            invalidate: () => {
+                refreshes += 1;
+            },
+            lastComponent: undefined,
+            state: {},
+        };
+
+        const first = prototype.getCallRenderer.call(instance)?.(args, plainTheme, context);
+        expect(first?.render(80)).toEqual(["render-1"]);
+
+        configureBuiltInToolRendererPatch(
+            true,
+            {
+                renderCall: () => {
+                    renders += 1;
+                    return { render: () => [`render-${renders}`], invalidate: noop };
+                },
+                renderResult: () => undefined,
+            },
+            prototype,
+        );
+
+        const second = prototype.getCallRenderer.call(instance)?.(args, plainTheme, context);
+        expect(second?.render(80)).toEqual(["render-2"]);
+        expect(unrelatedCache.get(80)).toEqual(["unrelated"]);
+
+        capturedInvalidate?.();
+        expect(refreshes).toBe(0);
+        expect(prototype.getCallRenderer.call(instance)?.(args, plainTheme, context)).toBe(second);
+
+        configureBuiltInToolRendererPatch(false, undefined, prototype);
+        expect(unrelatedCache.get(80)).toEqual(["unrelated"]);
+        unrelatedCache.clear();
+    });
 });

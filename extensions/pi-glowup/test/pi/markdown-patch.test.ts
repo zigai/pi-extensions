@@ -7,7 +7,10 @@ import {
     disposeSyntaxHighlighting,
     settleSyntaxHighlights,
 } from "../../src/rendering/syntax/highlighter.ts";
-import { configureMarkdownSyntaxPatch } from "../../src/pi/patches/markdown-syntax.ts";
+import {
+    configureMarkdownSyntaxPatch,
+    markdownSyntaxPatchStats,
+} from "../../src/pi/patches/markdown-syntax.ts";
 
 function makeMarkdownTheme(): MarkdownTheme {
     return {
@@ -285,5 +288,28 @@ describe("markdown syntax patch", () => {
         expect(rendered).toEqual(["code"]);
         expect(theme.highlightCode("test", "ts")).toEqual(["original"]);
         expect(prototype.render.call({ theme }, 80)).toEqual(["original"]);
+    });
+
+    it("keeps enabled state and stats isolated across prototypes", () => {
+        const protoA = {
+            render(this: FakeMarkdownInstance, _width: number): string[] {
+                return this.theme?.highlightCode?.("const x = 1;", "ts") ?? ["no highlighter"];
+            },
+        };
+        const protoB = {
+            render(_width: number): string[] {
+                return ["other"];
+            },
+        };
+
+        configureMarkdownSyntaxPatch(true, protoA);
+        protoA.render.call({ theme: makeMarkdownTheme() }, 80);
+        expect(markdownSyntaxPatchStats(protoA).renderInjections).toBe(1);
+        expect(markdownSyntaxPatchStats(protoB).renderInjections).toBe(0);
+
+        configureMarkdownSyntaxPatch(false, protoB);
+        expect(markdownSyntaxPatchStats(protoA).highlightingEnabled).toBe(true);
+        configureMarkdownSyntaxPatch(false, protoA);
+        expect(markdownSyntaxPatchStats(protoA).highlightingEnabled).toBe(false);
     });
 });

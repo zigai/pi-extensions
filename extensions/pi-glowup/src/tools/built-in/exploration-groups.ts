@@ -45,14 +45,16 @@ export class ExplorationGroupStore {
     private latestSourcePosition: ExplorationSourcePosition | undefined;
     private readonly groupStartToolCallIds = new Set<string>();
     private readonly maxRetainedToolCalls: number;
+    private readonly sourcePosition:
+        | ((toolCallId: string) => ExplorationSourcePosition | undefined)
+        | undefined;
 
     constructor(
         maxRetainedToolCalls = DEFAULT_MAX_RETAINED_TOOL_CALLS,
-        private readonly sourcePosition?: (
-            toolCallId: string,
-        ) => ExplorationSourcePosition | undefined,
+        sourcePosition?: (toolCallId: string) => ExplorationSourcePosition | undefined,
     ) {
         this.maxRetainedToolCalls = Math.max(1, Math.floor(maxRetainedToolCalls));
+        this.sourcePosition = sourcePosition;
     }
 
     register(context: ExplorationRenderContext, action: string): ExplorationGroupDecision {

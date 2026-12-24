@@ -97,8 +97,6 @@ export function createSyntaxLifecycle(options: {
         pendingSyntaxTasks.add(syntaxTask);
         void syntaxTask
             .then(() => {
-                pendingSyntaxTasks.delete(syntaxTask);
-
                 if (generation() !== pending.generation) return;
 
                 toolRows.refresh(pending.context);
@@ -108,8 +106,12 @@ export function createSyntaxLifecycle(options: {
                 }));
             })
             .catch((cause: unknown) => {
+                if (generation() !== pending.generation) return;
+
+                reportWarning(`[pi-glowup] Syntax refresh failed: ${errorMessage(cause)}`);
+            })
+            .finally(() => {
                 pendingSyntaxTasks.delete(syntaxTask);
-                reportWarning(`[pi-glowup] Syntax preload failed: ${errorMessage(cause)}`);
             });
     };
 
@@ -154,8 +156,7 @@ export function createSyntaxLifecycle(options: {
     }
 
     async function settle(): Promise<void> {
-        await Promise.allSettled(pendingSyntaxTasks);
-        pendingSyntaxTasks.clear();
+        while (pendingSyntaxTasks.size > 0) await Promise.allSettled([...pendingSyntaxTasks]);
     }
 
     return { startPendingSyntaxHighlighting, scheduleSyntaxHighlighting, cancel, settle };
