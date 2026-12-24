@@ -169,6 +169,9 @@ export class CodexTokenizer {
         const state = this.ensureWorkerState();
         await waitForPromise(state.ready, options);
         signal?.throwIfAborted();
+        if (this.workerState !== state) {
+            throw new Error("Codex tokenizer worker was shut down.");
+        }
         return new Promise((resolve, reject) => {
             const abort = () => {
                 const pending = state.pending.get(request.id);

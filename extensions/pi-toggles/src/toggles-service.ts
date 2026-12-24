@@ -906,6 +906,11 @@ export class TogglesService {
             }
         })();
         this.#promptPreparation.set(options, operation);
+        void operation.catch(() => {
+            if (this.#promptPreparation.get(options) === operation) {
+                this.#promptPreparation.delete(options);
+            }
+        });
         return operation;
     }
 
@@ -1236,6 +1241,9 @@ export class TogglesService {
             capabilities: plan.capabilities.map((entry) => {
                 if (
                     entry.capability.kind !== "tool" ||
+                    entry.capability.protected ||
+                    !entry.capability.supported ||
+                    entry.capability.observedState === "unavailable" ||
                     !restrictions.includes(entry.capability.name)
                 )
                     return entry;

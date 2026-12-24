@@ -521,6 +521,8 @@ export class Monitors {
 
             // With binaryType "arraybuffer", a frame is a string or an ArrayBuffer.
             socket.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
+                if (monitor.state !== "running") return;
+
                 const data = event.data;
                 if (data instanceof ArrayBuffer) {
                     const line = `[binary frame, ${data.byteLength} bytes]`;
@@ -545,6 +547,8 @@ export class Monitors {
             });
 
             socket.addEventListener("error", (event: Event) => {
+                if (monitor.state !== "running") return;
+
                 error = "connection error";
                 if (event instanceof ErrorEvent && event.message !== "") error = event.message;
                 monitor.output.write(`[WebSocket error: ${error}]\n`);
@@ -552,6 +556,7 @@ export class Monitors {
 
             socket.addEventListener("close", (event: CloseEvent) => {
                 monitor.controller.signal.removeEventListener("abort", onAbort);
+                if (monitor.state !== "running") return;
 
                 let detail = `code ${event.code}`;
                 if (event.reason !== "") detail += ` ${event.reason}`;

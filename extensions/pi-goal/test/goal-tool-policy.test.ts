@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "vitest";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 
 import { createGoalToolPolicyController } from "../src/goal-tool-policy.ts";
 import { createThreadGoal } from "../src/state.ts";
@@ -140,4 +142,24 @@ test("session shutdown releases settings-based disabled tools", async () => {
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("startSession with an initial policy does not emit previous session disabledTools", () => {
+  const policySchema = Type.Object({ disabledTools: Type.Array(Type.String()) });
+  const emitted: string[][] = [];
+  const host = {
+    getActiveTools: () => ["read", "ask_user_question"],
+    getAllTools: () => [testToolInfo("read"), testToolInfo("ask_user_question")],
+    setActiveTools: () => {},
+  };
+  const events = createEventBus();
+  events.on("pi-goal:tool-policy", (payload) => {
+    emitted.push([...Value.Parse(policySchema, payload).disabledTools]);
+  });
+  const controller = createGoalToolPolicyController(host, events);
+  controller.startSession("s1");
+  controller.configure({ disabledTools: ["browser"] });
+  emitted.length = 0;
+  controller.startSession("s2", { disabledTools: [] });
+  assert.deepEqual(emitted, [["ask_user_question"]]);
 });

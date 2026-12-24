@@ -32,7 +32,7 @@ export interface GoalRuntimeController extends GoalRuntimeEventHandlers {
   configureGoalToolPolicy(policy: ActiveGoalToolPolicy): void;
   releaseGoalToolPolicy(): void;
   syncGoalToolPolicy(): void;
-  startToolPolicySession(sessionId: string): void;
+  startToolPolicySession(sessionId: string, policy?: ActiveGoalToolPolicy): void;
   canInvokeTool(name: string): boolean;
   disposeToolPolicy(): void;
 
@@ -197,7 +197,7 @@ export function createGoalRuntimeController(pi: ExtensionAPI): GoalRuntimeContro
       goalToolPolicy.sync(stateController.getGoal());
     },
     releaseGoalToolPolicy: () => goalToolPolicy.release(),
-    startToolPolicySession: (sessionId) => goalToolPolicy.startSession(sessionId),
+    startToolPolicySession: (sessionId, policy) => goalToolPolicy.startSession(sessionId, policy),
     canInvokeTool: (name) => goalToolPolicy.canInvoke(name),
     disposeToolPolicy: () => goalToolPolicy.dispose(),
     resumeGoalWithContinuation,
@@ -227,8 +227,6 @@ export function registerGoalRuntimeController(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
-    controller.startToolPolicySession(ctx.sessionManager.getSessionId());
-
     try {
       ensureGoalConfigFiles();
     } catch {
@@ -237,12 +235,15 @@ export function registerGoalRuntimeController(pi: ExtensionAPI): void {
 
     const loaded = loadGoalSettings(ctx);
     if (!loaded.ok) {
-      controller.configureGoalToolPolicy({ disabledTools: [] });
+      controller.startToolPolicySession(ctx.sessionManager.getSessionId(), { disabledTools: [] });
       ctx.ui.notify(loaded.message, "warning");
       return;
     }
 
-    controller.configureGoalToolPolicy(loaded.settings.activeGoalToolPolicy);
+    controller.startToolPolicySession(
+      ctx.sessionManager.getSessionId(),
+      loaded.settings.activeGoalToolPolicy,
+    );
   });
   registerGoalRuntimeEvents(pi, controller);
   pi.on("before_agent_start", () => {

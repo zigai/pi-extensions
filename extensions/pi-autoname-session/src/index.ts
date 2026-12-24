@@ -694,33 +694,44 @@ class AutonameSessionController {
 
         this.activeAttempt = attempt;
 
-        const entries = ctx.sessionManager.buildContextEntries();
-        const operationSignal = AbortSignal.any([sessionAbort.signal, attempt.controller.signal]);
-        let repositoryContext = buildRepositoryContext(ctx.cwd);
-        const visibleInitialPrompt =
-            checkpoint.type === "prompt"
-                ? checkpoint.prompt
-                : buildConversationContext(entries, {
-                      phase: "initial",
-                      scope: "minimized",
-                  }).replace(/^USER:\n/u, "");
-        if (request.phase === "initial" && isOpaqueNamingPrompt(visibleInitialPrompt)) {
-            try {
-                const gitStatus = await this.pi.exec(
-                    "git",
-                    ["status", "--short", "--branch", "--untracked-files=normal"],
-                    { cwd: ctx.cwd, signal: operationSignal, timeout: 2_000 },
-                );
-                if (gitStatus.code === 0) {
-                    repositoryContext = buildRepositoryContext(ctx.cwd, gitStatus.stdout);
-                }
-            } catch {
-                // Workspace metadata is optional. Naming continues with the
-                // repository identity when git is absent, slow, or cancelled.
-            }
-        }
-
         try {
+            const entries = ctx.sessionManager.buildContextEntries();
+            const operationSignal = AbortSignal.any([
+                sessionAbort.signal,
+                attempt.controller.signal,
+            ]);
+            let repositoryContext = buildRepositoryContext(ctx.cwd);
+            const visibleInitialPrompt =
+                checkpoint.type === "prompt"
+                    ? checkpoint.prompt
+                    : buildConversationContext(entries, {
+                          phase: "initial",
+                          scope: "minimized",
+                      }).replace(/^USER:\n/u, "");
+            if (request.phase === "initial" && isOpaqueNamingPrompt(visibleInitialPrompt)) {
+                try {
+                    const gitStatus = await this.pi.exec(
+                        "git",
+                        ["status", "--short", "--branch", "--untracked-files=normal"],
+                        { cwd: ctx.cwd, signal: operationSignal, timeout: 2_000 },
+                    );
+                    if (gitStatus.code === 0) {
+                        repositoryContext = buildRepositoryContext(ctx.cwd, gitStatus.stdout);
+                    }
+                } catch {
+                    // Workspace metadata is optional. Naming continues with the
+                    // repository identity when git is absent, slow, or cancelled.
+                }
+            }
+
+            if (
+                this.activeAttempt !== attempt ||
+                attempt.controller.signal.aborted ||
+                sessionAbort.signal.aborted
+            ) {
+                return;
+            }
+
             const outcome = await pickSessionName({
                 settings: this.settings,
                 phase: request.phase,

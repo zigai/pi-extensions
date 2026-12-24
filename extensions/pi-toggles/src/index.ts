@@ -94,9 +94,16 @@ export default function extension(pi: ExtensionAPI): void | Promise<void> {
             if (!promptQuery.Check(value)) return;
             const request = promptQuery.Parse(value);
             const current = service;
+            const generation = sessionGeneration;
             request.accept({
                 prepare: async () => {
+                    if (service !== current || generation !== sessionGeneration) {
+                        throw new Error("Pi Toggles session changed.");
+                    }
                     await current.preparePrompt(request.prompt, request.options);
+                    if (service !== current || generation !== sessionGeneration) {
+                        throw new Error("Pi Toggles session changed.");
+                    }
                     promptValue ??= Compile(promptValueSchema);
                     const basePrompt = promptValue.Parse(request.getPrompt());
                     return current.promptComposer(basePrompt, request.options);

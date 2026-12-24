@@ -447,3 +447,28 @@ it("records when a task started, last wrote output, and ended", async () => {
     expect(job).toMatchObject({ startedAt: 1_000, lastOutputAt: null, endedAt: null });
     expect(completed).toMatchObject({ startedAt: 1_000, lastOutputAt: 4_000, endedAt: 4_000 });
 });
+
+it("marks an aborted command resolving with exitCode null as stopped", async () => {
+    const abortable = new BackgroundCommands({
+        operations: {
+            exec: async (_command, _cwd, options) =>
+                new Promise((resolve) => {
+                    if (options.signal?.aborted) {
+                        resolve({ exitCode: null });
+                        return;
+                    }
+
+                    options.signal?.addEventListener("abort", () => resolve({ exitCode: null }), {
+                        once: true,
+                    });
+                }),
+        },
+        directory: join(directory, "abortable"),
+        onChange: () => {},
+        onUncollectedResult: () => {},
+    });
+    const job = abortable.start("sleep 60", directory);
+    const stopped = await abortable.stop(job.id);
+    expect(stopped.state).toBe("stopped");
+    await abortable.dispose();
+});

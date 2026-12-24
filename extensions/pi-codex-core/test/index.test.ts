@@ -26,6 +26,7 @@ import { JsonObjectDecoder } from "../src/compaction/responses-input.ts";
 import type { JsonObject } from "../src/compaction/types.ts";
 import { CODEX_RESPONSES_LITE_HEADER } from "../src/codex/responses-compat.ts";
 import { getProviderRequestTemplate } from "../src/compaction/provider-request-template.ts";
+import { hasCodexSettingsHost } from "../src/settings/integration.ts";
 import {
     DEFAULT_TEST_EXTENSION_MODEL,
     testTheme,
@@ -1400,4 +1401,16 @@ test("warns only once for a replacement, never for Pi's structured prompt or an 
 
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test("settings host stays registered across session switches and unregisters on quit", async () => {
+    const harness = makeExtensionHarness();
+    const ctx = testDouble<ExtensionContext>(makeExtensionContext("/workspace", false));
+    extension(harness.api);
+    await harness.startSession(ctx);
+    assert.equal(hasCodexSettingsHost(), true);
+    await harness.shutdownSession("new", ctx);
+    assert.equal(hasCodexSettingsHost(), true);
+    await harness.shutdownSession("quit", ctx);
+    assert.equal(hasCodexSettingsHost(), false);
 });

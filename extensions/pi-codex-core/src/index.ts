@@ -409,9 +409,9 @@ export default function extension(pi: ExtensionAPI): void {
 
     pi.on("session_shutdown", async (event, ctx) => {
         sessionGeneration += 1;
-        unregisterCodexSettingsHost();
 
         if (event.reason === "quit" || event.reason === "reload") {
+            unregisterCodexSettingsHost();
             compactionHandler.dispose();
             unsubscribeCompactionSelection();
             togglesActivation.dispose();

@@ -2878,6 +2878,47 @@ test("auto compaction skips interrupted assistant turns", async () => {
     scheduler.cancelAll();
 });
 
+test("stale auto-compaction callback does not clear a newer run after clearSession", () => {
+    const callbacks: Array<{ onComplete?: () => void; onError?: () => void }> = [];
+    const runtime = makeTestRuntime();
+    const config = {
+        ...DEFAULT_CODEX_CORE_CONFIG,
+        compaction: {
+            ...DEFAULT_CODEX_CORE_CONFIG.compaction,
+            enabled: true,
+            auto: true,
+            thresholdPercent: 80,
+        },
+    };
+    const makeCtx = (entryId: string) =>
+        testDouble<ExtensionContext>({
+            cwd: "/workspace",
+            hasUI: false,
+            isProjectTrusted: () => false,
+            isIdle: () => true,
+            hasPendingMessages: () => false,
+            getContextUsage: () => ({ tokens: 95_000, contextWindow: 100_000, percent: 95 }),
+            sessionManager: {
+                getSessionId: () => "session-gen",
+                getBranch: () => [messageEntry(entryId, null, userMessage("hi"))],
+                getEntries: () => [],
+            },
+            compact: (cb: { onComplete?: () => void; onError?: () => void }) => {
+                callbacks.push(cb);
+            },
+        });
+
+    const scheduler = new CodexAutoCompactionScheduler(runtime);
+    assert.equal(scheduler.maybeTrigger(makeCtx("e1"), config), true);
+    scheduler.clearSession("session-gen");
+    assert.equal(scheduler.maybeTrigger(makeCtx("e2"), config), true);
+    callbacks[0]?.onComplete?.();
+    assert.equal(scheduler.maybeTrigger(makeCtx("e3"), config), false);
+    callbacks[1]?.onComplete?.();
+    assert.equal(scheduler.maybeTrigger(makeCtx("e3"), config), true);
+    scheduler.cancelAll();
+});
+
 test("replays native compaction across models in the same compatibility family", async () => {
     const ctx = makeCompactionContext({
         branchEntries: [

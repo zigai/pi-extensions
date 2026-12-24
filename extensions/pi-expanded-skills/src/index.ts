@@ -947,14 +947,15 @@ class SkillTargetResolver {
             return cached;
         }
 
-        const loaded = (async () => {
-            try {
-                const content = await readFile(skillPath, "utf-8");
-                return extractReferencedSkillFilePaths(content, skillBaseDir);
-            } catch {
+        const loaded: Promise<ReadonlySet<string>> = readFile(skillPath, "utf-8").then(
+            (content) => extractReferencedSkillFilePaths(content, skillBaseDir),
+            () => {
+                if (this.referencedSkillFiles.get(skillPath) === loaded) {
+                    this.referencedSkillFiles.delete(skillPath);
+                }
                 return new Set<string>();
-            }
-        })();
+            },
+        );
         this.referencedSkillFiles.set(skillPath, loaded);
         return loaded;
     }

@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import type { CodexCoreConfig } from "../config/config.ts";
-import { defaultCodexRuntime, type CodexRuntime } from "../runtime.ts";
+import { defaultCodexRuntime, type CodexRuntime, type ScheduledTask } from "../runtime.ts";
 import type {
     AgentEndCompactionMessage,
     AutoCompactionSessionState,
@@ -11,6 +11,7 @@ import type {
 export class CodexAutoCompactionScheduler {
     private readonly runtime: CodexRuntime;
     private readonly sessions = new Map<string, AutoCompactionSessionState>();
+    private nextRunId = 0;
 
     constructor(runtime: CodexRuntime = defaultCodexRuntime) {
         this.runtime = runtime;
@@ -32,16 +33,31 @@ export class CodexAutoCompactionScheduler {
                 lastTriggeredEntryId: state?.lastTriggeredEntryId,
                 blockedEntryId: latestEntryId,
                 inFlight: state?.inFlight ?? false,
+                runId: state?.runId,
             });
+
             return false;
         }
 
         if (state?.blockedEntryId === latestEntryId) return false;
         if (state?.timer || state?.inFlight) return false;
 
-        const timer = this.runtime.scheduler.set(0, () => {
+        let timer: ScheduledTask | undefined;
+        const registration = { fired: false };
+        const nextState: AutoCompactionSessionState = {
+            lastTriggeredEntryId: state?.lastTriggeredEntryId,
+            blockedEntryId: state?.blockedEntryId,
+            inFlight: state?.inFlight ?? false,
+            runId: state?.runId,
+        };
+
+        this.sessions.set(sessionId, nextState);
+
+        timer = this.runtime.scheduler.set(0, () => {
+            registration.fired = true;
+
             const latestState = this.sessions.get(sessionId);
-            if (latestState?.timer === timer) {
+            if (timer !== undefined && latestState?.timer === timer) {
                 this.sessions.set(sessionId, { ...latestState, timer: undefined });
             }
 
@@ -52,12 +68,12 @@ export class CodexAutoCompactionScheduler {
             }
         });
 
-        this.sessions.set(sessionId, {
-            lastTriggeredEntryId: state?.lastTriggeredEntryId,
-            blockedEntryId: state?.blockedEntryId,
-            inFlight: state?.inFlight ?? false,
-            timer,
-        });
+        if (!registration.fired) {
+            const latestState = this.sessions.get(sessionId);
+            if (latestState === nextState) {
+                this.sessions.set(sessionId, { ...latestState, timer });
+            }
+        }
 
         return true;
     }
@@ -100,31 +116,33 @@ export class CodexAutoCompactionScheduler {
         if (state?.blockedEntryId === latestEntryId) return false;
         if (state?.lastTriggeredEntryId === latestEntryId) return false;
 
+        const runId = ++this.nextRunId;
         this.sessions.set(sessionId, {
             lastTriggeredEntryId: latestEntryId,
             blockedEntryId: state?.blockedEntryId,
             inFlight: true,
+            runId,
             timer: state?.timer,
         });
 
         try {
             ctx.compact({
-                onComplete: () => this.finish(sessionId),
-                onError: () => this.finish(sessionId),
+                onComplete: () => this.finish(sessionId, runId),
+                onError: () => this.finish(sessionId, runId),
             });
 
             return true;
         } catch {
-            this.finish(sessionId);
+            this.finish(sessionId, runId);
             return false;
         }
     }
 
-    private finish(sessionId: string): void {
+    private finish(sessionId: string, runId: number): void {
         const state = this.sessions.get(sessionId);
-        if (!state) return;
+        if (!state || state.runId !== runId) return;
 
-        this.sessions.set(sessionId, { ...state, inFlight: false });
+        this.sessions.set(sessionId, { ...state, inFlight: false, runId: undefined });
     }
 }
 

@@ -106,8 +106,11 @@ export function createSessionEventHandlers(deps: GoalRuntimeSessionHandlerContex
     );
   };
 
+  let sessionGeneration = 0;
+
   return {
     onSessionStart: (async (event, ctx) => {
+      const generation = ++sessionGeneration;
       continuation.clearPostCompactContinuationFallback();
       deps.providerLimitAutoResume.clear();
       stateController.reloadFromSession(ctx);
@@ -120,6 +123,10 @@ export function createSessionEventHandlers(deps: GoalRuntimeSessionHandlerContex
           "Resume paused goal?",
           `Goal: ${pausedGoal.objective}`,
         );
+        if (generation !== sessionGeneration) {
+          return;
+        }
+
         if (shouldResume) {
           resumeGoalWithContinuation(pausedGoal.goalId, "runtime", ctx);
           goalAccounting.beginAccounting();
@@ -131,6 +138,7 @@ export function createSessionEventHandlers(deps: GoalRuntimeSessionHandlerContex
     }) satisfies ExtensionHandler<SessionStartEvent>,
 
     onSessionTree: (async (_event, ctx) => {
+      sessionGeneration += 1;
       continuation.clearPostCompactContinuationFallback();
       deps.providerLimitAutoResume.clear();
       stateController.reloadFromSession(ctx);
@@ -185,6 +193,7 @@ export function createSessionEventHandlers(deps: GoalRuntimeSessionHandlerContex
     }) satisfies ExtensionHandler<SessionCompactEvent>,
 
     onSessionShutdown: (async (_event, ctx) => {
+      sessionGeneration += 1;
       continuation.clearPostCompactContinuationFallback();
       deps.providerLimitAutoResume.clear();
       continuation.clearPassthroughContinuationInput();

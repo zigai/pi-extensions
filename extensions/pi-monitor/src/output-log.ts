@@ -27,6 +27,8 @@ export class OutputLog {
     }
 
     write(data: string | Uint8Array): void {
+        if (this.failed) return;
+
         if (this.closed) {
             this.appendDirectly(data);
             return;
@@ -39,8 +41,6 @@ export class OutputLog {
             this.lateBytes += Buffer.byteLength(data);
             return;
         }
-
-        if (this.failed) return;
 
         this.stream.write(data);
 

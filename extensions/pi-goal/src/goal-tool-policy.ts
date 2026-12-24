@@ -20,7 +20,7 @@ interface AppliedToolPolicy {
 }
 
 export interface GoalToolPolicyController {
-  startSession(sessionId: string): void;
+  startSession(sessionId: string, policy?: ActiveGoalToolPolicy): void;
   canInvoke(name: string): boolean;
   dispose(): void;
   configure(policy: ActiveGoalToolPolicy): void;
@@ -294,8 +294,11 @@ export function createGoalToolPolicyController(
     configure,
     release,
     sync,
-    startSession(nextSessionId) {
+    startSession(nextSessionId, policy) {
       restoreLocal();
+      if (policy !== undefined) {
+        configured = normalizeActiveGoalToolPolicy(["ask_user_question", ...policy.disabledTools]);
+      }
       sessionId = nextSessionId;
       delegated = false;
       currentGoal = null;

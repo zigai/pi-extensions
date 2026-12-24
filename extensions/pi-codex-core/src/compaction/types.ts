@@ -155,6 +155,7 @@ export type AutoCompactionSessionState = {
     readonly lastTriggeredEntryId?: string | undefined;
     readonly blockedEntryId?: string | undefined;
     readonly inFlight: boolean;
+    readonly runId?: number | undefined;
     readonly timer?: ScheduledTask | undefined;
 };
 

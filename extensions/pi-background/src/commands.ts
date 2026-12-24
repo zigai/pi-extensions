@@ -434,6 +434,8 @@ export class BackgroundCommands {
             });
             if (job.deadlineReached) {
                 outcome = { state: "timed_out" };
+            } else if (job.controller.signal.aborted) {
+                outcome = { state: "stopped" };
             } else if (result.exitCode === null) {
                 outcome = { state: "failed", error: "The command ended without an exit code." };
             } else {
