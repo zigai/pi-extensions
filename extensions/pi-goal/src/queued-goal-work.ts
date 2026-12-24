@@ -51,17 +51,17 @@ type RewrittenQueuedGoalWorkMessage =
   | StaleQueuedGoalCustomMessage
   | StaleQueuedGoalUserMessage;
 
-type ProviderContextRewrite<TMessage extends QueuedGoalContextInput> = TMessage &
+type ProviderContextRewrite<Message extends QueuedGoalContextInput> = Message &
   RewrittenQueuedGoalWorkMessage;
 
-type QueuedGoalRewriteResult<TMessage extends QueuedGoalContextInput> =
-  | { messages: readonly TMessage[]; changed: false }
-  | { messages: TMessage[]; changed: true };
+type QueuedGoalRewriteResult<Message extends QueuedGoalContextInput> =
+  | { messages: readonly Message[]; changed: false }
+  | { messages: Message[]; changed: true };
 
-function mergeProviderContextMessage<TMessage extends QueuedGoalContextInput>(
-  original: TMessage,
+function mergeProviderContextMessage<Message extends QueuedGoalContextInput>(
+  original: Message,
   rewritten: RewrittenQueuedGoalWorkMessage,
-): ProviderContextRewrite<TMessage> {
+): ProviderContextRewrite<Message> {
   return {
     ...original,
     ...rewritten,
@@ -145,11 +145,11 @@ function supersededContinuationContextMessage(
   };
 }
 
-function dedupeActiveGoalContinuations<TMessage extends QueuedGoalContextInput>(
-  messages: readonly TMessage[],
+function dedupeActiveGoalContinuations<Message extends QueuedGoalContextInput>(
+  messages: readonly Message[],
   goal: ThreadGoal,
   resolveQueuedGoalWorkMessageId: (message: QueuedGoalContextInput) => string | null,
-): QueuedGoalRewriteResult<TMessage> {
+): QueuedGoalRewriteResult<Message> {
   const activeGoalId = goal.goalId;
   const indices: number[] = [];
   for (let index = 0; index < messages.length; index += 1) {
@@ -168,7 +168,7 @@ function dedupeActiveGoalContinuations<TMessage extends QueuedGoalContextInput>(
     return { messages, changed: false };
   }
 
-  let nextMessages: TMessage[] | null = null;
+  let nextMessages: Message[] | null = null;
   for (const index of indices.slice(0, -1)) {
     const message = messages[index];
     if (!message) {
@@ -239,8 +239,8 @@ function rewriteStaleQueuedGoalContextMessage(
   return staleGoalContinuationContextMessage(source, queuedGoalId, currentGoal);
 }
 
-export function applyQueuedGoalProviderContextRewrites<TMessage extends QueuedGoalContextInput>(
-  messages: readonly TMessage[],
+export function applyQueuedGoalProviderContextRewrites<Message extends QueuedGoalContextInput>(
+  messages: readonly Message[],
   options: {
     goal: ThreadGoal | null;
     resolveStaleQueuedGoalWorkMessageId: (message: QueuedGoalContextInput) => string | null;
@@ -249,8 +249,8 @@ export function applyQueuedGoalProviderContextRewrites<TMessage extends QueuedGo
       message: QueuedGoalContextInput,
     ) => string | null;
   },
-): QueuedGoalRewriteResult<TMessage> {
-  let rewrittenMessages: TMessage[] | null = null;
+): QueuedGoalRewriteResult<Message> {
+  let rewrittenMessages: Message[] | null = null;
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index];
     if (!message) {

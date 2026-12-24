@@ -16,23 +16,14 @@ import {
   isRecoveryPendingAttention,
   isSuccessfulAssistantTurn,
   reasonFromRecoveryPendingAttention,
-  recoveryAttentionMessage,
+  recoveryPausedAttentionMessage,
   recoveryPendingAttentionMessage,
 } from "../src/recovery.ts";
 import {
-  applyHostOverflowUserResetPersistence,
-  beginHostOverflowRecovery,
-  createGoalRecoveryMachine,
-  requireHostOverflowUserReset,
+  GoalRecoveryMachine,
   goalStartTurnStrategy,
-  isRepeatOverflowCompactionDue,
-  onRecoverySessionCompact,
-  planRecoveryForAssistantError,
-  planRecoveryForSilentContextOverflow,
   recoveryPhaseBlocksContinuation,
   recoveryPhaseNeedsUserStartTurn,
-  resetRecoveryMachine,
-  setRecoveryPendingAttention,
 } from "../src/recovery-machine.ts";
 
 test("detects context overflow error messages with host overflow classifier", () => {
@@ -184,13 +175,13 @@ test("recovery pending attention helpers round-trip structured reasons", () => {
   assert.equal(isRecoveryPendingAttention(null), false);
   assert.equal(reasonFromRecoveryPendingAttention(null), null);
   assert.equal(
-    recoveryAttentionMessage(reason),
+    recoveryPausedAttentionMessage(reason),
     `Goal needs attention (${reason}). Use /goal resume to continue.`,
   );
 });
 
 test("changing context overflow messages share one recovery signature and reach the host cap", () => {
-  const state = createGoalRecoveryMachine();
+  const state = new GoalRecoveryMachine();
 
   const messages = [
     "prompt is too long: 100000 tokens > 200000 maximum",
@@ -198,7 +189,7 @@ test("changing context overflow messages share one recovery signature and reach 
   ];
 
   for (const errorMessage of messages.slice(0, 1)) {
-    const action = planRecoveryForAssistantError(state, {
+    const action = state.planForAssistantError({
       role: "assistant",
       stopReason: "error",
       errorMessage,
@@ -206,7 +197,7 @@ test("changing context overflow messages share one recovery signature and reach 
     assert.equal(action.type, "noop");
   }
 
-  const finalAction = planRecoveryForAssistantError(state, {
+  const finalAction = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: messages[1]!,
@@ -231,19 +222,19 @@ test("counters reset transient attempts on signature change but preserve overflo
 });
 
 test("overflow compaction attempts survive intervening transient provider errors", () => {
-  const state = createGoalRecoveryMachine();
+  const state = new GoalRecoveryMachine();
 
-  const firstOverflow = planRecoveryForAssistantError(state, {
+  const firstOverflow = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "context_length_exceeded",
   });
   assert.equal(firstOverflow.type, "noop");
   assert.equal(state.counters.compactionAttempts, 1);
-  onRecoverySessionCompact(state);
+  state.onSessionCompact();
   assert.equal(state.counters.compactionAttempts, 1);
 
-  const transient = planRecoveryForAssistantError(state, {
+  const transient = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "websocket closed",
@@ -252,7 +243,7 @@ test("overflow compaction attempts survive intervening transient provider errors
   assert.equal(state.counters.compactionAttempts, 1);
   assert.equal(state.counters.signature, "websocket closed");
 
-  const secondOverflow = planRecoveryForAssistantError(state, {
+  const secondOverflow = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "context_length_exceeded",
@@ -262,7 +253,7 @@ test("overflow compaction attempts survive intervening transient provider errors
 });
 
 test("varied retryable transient errors stay active without tripping signature-scoped cap", () => {
-  const state = createGoalRecoveryMachine();
+  const state = new GoalRecoveryMachine();
 
   const errors = [
     "HTTP 500 internal server error",
@@ -272,7 +263,7 @@ test("varied retryable transient errors stay active without tripping signature-s
   ];
 
   for (const errorMessage of errors) {
-    const action = planRecoveryForAssistantError(state, {
+    const action = state.planForAssistantError({
       role: "assistant",
       stopReason: "error",
       errorMessage,
@@ -283,11 +274,11 @@ test("varied retryable transient errors stay active without tripping signature-s
 });
 
 test("repeated identical transient errors stay pending without host-default pause caps", () => {
-  const state = createGoalRecoveryMachine();
+  const state = new GoalRecoveryMachine();
   const errorMessage = "websocket closed";
 
   for (let index = 0; index < 10; index += 1) {
-    const action = planRecoveryForAssistantError(state, {
+    const action = state.planForAssistantError({
       role: "assistant",
       stopReason: "error",
       errorMessage,
@@ -313,8 +304,8 @@ test("createErrorRecoveryCounters starts empty", () => {
 });
 
 test("beginHostOverflowRecovery surfaces pending attention without pausing", () => {
-  const state = createGoalRecoveryMachine();
-  const result = beginHostOverflowRecovery(state);
+  const state = new GoalRecoveryMachine();
+  const result = state.beginHostOverflowRecovery();
   assert.deepEqual(result.attention, {
     kind: "pending",
     reason: HOST_OVERFLOW_RECOVERY_REASON,
@@ -328,52 +319,52 @@ test("beginHostOverflowRecovery surfaces pending attention without pausing", () 
 });
 
 test("resetRecoveryMachine clears active host overflow recovery but preserves user reset", () => {
-  const state = createGoalRecoveryMachine();
-  beginHostOverflowRecovery(state);
-  resetRecoveryMachine(state);
+  const state = new GoalRecoveryMachine();
+  state.beginHostOverflowRecovery();
+  state.reset();
   assert.equal(state.phase.kind, "hostOverflowNeedsUserStart");
   assert.equal(recoveryPhaseNeedsUserStartTurn(state.phase), true);
   assert.equal(recoveryPhaseBlocksContinuation(state.phase), false);
 });
 
 test("applyHostOverflowUserResetPersistence(false) keeps active host overflow recovery without user reset", () => {
-  const state = createGoalRecoveryMachine();
-  beginHostOverflowRecovery(state);
-  assert.equal(applyHostOverflowUserResetPersistence(state, false), true);
+  const state = new GoalRecoveryMachine();
+  state.beginHostOverflowRecovery();
+  assert.equal(state.applyHostOverflowUserResetPersistence(false), true);
   assert.equal(state.phase.kind, "hostOverflowRecovering");
   assert.equal(goalStartTurnStrategy(state.phase), "hiddenFollowUp");
 });
 
 test("beginHostOverflowRecovery skips cap-reset persistence when user reset already required", () => {
-  const state = createGoalRecoveryMachine();
+  const state = new GoalRecoveryMachine();
   state.phase = { kind: "hostOverflowNeedsUserStart" };
-  const result = beginHostOverflowRecovery(state);
+  const result = state.beginHostOverflowRecovery();
   assert.equal(result.persistHostOverflowCapReset, false);
   assert.equal(state.phase.kind, "hostOverflowRecoveringNeedsUserStart");
 });
 
 test("requireHostOverflowUserReset records session-level user start without active recovery", () => {
-  const state = createGoalRecoveryMachine();
-  assert.equal(requireHostOverflowUserReset(state), true);
+  const state = new GoalRecoveryMachine();
+  assert.equal(state.requireHostOverflowUserReset(), true);
   assert.equal(state.phase.kind, "hostOverflowNeedsUserStart");
   assert.equal(state.attention, null);
   assert.equal(recoveryPhaseBlocksContinuation(state.phase), false);
   assert.equal(recoveryPhaseNeedsUserStartTurn(state.phase), true);
   assert.equal(goalStartTurnStrategy(state.phase), "userFollowUp");
-  assert.equal(requireHostOverflowUserReset(state), false);
+  assert.equal(state.requireHostOverflowUserReset(), false);
   assert.equal(state.phase.kind, "hostOverflowNeedsUserStart");
 });
 
 test("recovery session compact preserves overflow attempt counts after host compaction", () => {
-  const state = createGoalRecoveryMachine();
-  beginHostOverflowRecovery(state);
+  const state = new GoalRecoveryMachine();
+  state.beginHostOverflowRecovery();
   state.counters = {
     signature: CONTEXT_OVERFLOW_SIGNATURE,
     transientAttempts: 2,
     compactionAttempts: 1,
   };
 
-  onRecoverySessionCompact(state);
+  state.onSessionCompact();
   assert.equal(state.counters.compactionAttempts, 1);
   assert.equal(state.counters.transientAttempts, 0);
   assert.equal(state.counters.signature, CONTEXT_OVERFLOW_SIGNATURE);
@@ -381,16 +372,15 @@ test("recovery session compact preserves overflow attempt counts after host comp
 });
 
 test("recovery session compact preserves non-overflow pending attention and counters", () => {
-  const state = createGoalRecoveryMachine();
-  const action = planRecoveryForAssistantError(state, {
+  const state = new GoalRecoveryMachine();
+  const action = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "websocket closed",
   });
   assert.equal(action.type, "pending");
-  setRecoveryPendingAttention(state, action.reason);
-
-  onRecoverySessionCompact(state);
+  state.setPendingAttention(action.reason);
+  state.onSessionCompact();
   assert.equal(state.counters.transientAttempts, 1);
   assert.equal(state.counters.signature, "websocket closed");
   assert.deepEqual(state.attention, {
@@ -400,13 +390,13 @@ test("recovery session compact preserves non-overflow pending attention and coun
 });
 
 test("recovery plans pause after compaction cap even when compaction attempts are already exhausted", () => {
-  const state = createGoalRecoveryMachine();
+  const state = new GoalRecoveryMachine();
   state.counters = {
     signature: CONTEXT_OVERFLOW_SIGNATURE,
     transientAttempts: 0,
     compactionAttempts: 1,
   };
-  const action = planRecoveryForAssistantError(state, {
+  const action = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "context_length_exceeded",
@@ -415,23 +405,23 @@ test("recovery plans pause after compaction cap even when compaction attempts ar
 });
 
 test("silent context overflow increments compaction attempts like error overflows", () => {
-  const state = createGoalRecoveryMachine();
-  const action = planRecoveryForSilentContextOverflow(state);
+  const state = new GoalRecoveryMachine();
+  const action = state.planForSilentContextOverflow();
   assert.equal(action.type, "noop");
   assert.equal(state.counters.compactionAttempts, 1);
   assert.equal(state.counters.signature, CONTEXT_OVERFLOW_SIGNATURE);
 });
 
 test("repeat overflow compaction is due once host recovery cap is reached", () => {
-  const state = createGoalRecoveryMachine();
-  assert.equal(isRepeatOverflowCompactionDue(state), false);
-  planRecoveryForSilentContextOverflow(state);
-  assert.equal(isRepeatOverflowCompactionDue(state), true);
+  const state = new GoalRecoveryMachine();
+  assert.equal(state.isRepeatOverflowCompactionDue(), false);
+  state.planForSilentContextOverflow();
+  assert.equal(state.isRepeatOverflowCompactionDue(), true);
 });
 
 test("retryable transient errors surface pending attention instead of pausing", () => {
-  const state = createGoalRecoveryMachine();
-  const action = planRecoveryForAssistantError(state, {
+  const state = new GoalRecoveryMachine();
+  const action = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "exceeded request buffer limit while retrying upstream",
@@ -441,14 +431,14 @@ test("retryable transient errors surface pending attention instead of pausing", 
 });
 
 test("recovery plans noop for first overflow and pending for first transient error", () => {
-  const overflow = planRecoveryForAssistantError(createGoalRecoveryMachine(), {
+  const overflow = new GoalRecoveryMachine().planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "context_length_exceeded",
   });
   assert.equal(overflow.type, "noop");
 
-  const transient = planRecoveryForAssistantError(createGoalRecoveryMachine(), {
+  const transient = new GoalRecoveryMachine().planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "websocket closed",
@@ -457,8 +447,8 @@ test("recovery plans noop for first overflow and pending for first transient err
 });
 
 test("non-retryable provider errors pause immediately", () => {
-  const state = createGoalRecoveryMachine();
-  const action = planRecoveryForAssistantError(state, {
+  const state = new GoalRecoveryMachine();
+  const action = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "invalid tool call state: malformed function arguments",
@@ -471,8 +461,8 @@ test("non-retryable provider errors pause immediately", () => {
 });
 
 test("terminal provider-limit errors pause immediately instead of pending host retry", () => {
-  const state = createGoalRecoveryMachine();
-  const action = planRecoveryForAssistantError(state, {
+  const state = new GoalRecoveryMachine();
+  const action = state.planForAssistantError({
     role: "assistant",
     stopReason: "error",
     errorMessage: "insufficient_quota 429",

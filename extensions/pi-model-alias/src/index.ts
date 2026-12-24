@@ -1,9 +1,4 @@
-import {
-    ModelRegistry,
-    ModelRuntime,
-    type ExtensionAPI,
-    type ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import { ModelRegistry, ModelRuntime, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { registerExtensionDiagnostics } from "@zigai/pi-extension-internals";
 import { installModelSelectorProviderPatch } from "./model-selector-patch.ts";
@@ -14,48 +9,16 @@ import {
 } from "./scoped-model-selector-patch.ts";
 import {
     aliasForProviderRequest,
-    isProviderPayloadObject,
+    isProviderPayload,
     rewritePayloadModel,
 } from "./provider-payload.ts";
 import { installRegistryPatch, getNativeModels } from "./registry-patch.ts";
 import { AliasPolicy } from "./alias-policy.ts";
-import {
-    loadModelAliasSettings,
-    type LoadedModelAliasSettings,
-    type ModelAliasSettingsLoadState,
-} from "./settings.ts";
-
-type ModelAliasExtensionState = ModelAliasSettingsLoadState & { reportedDiagnosticKey?: string };
-
-function reportConfigError(
-    state: ModelAliasExtensionState,
-    ctx: ExtensionContext,
-    loaded: LoadedModelAliasSettings,
-): void {
-    if (loaded.diagnostic === undefined) {
-        state.reportedDiagnosticKey = undefined;
-        return;
-    }
-
-    const diagnosticKey = `${loaded.path}:${loaded.mtimeMs}:${loaded.diagnostic}`;
-    if (state.reportedDiagnosticKey === diagnosticKey) return;
-
-    state.reportedDiagnosticKey = diagnosticKey;
-    ctx.ui.notify(loaded.diagnostic, "error");
-}
-
-function setConfigContext(state: ModelAliasExtensionState, ctx: ExtensionContext): void {
-    const projectTrusted = ctx.isProjectTrusted();
-    if (state.configCwd !== ctx.cwd || state.projectTrusted !== projectTrusted) {
-        state.configCache = undefined;
-    }
-    state.configCwd = ctx.cwd;
-    state.projectTrusted = projectTrusted;
-}
+import { ModelAliasSettingsStore } from "./settings.ts";
 
 export default function modelAliasExtension(pi: ExtensionAPI): void {
-    const state: ModelAliasExtensionState = {};
-    const policy = new AliasPolicy({ loadSettings: () => loadModelAliasSettings(state) });
+    const settingsStore = new ModelAliasSettingsStore();
+    const policy = new AliasPolicy({ loadSettings: () => settingsStore.load() });
     installRegistryPatch(ModelRegistry.prototype, policy);
 
     let runtimePatch = installModelRuntimeAliasPatch(ModelRuntime.prototype, policy);
@@ -67,12 +30,11 @@ export default function modelAliasExtension(pi: ExtensionAPI): void {
         runtimePatch ??= installModelRuntimeAliasPatch(ModelRuntime.prototype, policy);
         installModelSelectorProviderPatch(policy);
         scopedInterception = installScopedModelsProviderPatchFromPi(policy);
-        setConfigContext(state, ctx);
+        settingsStore.setContext(ctx);
 
         const registry = ctx.modelRegistry;
         installRegistryPatch(registry, policy);
-        reportConfigError(
-            state,
+        settingsStore.reportError(
             ctx,
             policy.load(() => getNativeModels(registry), true),
         );
@@ -86,21 +48,20 @@ export default function modelAliasExtension(pi: ExtensionAPI): void {
     });
 
     pi.on("turn_start", (_event, ctx) => {
-        setConfigContext(state, ctx);
-        reportConfigError(
-            state,
+        settingsStore.setContext(ctx);
+        settingsStore.reportError(
             ctx,
             policy.load(() => getNativeModels(ctx.modelRegistry), true),
         );
     });
 
     pi.on("before_provider_request", (event, ctx) => {
-        setConfigContext(state, ctx);
+        settingsStore.setContext(ctx);
 
         const loaded = policy.load(() => getNativeModels(ctx.modelRegistry), true);
-        reportConfigError(state, ctx, loaded);
+        settingsStore.reportError(ctx, loaded);
 
-        if (!isProviderPayloadObject(event.payload)) return undefined;
+        if (!isProviderPayload(event.payload)) return undefined;
 
         const alias = aliasForProviderRequest(event.payload, ctx.model, loaded.settings);
         if (alias === undefined) return undefined;

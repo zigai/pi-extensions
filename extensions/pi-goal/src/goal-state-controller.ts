@@ -9,13 +9,7 @@ import {
   type GoalTransitionEffectHandlers,
   type GoalTransitionRequest,
 } from "./goal-transition.ts";
-import {
-  applyHostOverflowUserResetPersistence,
-  beginHostOverflowRecovery,
-  requireHostOverflowUserReset,
-  syncHostOverflowUserResetFromSession,
-  type GoalRecoveryMachineState,
-} from "./recovery-machine.ts";
+import type { GoalRecoveryMachine } from "./recovery-machine.ts";
 import {
   goalsEquivalent,
   hostOverflowCapResetEntry,
@@ -32,7 +26,7 @@ import {
 interface GoalStateControllerDeps {
   pi: Pick<ExtensionAPI, "appendEntry">;
   persistence: GoalPersistence;
-  getRecoveryState: () => GoalRecoveryMachineState;
+  getRecoveryState: () => GoalRecoveryMachine;
   transitionEffectHandlers: GoalTransitionEffectHandlers;
   syncGoalToolPolicy: (goal: ThreadGoal | null) => void;
   refreshUi: (ctx: StatusContext) => void;
@@ -117,7 +111,7 @@ export function createGoalStateController(deps: GoalStateControllerDeps) {
   };
 
   const persistHostOverflowUserReset = (needsReset: boolean): void => {
-    if (!applyHostOverflowUserResetPersistence(deps.getRecoveryState(), needsReset)) {
+    if (!deps.getRecoveryState().applyHostOverflowUserResetPersistence(needsReset)) {
       return;
     }
 
@@ -132,11 +126,11 @@ export function createGoalStateController(deps: GoalStateControllerDeps) {
     if (hasActiveGoal) {
       applyGoalTransitionEffects([{ type: "clearContinuation" }], deps.transitionEffectHandlers);
 
-      const { persistHostOverflowCapReset } = beginHostOverflowRecovery(deps.getRecoveryState());
+      const { persistHostOverflowCapReset } = deps.getRecoveryState().beginHostOverflowRecovery();
       shouldPersist = persistHostOverflowCapReset;
       deps.refreshUi(ctx);
     } else {
-      shouldPersist = requireHostOverflowUserReset(deps.getRecoveryState());
+      shouldPersist = deps.getRecoveryState().requireHostOverflowUserReset();
     }
 
     if (shouldPersist) {
@@ -153,7 +147,7 @@ export function createGoalStateController(deps: GoalStateControllerDeps) {
     deps.persistence.setGoalSnapshot(reconstructed);
     deps.persistence.syncPersistedSnapshot(reconstructed);
     deps.syncGoalToolPolicy(reconstructed);
-    syncHostOverflowUserResetFromSession(deps.getRecoveryState(), hostOverflowCapNeedsUserReset);
+    deps.getRecoveryState().syncHostOverflowUserResetFromSession(hostOverflowCapNeedsUserReset);
 
     applyGoalTransitionEffects(
       reloadGoalRuntimeEffects(previousGoalId, reconstructed),

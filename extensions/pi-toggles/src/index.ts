@@ -232,7 +232,7 @@ export default function extension(pi: ExtensionAPI): void | Promise<void> {
 
     pi.on("input", async (event, ctx) => {
         await service?.refresh(event.text);
-        const decision = service?.canInvokeSkill(event.text);
+        const decision = service?.checkSkillInvocation(event.text);
         if (decision?.allowed === false) {
             if (ctx.hasUI) {
                 ctx.ui.notify(decision.reason, "warning");
@@ -271,7 +271,7 @@ export default function extension(pi: ExtensionAPI): void | Promise<void> {
     });
 
     pi.on("tool_call", (event) => {
-        const decision = service?.canInvokeTool(event.toolName);
+        const decision = service?.checkToolInvocation(event.toolName);
         if (decision?.allowed === false) {
             return { block: true, reason: decision.reason };
         }

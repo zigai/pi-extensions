@@ -594,35 +594,9 @@ async function applyPatchHunksOrThrow(
 
     if (hunks.length === 0) throw new ApplyPatchError("compute", "No files were modified.");
 
-    throwIfAborted(options.signal);
     const fileSystem = options.fileSystem ?? nodeFileSystem;
     const root = normalize(resolve(cwd));
-    const plan = await preflightPatchHunks(hunks, root, fileSystem, options.signal);
-    const committed: CommittedPatchChange[] = [];
-    const uncertainPaths = new Set<string>();
-
-    try {
-        for (const mutation of plan) {
-            await executePlannedMutation(
-                mutation,
-                fileSystem,
-                committed,
-                uncertainPaths,
-                options.signal,
-            );
-        }
-    } catch (cause: unknown) {
-        const error = classifyApplyPatchFailure(cause);
-        if (committed.length > 0 || uncertainPaths.size > 0) {
-            throw new ApplyPatchExecutionError(error, buildApplyPatchResult(committed), [
-                ...uncertainPaths,
-            ]);
-        }
-
-        throw error;
-    }
-
-    return buildApplyPatchResult(committed);
+    return new PatchExecutor(fileSystem, options.signal).execute(hunks, root);
 }
 
 export function formatApplyPatchError(error: ApplyPatchError): string {
@@ -793,223 +767,379 @@ function ensureCurrentUpdateChunk(hunk: MutableUpdateFileHunk): MutableUpdateFil
     return chunk;
 }
 
-async function preflightPatchHunks(
-    hunks: readonly ApplyPatchHunk[],
-    root: string,
-    fileSystem: ApplyPatchFileSystem,
-    signal: AbortSignal | undefined,
-): Promise<PlannedPatchMutation[]> {
-    const plan: PlannedPatchMutation[] = [];
-    const virtualFiles = new Map<string, FileSnapshot>();
-    const lexicalPathByPhysicalPath = new Map<string, string>();
+class PatchExecutor {
+    private readonly fileSystem: ApplyPatchFileSystem;
+    private readonly signal: AbortSignal | undefined;
+    private readonly committed: CommittedPatchChange[] = [];
+    private readonly uncertainPaths = new Set<string>();
 
-    const registerPath = async (absolutePath: string): Promise<void> => {
-        const physicalPath = normalize(
-            await resolvePhysicalPath(fileSystem, absolutePath, new Set<string>()),
-        );
-        const existingLexicalPath = lexicalPathByPhysicalPath.get(physicalPath);
-        if (existingLexicalPath !== undefined && existingLexicalPath !== absolutePath) {
-            throw new ApplyPatchError(
-                "compute",
-                `Patch paths ${existingLexicalPath} and ${absolutePath} resolve to the same filesystem target`,
+    constructor(fileSystem: ApplyPatchFileSystem, signal?: AbortSignal) {
+        this.fileSystem = fileSystem;
+        this.signal = signal;
+    }
+
+    async execute(hunks: readonly ApplyPatchHunk[], root: string): Promise<ApplyPatchResult> {
+        this.throwIfAborted();
+        const plan = await this.preflight(hunks, root);
+
+        try {
+            for (const mutation of plan) {
+                await this.executePlannedMutation(mutation);
+            }
+        } catch (cause: unknown) {
+            const error = classifyApplyPatchFailure(cause);
+            if (this.committed.length > 0 || this.uncertainPaths.size > 0) {
+                throw new ApplyPatchExecutionError(error, buildApplyPatchResult(this.committed), [
+                    ...this.uncertainPaths,
+                ]);
+            }
+
+            throw error;
+        }
+
+        return buildApplyPatchResult(this.committed);
+    }
+
+    private async preflight(
+        hunks: readonly ApplyPatchHunk[],
+        root: string,
+    ): Promise<PlannedPatchMutation[]> {
+        const plan: PlannedPatchMutation[] = [];
+        const virtualFiles = new Map<string, FileSnapshot>();
+        const lexicalPathByPhysicalPath = new Map<string, string>();
+
+        const registerPath = async (absolutePath: string): Promise<void> => {
+            const physicalPath = normalize(
+                await this.resolvePhysicalPath(absolutePath, new Set<string>()),
             );
-        }
+            const existingLexicalPath = lexicalPathByPhysicalPath.get(physicalPath);
+            if (existingLexicalPath !== undefined && existingLexicalPath !== absolutePath) {
+                throw new ApplyPatchError(
+                    "compute",
+                    `Patch paths ${existingLexicalPath} and ${absolutePath} resolve to the same filesystem target`,
+                );
+            }
 
-        lexicalPathByPhysicalPath.set(physicalPath, absolutePath);
-    };
+            lexicalPathByPhysicalPath.set(physicalPath, absolutePath);
+        };
 
-    const snapshot = async (absolutePath: string): Promise<FileSnapshot> => {
-        const existing = virtualFiles.get(absolutePath);
-        if (existing !== undefined) return existing;
+        const snapshot = async (absolutePath: string): Promise<FileSnapshot> => {
+            const existing = virtualFiles.get(absolutePath);
+            if (existing !== undefined) return existing;
 
-        const loaded = await readFileSnapshot(fileSystem, absolutePath);
-        virtualFiles.set(absolutePath, loaded);
+            const loaded = await this.readFileSnapshot(absolutePath);
+            virtualFiles.set(absolutePath, loaded);
 
-        return loaded;
-    };
+            return loaded;
+        };
 
-    for (const hunk of hunks) {
-        throwIfAborted(signal);
-        const absolutePath = resolvePatchPath(root, hunk.path);
-        await registerPath(absolutePath);
+        for (const hunk of hunks) {
+            this.throwIfAborted();
+            const absolutePath = resolvePatchPath(root, hunk.path);
+            await registerPath(absolutePath);
 
-        const before = await snapshot(absolutePath);
+            const before = await snapshot(absolutePath);
 
-        if (hunk.type === "add") {
+            if (hunk.type === "add") {
+                plan.push({
+                    type: "add",
+                    patchPath: hunk.path,
+                    absolutePath,
+                    contents: hunk.contents,
+                    before,
+                });
+                virtualFiles.set(absolutePath, fileSnapshot(hunk.contents));
+                continue;
+            }
+
+            const originalContents = requireFileSnapshot(before, absolutePath, hunk.type);
+            if (hunk.type === "delete") {
+                plan.push({
+                    type: "delete",
+                    patchPath: hunk.path,
+                    absolutePath,
+                    content: originalContents,
+                    before,
+                });
+                virtualFiles.set(absolutePath, missingSnapshot());
+                continue;
+            }
+
+            const newContents = deriveNewContentsFromChunks(
+                originalContents,
+                absolutePath,
+                hunk.chunks,
+            );
+            const absoluteMovePath =
+                hunk.movePath === undefined ? undefined : resolvePatchPath(root, hunk.movePath);
+            if (absoluteMovePath === absolutePath) {
+                throw new ApplyPatchError(
+                    "compute",
+                    `Cannot move ${absolutePath} onto the same path`,
+                );
+            }
+
+            if (absoluteMovePath !== undefined) await registerPath(absoluteMovePath);
+
+            const moveBefore =
+                absoluteMovePath === undefined ? undefined : await snapshot(absoluteMovePath);
+
             plan.push({
-                type: "add",
+                type: "update",
                 patchPath: hunk.path,
                 absolutePath,
-                contents: hunk.contents,
+                movePatchPath: hunk.movePath,
+                absoluteMovePath,
+                originalContents,
+                newContents,
                 before,
+                moveBefore,
             });
-            virtualFiles.set(absolutePath, fileSnapshot(hunk.contents));
-            continue;
+
+            if (absoluteMovePath === undefined) {
+                virtualFiles.set(absolutePath, fileSnapshot(newContents));
+            } else {
+                virtualFiles.set(absolutePath, missingSnapshot());
+                virtualFiles.set(absoluteMovePath, fileSnapshot(newContents));
+            }
         }
 
-        const originalContents = requireFileSnapshot(before, absolutePath, hunk.type);
-        if (hunk.type === "delete") {
-            plan.push({
-                type: "delete",
-                patchPath: hunk.path,
-                absolutePath,
-                content: originalContents,
-                before,
+        return plan;
+    }
+
+    private async executePlannedMutation(mutation: PlannedPatchMutation): Promise<void> {
+        if (mutation.type === "add") {
+            await this.verifyMutationSnapshot(mutation.absolutePath, mutation.before);
+            this.throwIfAborted();
+            await this.writeFileWithMissingParentRetry(mutation.absolutePath, mutation.contents);
+            this.committed.push({
+                action: "added",
+                patchPath: mutation.patchPath,
+                change: {
+                    type: "add",
+                    path: mutation.absolutePath,
+                    content: mutation.contents,
+                    overwrittenContent: snapshotContents(mutation.before),
+                },
             });
-            virtualFiles.set(absolutePath, missingSnapshot());
-            continue;
+
+            return;
         }
 
-        const newContents = deriveNewContentsFromChunks(
-            originalContents,
-            absolutePath,
-            hunk.chunks,
-        );
-        const absoluteMovePath =
-            hunk.movePath === undefined ? undefined : resolvePatchPath(root, hunk.movePath);
-        if (absoluteMovePath === absolutePath) {
-            throw new ApplyPatchError("compute", `Cannot move ${absolutePath} onto the same path`);
+        if (mutation.type === "delete") {
+            await this.verifyMutationSnapshot(mutation.absolutePath, mutation.before);
+            this.throwIfAborted();
+            await this.removeFile(
+                mutation.absolutePath,
+                `Failed to delete file ${mutation.absolutePath}`,
+            );
+            this.committed.push({
+                action: "deleted",
+                patchPath: mutation.patchPath,
+                change: {
+                    type: "delete",
+                    path: mutation.absolutePath,
+                    content: mutation.content,
+                },
+            });
+
+            return;
         }
 
-        if (absoluteMovePath !== undefined) await registerPath(absoluteMovePath);
+        if (mutation.absoluteMovePath === undefined || mutation.movePatchPath === undefined) {
+            await this.verifyMutationSnapshot(mutation.absolutePath, mutation.before);
+            this.throwIfAborted();
+            await this.writeFileWithContext(mutation.absolutePath, mutation.newContents);
+            this.committed.push({
+                action: "modified",
+                patchPath: mutation.patchPath,
+                change: {
+                    type: "update",
+                    path: mutation.absolutePath,
+                    movePath: undefined,
+                    oldContent: mutation.originalContents,
+                    newContent: mutation.newContents,
+                    overwrittenMoveContent: undefined,
+                },
+            });
 
-        const moveBefore =
-            absoluteMovePath === undefined ? undefined : await snapshot(absoluteMovePath);
-
-        plan.push({
-            type: "update",
-            patchPath: hunk.path,
-            absolutePath,
-            movePatchPath: hunk.movePath,
-            absoluteMovePath,
-            originalContents,
-            newContents,
-            before,
-            moveBefore,
-        });
-
-        if (absoluteMovePath === undefined) {
-            virtualFiles.set(absolutePath, fileSnapshot(newContents));
-        } else {
-            virtualFiles.set(absolutePath, missingSnapshot());
-            virtualFiles.set(absoluteMovePath, fileSnapshot(newContents));
+            return;
         }
-    }
 
-    return plan;
-}
+        if (mutation.moveBefore === undefined) {
+            throw new ApplyPatchError("compute", "Move destination snapshot was not planned");
+        }
 
-async function executePlannedMutation(
-    mutation: PlannedPatchMutation,
-    fileSystem: ApplyPatchFileSystem,
-    committed: CommittedPatchChange[],
-    uncertainPaths: Set<string>,
-    signal: AbortSignal | undefined,
-): Promise<void> {
-    if (mutation.type === "add") {
-        await verifyMutationSnapshot(fileSystem, mutation.absolutePath, mutation.before);
-        throwIfAborted(signal);
-        await writeFileWithMissingParentRetry(
-            fileSystem,
+        await this.verifyMutationSnapshot(mutation.absolutePath, mutation.before);
+        await this.verifyMutationSnapshot(mutation.absoluteMovePath, mutation.moveBefore);
+        this.throwIfAborted();
+        await this.writeFileWithMissingParentRetry(mutation.absoluteMovePath, mutation.newContents);
+        this.committed.push(destinationWriteChange(mutation));
+
+        await this.verifyMutationSnapshot(mutation.absolutePath, mutation.before);
+        this.throwIfAborted();
+        await this.removeFile(
             mutation.absolutePath,
-            mutation.contents,
-            uncertainPaths,
-            signal,
+            `Failed to remove original ${mutation.absolutePath}`,
         );
-        committed.push({
-            action: "added",
-            patchPath: mutation.patchPath,
-            change: {
-                type: "add",
-                path: mutation.absolutePath,
-                content: mutation.contents,
-                overwrittenContent: snapshotContents(mutation.before),
-            },
-        });
 
-        return;
-    }
-
-    if (mutation.type === "delete") {
-        await verifyMutationSnapshot(fileSystem, mutation.absolutePath, mutation.before);
-        throwIfAborted(signal);
-        await removeFile(
-            fileSystem,
-            mutation.absolutePath,
-            `Failed to delete file ${mutation.absolutePath}`,
-        );
-        committed.push({
-            action: "deleted",
-            patchPath: mutation.patchPath,
-            change: { type: "delete", path: mutation.absolutePath, content: mutation.content },
-        });
-
-        return;
-    }
-
-    if (mutation.absoluteMovePath === undefined || mutation.movePatchPath === undefined) {
-        await verifyMutationSnapshot(fileSystem, mutation.absolutePath, mutation.before);
-        throwIfAborted(signal);
-        await writeFileWithContext(
-            fileSystem,
-            mutation.absolutePath,
-            mutation.newContents,
-            uncertainPaths,
-            signal,
-        );
-        committed.push({
+        this.committed.pop();
+        this.committed.push({
             action: "modified",
-            patchPath: mutation.patchPath,
+            patchPath: mutation.movePatchPath,
             change: {
                 type: "update",
                 path: mutation.absolutePath,
-                movePath: undefined,
+                movePath: mutation.absoluteMovePath,
                 oldContent: mutation.originalContents,
                 newContent: mutation.newContents,
-                overwrittenMoveContent: undefined,
+                overwrittenMoveContent: snapshotContents(mutation.moveBefore),
             },
         });
-
-        return;
     }
 
-    if (mutation.moveBefore === undefined) {
-        throw new ApplyPatchError("compute", "Move destination snapshot was not planned");
+    private async resolvePhysicalPath(
+        absolutePath: string,
+        seenLinks: Set<string>,
+    ): Promise<string> {
+        try {
+            return normalize(await this.fileSystem.realpath(absolutePath));
+        } catch (cause: unknown) {
+            if (hasNodeErrorCode(cause, "ELOOP")) {
+                throw new ApplyPatchError(
+                    "io",
+                    `Failed to resolve apply_patch path with a symbolic-link loop: ${absolutePath}`,
+                );
+            }
+
+            if (!hasNodeErrorCode(cause, "ENOENT") && !hasNodeErrorCode(cause, "ENOTDIR")) {
+                throw ioError(`Failed to resolve apply_patch path ${absolutePath}`, cause);
+            }
+        }
+
+        try {
+            const metadata = await this.fileSystem.lstat(absolutePath);
+            if (metadata.isSymbolicLink()) {
+                if (seenLinks.has(absolutePath)) {
+                    throw new ApplyPatchError(
+                        "io",
+                        `Failed to resolve apply_patch path with a symbolic-link loop: ${absolutePath}`,
+                    );
+                }
+
+                seenLinks.add(absolutePath);
+
+                const linkTarget = await this.fileSystem.readlink(absolutePath);
+                return await this.resolvePhysicalPath(
+                    resolve(dirname(absolutePath), linkTarget),
+                    seenLinks,
+                );
+            }
+
+            throw new ApplyPatchError("io", `Failed to resolve apply_patch path: ${absolutePath}`);
+        } catch (cause: unknown) {
+            if (cause instanceof ApplyPatchError) throw cause;
+
+            if (!hasNodeErrorCode(cause, "ENOENT") && !hasNodeErrorCode(cause, "ENOTDIR")) {
+                throw ioError(`Failed to resolve apply_patch path ${absolutePath}`, cause);
+            }
+        }
+
+        const parent = dirname(absolutePath);
+        if (parent === absolutePath) return absolutePath;
+
+        const physicalParent = await this.resolvePhysicalPath(parent, seenLinks);
+        return normalize(resolve(physicalParent, basename(absolutePath)));
     }
 
-    await verifyMutationSnapshot(fileSystem, mutation.absolutePath, mutation.before);
-    await verifyMutationSnapshot(fileSystem, mutation.absoluteMovePath, mutation.moveBefore);
-    throwIfAborted(signal);
-    await writeFileWithMissingParentRetry(
-        fileSystem,
-        mutation.absoluteMovePath,
-        mutation.newContents,
-        uncertainPaths,
-        signal,
-    );
-    committed.push(destinationWriteChange(mutation));
+    private async readFileSnapshot(absolutePath: string): Promise<FileSnapshot> {
+        try {
+            return fileSnapshot(await this.fileSystem.readFile(absolutePath));
+        } catch (cause: unknown) {
+            if (hasNodeErrorCode(cause, "ENOENT")) return missingSnapshot();
+            throw ioError(`Failed to read ${absolutePath}`, cause);
+        }
+    }
 
-    await verifyMutationSnapshot(fileSystem, mutation.absolutePath, mutation.before);
-    throwIfAborted(signal);
-    await removeFile(
-        fileSystem,
-        mutation.absolutePath,
-        `Failed to remove original ${mutation.absolutePath}`,
-    );
+    private async verifyMutationSnapshot(
+        absolutePath: string,
+        expected: FileSnapshot,
+    ): Promise<void> {
+        let actual: FileSnapshot;
+        try {
+            actual = await this.readFileSnapshot(absolutePath);
+        } catch (cause: unknown) {
+            const error = classifyApplyPatchFailure(cause);
+            throw new ApplyPatchError(
+                "conflict",
+                `apply_patch detected a concurrent change at ${absolutePath}: ${error.message}`,
+            );
+        }
 
-    committed.pop();
-    committed.push({
-        action: "modified",
-        patchPath: mutation.movePatchPath,
-        change: {
-            type: "update",
-            path: mutation.absolutePath,
-            movePath: mutation.absoluteMovePath,
-            oldContent: mutation.originalContents,
-            newContent: mutation.newContents,
-            overwrittenMoveContent: snapshotContents(mutation.moveBefore),
-        },
-    });
+        if (snapshotsEqual(expected, actual)) return;
+        throw new ApplyPatchError(
+            "conflict",
+            `apply_patch detected a concurrent change at ${absolutePath}; patch was not applied to stale contents`,
+        );
+    }
+
+    private async removeFile(absolutePath: string, context: string): Promise<void> {
+        try {
+            await this.fileSystem.removeFile(absolutePath);
+        } catch (cause: unknown) {
+            throw ioError(context, cause);
+        }
+    }
+
+    private async writeFileWithMissingParentRetry(
+        absolutePath: string,
+        contents: string,
+    ): Promise<void> {
+        this.throwIfAborted();
+
+        try {
+            await this.writeFileAttempt(absolutePath, contents);
+        } catch (cause: unknown) {
+            if (!hasNodeErrorCode(cause, "ENOENT")) {
+                throw ioError(`Failed to write file ${absolutePath}`, cause);
+            }
+
+            this.uncertainPaths.delete(absolutePath);
+
+            try {
+                this.throwIfAborted();
+                await this.fileSystem.mkdir(dirname(absolutePath));
+            } catch (mkdirCause: unknown) {
+                if (mkdirCause instanceof ApplyPatchError) throw mkdirCause;
+                throw ioError(
+                    `Failed to create parent directories for ${absolutePath}`,
+                    mkdirCause,
+                );
+            }
+
+            await this.writeFileWithContext(absolutePath, contents);
+        }
+    }
+
+    private async writeFileWithContext(absolutePath: string, contents: string): Promise<void> {
+        this.throwIfAborted();
+
+        try {
+            await this.writeFileAttempt(absolutePath, contents);
+        } catch (cause: unknown) {
+            throw ioError(`Failed to write file ${absolutePath}`, cause);
+        }
+    }
+
+    private async writeFileAttempt(absolutePath: string, contents: string): Promise<void> {
+        this.uncertainPaths.add(absolutePath);
+        await this.fileSystem.writeFile(absolutePath, contents);
+        this.uncertainPaths.delete(absolutePath);
+    }
+
+    private throwIfAborted(): void {
+        if (this.signal?.aborted) throw new ApplyPatchError("cancelled", "operation was aborted");
+    }
 }
 
 function destinationWriteChange(
@@ -1057,62 +1187,6 @@ function resolvePatchPath(root: string, patchPath: string): string {
               ? patchPath
               : resolve(root, patchPath),
     );
-}
-
-async function resolvePhysicalPath(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-    seenLinks: Set<string>,
-): Promise<string> {
-    try {
-        return normalize(await fileSystem.realpath(absolutePath));
-    } catch (cause: unknown) {
-        if (hasNodeErrorCode(cause, "ELOOP")) {
-            throw new ApplyPatchError(
-                "io",
-                `Failed to resolve apply_patch path with a symbolic-link loop: ${absolutePath}`,
-            );
-        }
-
-        if (!hasNodeErrorCode(cause, "ENOENT") && !hasNodeErrorCode(cause, "ENOTDIR")) {
-            throw ioError(`Failed to resolve apply_patch path ${absolutePath}`, cause);
-        }
-    }
-
-    try {
-        const metadata = await fileSystem.lstat(absolutePath);
-        if (metadata.isSymbolicLink()) {
-            if (seenLinks.has(absolutePath)) {
-                throw new ApplyPatchError(
-                    "io",
-                    `Failed to resolve apply_patch path with a symbolic-link loop: ${absolutePath}`,
-                );
-            }
-
-            seenLinks.add(absolutePath);
-
-            const linkTarget = await fileSystem.readlink(absolutePath);
-            return await resolvePhysicalPath(
-                fileSystem,
-                resolve(dirname(absolutePath), linkTarget),
-                seenLinks,
-            );
-        }
-
-        throw new ApplyPatchError("io", `Failed to resolve apply_patch path: ${absolutePath}`);
-    } catch (cause: unknown) {
-        if (cause instanceof ApplyPatchError) throw cause;
-
-        if (!hasNodeErrorCode(cause, "ENOENT") && !hasNodeErrorCode(cause, "ENOTDIR")) {
-            throw ioError(`Failed to resolve apply_patch path ${absolutePath}`, cause);
-        }
-    }
-
-    const parent = dirname(absolutePath);
-    if (parent === absolutePath) return absolutePath;
-
-    const physicalParent = await resolvePhysicalPath(fileSystem, parent, seenLinks);
-    return normalize(resolve(physicalParent, basename(absolutePath)));
 }
 
 function buildApplyPatchResult(committed: readonly CommittedPatchChange[]): ApplyPatchResult {
@@ -1292,117 +1366,9 @@ function requireFileSnapshot(
     throw new ApplyPatchError("io", `Failed to ${operation} missing file ${absolutePath}`);
 }
 
-async function readFileSnapshot(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-): Promise<FileSnapshot> {
-    try {
-        return fileSnapshot(await fileSystem.readFile(absolutePath));
-    } catch (cause: unknown) {
-        if (hasNodeErrorCode(cause, "ENOENT")) return missingSnapshot();
-        throw ioError(`Failed to read ${absolutePath}`, cause);
-    }
-}
-
-async function verifyMutationSnapshot(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-    expected: FileSnapshot,
-): Promise<void> {
-    let actual: FileSnapshot;
-    try {
-        actual = await readFileSnapshot(fileSystem, absolutePath);
-    } catch (cause: unknown) {
-        const error = classifyApplyPatchFailure(cause);
-        throw new ApplyPatchError(
-            "conflict",
-            `apply_patch detected a concurrent change at ${absolutePath}: ${error.message}`,
-        );
-    }
-
-    if (snapshotsEqual(expected, actual)) return;
-    throw new ApplyPatchError(
-        "conflict",
-        `apply_patch detected a concurrent change at ${absolutePath}; patch was not applied to stale contents`,
-    );
-}
-
 function snapshotsEqual(left: FileSnapshot, right: FileSnapshot): boolean {
     if (left.type !== right.type) return false;
     return left.type === "missing" || (right.type === "file" && left.contents === right.contents);
-}
-
-async function removeFile(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-    context: string,
-): Promise<void> {
-    try {
-        await fileSystem.removeFile(absolutePath);
-    } catch (cause: unknown) {
-        throw ioError(context, cause);
-    }
-}
-
-async function writeFileWithMissingParentRetry(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-    contents: string,
-    uncertainPaths: Set<string>,
-    signal: AbortSignal | undefined,
-): Promise<void> {
-    throwIfAborted(signal);
-
-    try {
-        await writeFileAttempt(fileSystem, absolutePath, contents, uncertainPaths);
-    } catch (cause: unknown) {
-        if (!hasNodeErrorCode(cause, "ENOENT")) {
-            throw ioError(`Failed to write file ${absolutePath}`, cause);
-        }
-
-        uncertainPaths.delete(absolutePath);
-
-        try {
-            throwIfAborted(signal);
-            await fileSystem.mkdir(dirname(absolutePath));
-        } catch (mkdirCause: unknown) {
-            if (mkdirCause instanceof ApplyPatchError) throw mkdirCause;
-            throw ioError(`Failed to create parent directories for ${absolutePath}`, mkdirCause);
-        }
-
-        await writeFileWithContext(fileSystem, absolutePath, contents, uncertainPaths, signal);
-    }
-}
-
-async function writeFileWithContext(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-    contents: string,
-    uncertainPaths: Set<string>,
-    signal: AbortSignal | undefined,
-): Promise<void> {
-    throwIfAborted(signal);
-
-    try {
-        await writeFileAttempt(fileSystem, absolutePath, contents, uncertainPaths);
-    } catch (cause: unknown) {
-        throw ioError(`Failed to write file ${absolutePath}`, cause);
-    }
-}
-
-async function writeFileAttempt(
-    fileSystem: ApplyPatchFileSystem,
-    absolutePath: string,
-    contents: string,
-    uncertainPaths: Set<string>,
-): Promise<void> {
-    uncertainPaths.add(absolutePath);
-    await fileSystem.writeFile(absolutePath, contents);
-    uncertainPaths.delete(absolutePath);
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-    if (signal?.aborted) throw new ApplyPatchError("cancelled", "operation was aborted");
 }
 
 function sequenceMatches(

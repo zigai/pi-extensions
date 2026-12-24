@@ -22,7 +22,7 @@ import { JsonObjectDecoder, JsonStringDecoder } from "../src/compaction/response
 import type { JsonValue } from "../src/compaction/types.ts";
 import type { CodexRuntime, ScheduledTask } from "../src/runtime.ts";
 
-export const TEST_THEME = makeTestTheme();
+export const testTheme = makeTestTheme();
 
 type HarnessInputEvent = {
     readonly type: "input";
@@ -285,7 +285,7 @@ export function makeExtensionHarness(initialActiveTools: readonly string[] = [])
         ): MessageComponent {
             const renderer = messageRenderers.get(type);
             assert.ok(renderer);
-            return renderer(message, options, TEST_THEME);
+            return renderer(message, options, testTheme);
         },
         async prepareProviderHeaders(
             headers: Record<string, string | null>,
@@ -478,12 +478,12 @@ type RenderContextOptions = {
     readonly showImages?: boolean;
 };
 
-type TestRenderContext<TState extends object, TArgs> = {
-    args: TArgs;
+type TestRenderContext<State extends object, Args> = {
+    args: Args;
     toolCallId: string;
     invalidate: () => void;
     lastComponent: undefined;
-    state: TState;
+    state: State;
     cwd: string;
     executionStarted: boolean;
     argsComplete: boolean;
@@ -501,21 +501,21 @@ export function renderComponent(component: { render(width: number): readonly str
     return component.render(200).join("\n");
 }
 
-export function makeRenderContext<TArgs>(
-    args: TArgs,
+export function makeRenderContext<Args>(
+    args: Args,
     state?: undefined,
     options?: RenderContextOptions,
-): TestRenderContext<Record<string, never>, TArgs>;
-export function makeRenderContext<TArgs, TState extends object>(
-    args: TArgs,
-    state: TState,
+): TestRenderContext<Record<string, never>, Args>;
+export function makeRenderContext<Args, State extends object>(
+    args: Args,
+    state: State,
     options?: RenderContextOptions,
-): TestRenderContext<TState, TArgs>;
-export function makeRenderContext<TArgs, TState extends object>(
-    args: TArgs,
-    state: TState | undefined,
+): TestRenderContext<State, Args>;
+export function makeRenderContext<Args, State extends object>(
+    args: Args,
+    state: State | undefined,
     options: RenderContextOptions = {},
-): TestRenderContext<TState | Record<string, never>, TArgs> {
+): TestRenderContext<State | Record<string, never>, Args> {
     return {
         args,
         toolCallId: "call-test",
@@ -556,12 +556,12 @@ function makeTestTheme(): Theme {
 }
 
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- SAFETY: testDouble is a type-assertion double builder for partial host fixtures.
-export function testDouble<TTarget>(
+export function testDouble<Target>(
     // oxlint-disable-next-line antislop/no-unknown-parameters -- SAFETY: testDouble receives partial host objects at test construction sites.
     value: unknown = {},
-): TTarget {
+): Target {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: The explicit fixture builders keep every implemented host member reviewable at the construction site.
-    return value as TTarget;
+    return value as Target;
 }
 
 export function messageEntry<Message>(id: string, parentId: string | null, message: Message) {

@@ -62,12 +62,12 @@ type NamingEventHandlers = {
     readonly session_shutdown: (event: SessionShutdownEvent, ctx: NamingContext) => Promise<void>;
 };
 
-type NamingExtensionAPI = Pick<ExtensionAPI, "setSessionName" | "getSessionName" | "exec"> & {
+type NamingExtensionApi = Pick<ExtensionAPI, "setSessionName" | "getSessionName" | "exec"> & {
     appendEntry(customType: string, data: SessionNamingState): void;
 
-    on<TEvent extends keyof NamingEventHandlers>(
-        event: TEvent,
-        handler: NamingEventHandlers[TEvent],
+    on<Event extends keyof NamingEventHandlers>(
+        event: Event,
+        handler: NamingEventHandlers[Event],
     ): void;
 };
 
@@ -301,9 +301,9 @@ async function completePickerModel(
             },
         ],
     };
-    const registryObj: object = ctx.modelRegistry;
-    if ("runtime" in registryObj && hasCompleteSimple(registryObj.runtime)) {
-        return registryObj.runtime.completeSimple(model, context, streamOptions);
+    const registry: object = ctx.modelRegistry;
+    if ("runtime" in registry && hasCompleteSimple(registry.runtime)) {
+        return registry.runtime.completeSimple(model, context, streamOptions);
     }
 
     const { completeSimple } = await import("@earendil-works/pi-ai/compat");
@@ -449,39 +449,41 @@ async function pickSessionName(options: PickSessionNameOptions): Promise<PickSes
     }
 }
 
-export default function extension(pi: NamingExtensionAPI): void {
-    let settings: ExtensionSettings | undefined;
-    let namingState: SessionNamingState | undefined;
-    let sessionGeneration = 0;
-    let nameRevision = 0;
-    let sessionAbortController: AbortController | undefined;
-    let activeAttempt: ActiveNamingAttempt | undefined;
-    let pickerDiagnosticShown = false;
-    let storedStateDiagnosticShown = false;
-    let pendingAutoName: string | undefined;
-    let namingBlockedReason: "modelUnavailable" | undefined;
-    let lastFailedAttempt: { readonly metrics: SessionMetrics; readonly atMs: number } | undefined;
-    const backgroundNamingTasks = new Set<Promise<void>>();
+class AutonameSessionController {
+    private readonly pi: NamingExtensionApi;
+    private settings: ExtensionSettings | undefined;
+    private namingState: SessionNamingState | undefined;
+    private sessionGeneration = 0;
+    private nameRevision = 0;
+    private sessionAbortController: AbortController | undefined;
+    private activeAttempt: ActiveNamingAttempt | undefined;
+    private pickerDiagnosticShown = false;
+    private storedStateDiagnosticShown = false;
+    private pendingAutoName: string | undefined;
+    private namingBlockedReason: "modelUnavailable" | undefined;
+    private lastFailedAttempt:
+        | { readonly metrics: SessionMetrics; readonly atMs: number }
+        | undefined;
+    private readonly backgroundNamingTasks = new Set<Promise<void>>();
 
-    const invalidateActiveAttempt = (): void => {
-        activeAttempt?.controller.abort();
-        activeAttempt = undefined;
-    };
+    constructor(pi: NamingExtensionApi) {
+        this.pi = pi;
+    }
 
-    pi.on("session_start", (_event, ctx) => {
-        sessionAbortController?.abort();
-        sessionAbortController = new AbortController();
-        invalidateActiveAttempt();
-        sessionGeneration += 1;
-        nameRevision = 0;
-        pickerDiagnosticShown = false;
-        storedStateDiagnosticShown = false;
-        pendingAutoName = undefined;
-        namingBlockedReason = undefined;
-        lastFailedAttempt = undefined;
+    startSession(ctx: NamingContext): void {
+        this.sessionAbortController?.abort();
+        this.sessionAbortController = new AbortController();
+        this.invalidateActiveAttempt();
+        this.sessionGeneration += 1;
+        this.nameRevision = 0;
+        this.pickerDiagnosticShown = false;
+        this.storedStateDiagnosticShown = false;
+        this.pendingAutoName = undefined;
+        this.namingBlockedReason = undefined;
+        this.lastFailedAttempt = undefined;
 
         const loaded = loadAutonameSessionSettings(ctx);
-        settings = loaded.settings;
+        this.settings = loaded.settings;
 
         if (ctx.hasUI) {
             for (const diagnostic of loaded.diagnostics) {
@@ -495,10 +497,10 @@ export default function extension(pi: NamingExtensionAPI): void {
             "zero",
             Date.now(),
         );
-        namingState = restored.state;
+        this.namingState = restored.state;
 
         if (restored.storedStateIssue !== undefined && ctx.hasUI) {
-            storedStateDiagnosticShown = true;
+            this.storedStateDiagnosticShown = true;
             ctx.ui.notify(
                 restored.storedStateIssue === "unsupportedVersion"
                     ? "Session naming state was written by an unsupported version and was ignored."
@@ -506,38 +508,38 @@ export default function extension(pi: NamingExtensionAPI): void {
                 "warning",
             );
         }
-    });
+    }
 
-    pi.on("session_info_changed", (event, ctx) => {
-        if (pendingAutoName !== undefined && event.name === pendingAutoName) {
-            pendingAutoName = undefined;
+    onSessionInfoChanged(name: string | undefined, ctx: NamingContext): void {
+        if (this.pendingAutoName !== undefined && name === this.pendingAutoName) {
+            this.pendingAutoName = undefined;
             return;
         }
 
-        pendingAutoName = undefined;
+        this.pendingAutoName = undefined;
 
         // A user-initiated rename invalidates any in-flight naming attempt:
         // the picked name was computed against the previous name state, and
         // applying it would overwrite the user's change.
-        nameRevision += 1;
-        invalidateActiveAttempt();
+        this.nameRevision += 1;
+        this.invalidateActiveAttempt();
 
         const currentMetrics = measureSession(ctx.sessionManager.getBranch());
-        namingState = createSessionNamingState({
-            initialNameSet: event.name !== undefined,
+        this.namingState = createSessionNamingState({
+            initialNameSet: name !== undefined,
             baseline: currentMetrics,
             baselineAtMs: Date.now(),
         });
-        pi.appendEntry(AUTONAME_STATE_ENTRY_TYPE, namingState);
-    });
+        this.pi.appendEntry(AUTONAME_STATE_ENTRY_TYPE, this.namingState);
+    }
 
-    pi.on("session_tree", (_event, ctx) => {
+    onSessionTree(ctx: NamingContext): void {
         // Branch navigation moves to a different conversation: invalidate any
         // in-flight attempt (its name would apply to a branch it never
         // inspected), then restore state from the newly active branch. A
         // branch without usable state is rebased onto its current activity.
-        invalidateActiveAttempt();
-        lastFailedAttempt = undefined;
+        this.invalidateActiveAttempt();
+        this.lastFailedAttempt = undefined;
 
         const restored = restoreNamingState(
             ctx.sessionManager.getBranch(),
@@ -545,10 +547,14 @@ export default function extension(pi: NamingExtensionAPI): void {
             "current",
             Date.now(),
         );
-        namingState = restored.state;
+        this.namingState = restored.state;
 
-        if (restored.storedStateIssue !== undefined && !storedStateDiagnosticShown && ctx.hasUI) {
-            storedStateDiagnosticShown = true;
+        if (
+            restored.storedStateIssue !== undefined &&
+            !this.storedStateDiagnosticShown &&
+            ctx.hasUI
+        ) {
+            this.storedStateDiagnosticShown = true;
             ctx.ui.notify(
                 restored.storedStateIssue === "unsupportedVersion"
                     ? "Session naming state was written by an unsupported version and was ignored."
@@ -557,43 +563,61 @@ export default function extension(pi: NamingExtensionAPI): void {
             );
         }
 
-        pi.appendEntry(AUTONAME_STATE_ENTRY_TYPE, namingState);
-    });
+        this.pi.appendEntry(AUTONAME_STATE_ENTRY_TYPE, this.namingState);
+    }
 
-    pi.on("model_select", () => {
+    onModelSelect(): void {
         // A model change may make a previously unavailable picker model usable.
-        namingBlockedReason = undefined;
-    });
+        this.namingBlockedReason = undefined;
+    }
 
-    const maybeNameSession = async (
-        ctx: NamingContext,
-        checkpoint: NamingCheckpoint,
-    ): Promise<void> => {
+    startBackgroundNaming(ctx: NamingContext, checkpoint: NamingCheckpoint): void {
+        const taskGeneration = this.sessionGeneration;
+        const task = this.maybeNameSession(ctx, checkpoint);
+        this.backgroundNamingTasks.add(task);
+        void task
+            .catch(() => {
+                if (
+                    taskGeneration === this.sessionGeneration &&
+                    this.sessionAbortController?.signal.aborted === false &&
+                    !this.pickerDiagnosticShown &&
+                    ctx.hasUI
+                ) {
+                    this.pickerDiagnosticShown = true;
+                    ctx.ui.notify("Session naming failed unexpectedly.", "warning");
+                }
+            })
+            .finally(() => {
+                this.backgroundNamingTasks.delete(task);
+            });
+    }
+
+    async maybeNameSession(ctx: NamingContext, checkpoint: NamingCheckpoint): Promise<void> {
         if (
-            settings === undefined ||
-            namingState === undefined ||
-            !settings.enabled ||
-            activeAttempt !== undefined
+            this.settings === undefined ||
+            this.namingState === undefined ||
+            !this.settings.enabled ||
+            this.activeAttempt !== undefined
         ) {
             return;
         }
 
-        if (namingBlockedReason !== undefined) {
+        if (this.namingBlockedReason !== undefined) {
             return;
         }
 
-        const pending = getPendingNamingPhase(settings, namingState);
+        const pending = getPendingNamingPhase(this.settings, this.namingState);
         if (
             pending === undefined ||
             (checkpoint.type === "prompt" &&
-                (pending.phase !== "initial" || settings.initialNaming.timing !== "prompt"))
+                (pending.phase !== "initial" || this.settings.initialNaming.timing !== "prompt"))
         ) {
             return;
         }
 
         const nowMs = Date.now();
         if (pending.trigger === "minutes") {
-            const { baseline, baselineAtMs } = namingState;
+            const { baseline, baselineAtMs } = this.namingState;
             if (
                 !hasReachedTrigger(
                     "minutes",
@@ -608,13 +632,13 @@ export default function extension(pi: NamingExtensionAPI): void {
             }
 
             if (
-                lastFailedAttempt !== undefined &&
+                this.lastFailedAttempt !== undefined &&
                 !hasReachedTrigger(
                     "minutes",
                     pending.threshold,
                     baseline,
-                    lastFailedAttempt.metrics,
-                    lastFailedAttempt.atMs,
+                    this.lastFailedAttempt.metrics,
+                    this.lastFailedAttempt.atMs,
                     nowMs,
                 )
             ) {
@@ -627,12 +651,12 @@ export default function extension(pi: NamingExtensionAPI): void {
             checkpoint.type === "prompt"
                 ? { ...measuredMetrics, messages: measuredMetrics.messages + 1 }
                 : measuredMetrics;
-        const request = getNamingRequest(settings, namingState, currentMetrics, nowMs);
+        const request = getNamingRequest(this.settings, this.namingState, currentMetrics, nowMs);
         if (
             request === undefined ||
-            sessionAbortController === undefined ||
+            this.sessionAbortController === undefined ||
             (checkpoint.type === "prompt" &&
-                (request.phase !== "initial" || settings.initialNaming.timing !== "prompt"))
+                (request.phase !== "initial" || this.settings.initialNaming.timing !== "prompt"))
         ) {
             return;
         }
@@ -640,18 +664,18 @@ export default function extension(pi: NamingExtensionAPI): void {
         // After a failed attempt, retry only when the trigger is reached again
         // relative to the failed attempt (fresh activity or elapsed minutes).
         // This bounds repeated paid picker requests after persistent failures.
-        if (lastFailedAttempt !== undefined) {
+        if (this.lastFailedAttempt !== undefined) {
             const threshold =
                 request.phase === "initial"
-                    ? settings.initialNaming.threshold
-                    : settings.refreshNaming.threshold;
+                    ? this.settings.initialNaming.threshold
+                    : this.settings.refreshNaming.threshold;
             if (
                 !hasReachedTrigger(
                     request.trigger,
                     threshold,
                     currentMetrics,
-                    lastFailedAttempt.metrics,
-                    lastFailedAttempt.atMs,
+                    this.lastFailedAttempt.metrics,
+                    this.lastFailedAttempt.atMs,
                     nowMs,
                 )
             ) {
@@ -659,16 +683,16 @@ export default function extension(pi: NamingExtensionAPI): void {
             }
         }
 
-        const sessionAbort = sessionAbortController;
+        const sessionAbort = this.sessionAbortController;
         const attempt: ActiveNamingAttempt = {
             controller: new AbortController(),
-            sessionGeneration,
-            nameRevision,
-            nameAtStart: pi.getSessionName(),
+            sessionGeneration: this.sessionGeneration,
+            nameRevision: this.nameRevision,
+            nameAtStart: this.pi.getSessionName(),
             leafIdAtStart: ctx.sessionManager.getLeafId(),
         };
 
-        activeAttempt = attempt;
+        this.activeAttempt = attempt;
 
         const entries = ctx.sessionManager.buildContextEntries();
         const operationSignal = AbortSignal.any([sessionAbort.signal, attempt.controller.signal]);
@@ -682,7 +706,7 @@ export default function extension(pi: NamingExtensionAPI): void {
                   }).replace(/^USER:\n/u, "");
         if (request.phase === "initial" && isOpaqueNamingPrompt(visibleInitialPrompt)) {
             try {
-                const gitStatus = await pi.exec(
+                const gitStatus = await this.pi.exec(
                     "git",
                     ["status", "--short", "--branch", "--untracked-files=normal"],
                     { cwd: ctx.cwd, signal: operationSignal, timeout: 2_000 },
@@ -698,7 +722,7 @@ export default function extension(pi: NamingExtensionAPI): void {
 
         try {
             const outcome = await pickSessionName({
-                settings,
+                settings: this.settings,
                 phase: request.phase,
                 entries,
                 pendingPrompt: checkpoint.type === "prompt" ? checkpoint.prompt : undefined,
@@ -711,10 +735,10 @@ export default function extension(pi: NamingExtensionAPI): void {
                 attempt.leafIdAtStart === null ||
                 ctx.sessionManager.getBranch().some((entry) => entry.id === attempt.leafIdAtStart);
             const attemptIsCurrent =
-                activeAttempt === attempt &&
-                attempt.sessionGeneration === sessionGeneration &&
-                attempt.nameRevision === nameRevision &&
-                attempt.nameAtStart === pi.getSessionName() &&
+                this.activeAttempt === attempt &&
+                attempt.sessionGeneration === this.sessionGeneration &&
+                attempt.nameRevision === this.nameRevision &&
+                attempt.nameAtStart === this.pi.getSessionName() &&
                 branchStillContainsAttempt &&
                 !attempt.controller.signal.aborted &&
                 !sessionAbort.signal.aborted;
@@ -722,8 +746,8 @@ export default function extension(pi: NamingExtensionAPI): void {
                 return;
             }
 
-            if ("diagnostic" in outcome && !pickerDiagnosticShown) {
-                pickerDiagnosticShown = true;
+            if ("diagnostic" in outcome && !this.pickerDiagnosticShown) {
+                this.pickerDiagnosticShown = true;
 
                 if (ctx.hasUI) {
                     ctx.ui.notify(outcome.diagnostic, "warning");
@@ -733,20 +757,20 @@ export default function extension(pi: NamingExtensionAPI): void {
             }
 
             if (outcome.type === "picked") {
-                if (outcome.name !== pi.getSessionName()) {
-                    pendingAutoName = outcome.name;
+                if (outcome.name !== this.pi.getSessionName()) {
+                    this.pendingAutoName = outcome.name;
 
                     try {
-                        pi.setSessionName(outcome.name);
+                        this.pi.setSessionName(outcome.name);
                     } catch (cause: unknown) {
-                        pendingAutoName = undefined;
+                        this.pendingAutoName = undefined;
                         throw cause;
                     }
                 }
 
-                namingState = markSessionNamingComplete(currentMetrics, Date.now());
-                pi.appendEntry(AUTONAME_STATE_ENTRY_TYPE, namingState);
-                lastFailedAttempt = undefined;
+                this.namingState = markSessionNamingComplete(currentMetrics, Date.now());
+                this.pi.appendEntry(AUTONAME_STATE_ENTRY_TYPE, this.namingState);
+                this.lastFailedAttempt = undefined;
                 return;
             }
 
@@ -757,43 +781,61 @@ export default function extension(pi: NamingExtensionAPI): void {
                     // Deterministic within a session: settings and the model
                     // registry did not change. Suppress further attempts until
                     // a model or settings change (model_select or session_start).
-                    namingBlockedReason = outcome.type;
-                    lastFailedAttempt = undefined;
+                    this.namingBlockedReason = outcome.type;
+                    this.lastFailedAttempt = undefined;
                     break;
                 case "authenticationUnavailable":
                 case "requestFailed":
                 case "timeout":
                 case "invalidOutput":
-                    lastFailedAttempt = { metrics: currentMetrics, atMs: Date.now() };
+                    this.lastFailedAttempt = { metrics: currentMetrics, atMs: Date.now() };
                     break;
             }
         } finally {
-            if (activeAttempt === attempt) {
-                activeAttempt = undefined;
+            if (this.activeAttempt === attempt) {
+                this.activeAttempt = undefined;
             }
         }
-    };
+    }
 
-    const startBackgroundNaming = (ctx: NamingContext, checkpoint: NamingCheckpoint): void => {
-        const taskGeneration = sessionGeneration;
-        const task = maybeNameSession(ctx, checkpoint);
-        backgroundNamingTasks.add(task);
-        void task
-            .catch(() => {
-                if (
-                    taskGeneration === sessionGeneration &&
-                    sessionAbortController?.signal.aborted === false &&
-                    !pickerDiagnosticShown &&
-                    ctx.hasUI
-                ) {
-                    pickerDiagnosticShown = true;
-                    ctx.ui.notify("Session naming failed unexpectedly.", "warning");
-                }
-            })
-            .finally(() => {
-                backgroundNamingTasks.delete(task);
-            });
-    };
+    async shutdown(): Promise<void> {
+        this.sessionAbortController?.abort();
+        this.sessionAbortController = undefined;
+        this.invalidateActiveAttempt();
+        this.namingState = undefined;
+        this.settings = undefined;
+        this.sessionGeneration += 1;
+        this.pendingAutoName = undefined;
+        this.namingBlockedReason = undefined;
+        this.lastFailedAttempt = undefined;
+        await Promise.allSettled(this.backgroundNamingTasks);
+        this.backgroundNamingTasks.clear();
+    }
+
+    private invalidateActiveAttempt(): void {
+        this.activeAttempt?.controller.abort();
+        this.activeAttempt = undefined;
+    }
+}
+
+export default function extension(pi: NamingExtensionApi): void {
+    const controller = new AutonameSessionController(pi);
+
+    pi.on("session_start", (_event, ctx) => {
+        controller.startSession(ctx);
+    });
+
+    pi.on("session_info_changed", (event, ctx) => {
+        controller.onSessionInfoChanged(event.name, ctx);
+    });
+
+    pi.on("session_tree", (_event, ctx) => {
+        controller.onSessionTree(ctx);
+    });
+
+    pi.on("model_select", () => {
+        controller.onModelSelect();
+    });
 
     pi.on("before_agent_start", (event, ctx) => {
         if (event.messageType !== "user") {
@@ -805,27 +847,17 @@ export default function extension(pi: NamingExtensionAPI): void {
                 ? ""
                 : `\n[${event.images.length} image${event.images.length === 1 ? "" : "s"} attached]`;
 
-        startBackgroundNaming(ctx, {
+        controller.startBackgroundNaming(ctx, {
             type: "prompt",
             prompt: event.prompt + imageSummary,
         });
     });
 
     pi.on("agent_settled", async (_event, ctx) => {
-        await maybeNameSession(ctx, { type: "settled" });
+        await controller.maybeNameSession(ctx, { type: "settled" });
     });
 
     pi.on("session_shutdown", async () => {
-        sessionAbortController?.abort();
-        sessionAbortController = undefined;
-        invalidateActiveAttempt();
-        namingState = undefined;
-        settings = undefined;
-        sessionGeneration += 1;
-        pendingAutoName = undefined;
-        namingBlockedReason = undefined;
-        lastFailedAttempt = undefined;
-        await Promise.allSettled(backgroundNamingTasks);
-        backgroundNamingTasks.clear();
+        await controller.shutdown();
     });
 }

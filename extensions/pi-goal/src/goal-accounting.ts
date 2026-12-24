@@ -1,14 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { timeLimitPrompt } from "./prompts.ts";
-import { applyUsage } from "./state.ts";
+import { applyUsage, goalWithLiveUsage } from "./state.ts";
 import { CUSTOM_ENTRY_TYPE, type ThreadGoal } from "./types.ts";
-
-export interface AccountingState {
-  activeGoalId: string | null;
-  lastAccountedAt: number | null;
-  timeLimitWarningSentFor: string | null;
-}
 
 export interface AssistantUsage {
   input: number;
@@ -19,14 +13,6 @@ export interface AssistantTurnMessage {
   role: string;
   stopReason?: string;
   usage?: AssistantUsage;
-}
-
-export function createAccountingState(): AccountingState {
-  return {
-    activeGoalId: null,
-    lastAccountedAt: null,
-    timeLimitWarningSentFor: null,
-  };
 }
 
 function usageChannelTokens(value: number): number {
@@ -55,29 +41,37 @@ export function isToolUseAssistantMessage(message: AssistantTurnMessage): boolea
 
 interface GoalAccountingDeps {
   getGoal: () => ThreadGoal | null;
-  getAccounting: () => AccountingState;
   applyRuntimeAccountingTransition: (ctx: ExtensionContext, nextGoal: ThreadGoal) => void;
   sendMessage: ExtensionAPI["sendMessage"];
 }
 
 export function createGoalAccounting(deps: GoalAccountingDeps) {
+  let activeGoalId: string | null = null;
+  let lastAccountedAt: number | null = null;
+  let timeLimitWarningSentFor: string | null = null;
+
   const clearActiveAccounting = (): void => {
-    const accounting = deps.getAccounting();
-    accounting.activeGoalId = null;
-    accounting.lastAccountedAt = null;
+    activeGoalId = null;
+    lastAccountedAt = null;
+  };
+
+  const clearTimeLimitWarning = (): void => {
+    timeLimitWarningSentFor = null;
+  };
+
+  const currentGoalWithLiveUsage = (): ThreadGoal | null => {
+    return goalWithLiveUsage(deps.getGoal(), activeGoalId, lastAccountedAt);
   };
 
   const beginAccounting = (): void => {
     const goal = deps.getGoal();
-    const accounting = deps.getAccounting();
     if (!goal || goal.status !== "active") {
-      accounting.activeGoalId = null;
-      accounting.lastAccountedAt = null;
+      clearActiveAccounting();
       return;
     }
 
-    accounting.activeGoalId = goal.goalId;
-    accounting.lastAccountedAt = Date.now();
+    activeGoalId = goal.goalId;
+    lastAccountedAt = Date.now();
   };
 
   const accountProgress = (
@@ -87,26 +81,21 @@ export function createGoalAccounting(deps: GoalAccountingDeps) {
     accountTimeLimited = false,
   ): void => {
     const goal = deps.getGoal();
-    const accounting = deps.getAccounting();
     const canAccount =
       goal?.status === "active" || (accountTimeLimited && goal?.status === "timeLimited");
-    if (!goal || accounting.activeGoalId !== goal.goalId || !canAccount) {
+    if (!goal || activeGoalId !== goal.goalId || !canAccount) {
       beginAccounting();
       return;
     }
 
     const now = Date.now();
     const elapsed =
-      accounting.lastAccountedAt === null
-        ? 0
-        : Math.max(0, Math.floor((now - accounting.lastAccountedAt) / 1000));
-    accounting.lastAccountedAt =
-      accounting.lastAccountedAt === null
-        ? now
-        : Math.min(now, accounting.lastAccountedAt + elapsed * 1000);
+      lastAccountedAt === null ? 0 : Math.max(0, Math.floor((now - lastAccountedAt) / 1000));
+    lastAccountedAt =
+      lastAccountedAt === null ? now : Math.min(now, lastAccountedAt + elapsed * 1000);
 
     const result = applyUsage(goal, completedTurnTokens, elapsed, {
-      expectedGoalId: accounting.activeGoalId,
+      expectedGoalId: activeGoalId,
       accountTimeLimited,
     });
     if (!result.changed || !result.goal) {
@@ -118,9 +107,9 @@ export function createGoalAccounting(deps: GoalAccountingDeps) {
     if (
       allowTimeLimitSteering &&
       result.crossedTimeLimit &&
-      accounting.timeLimitWarningSentFor !== result.goal.goalId
+      timeLimitWarningSentFor !== result.goal.goalId
     ) {
-      accounting.timeLimitWarningSentFor = result.goal.goalId;
+      timeLimitWarningSentFor = result.goal.goalId;
       deps.sendMessage(
         {
           customType: CUSTOM_ENTRY_TYPE,
@@ -135,6 +124,8 @@ export function createGoalAccounting(deps: GoalAccountingDeps) {
 
   return {
     clearActiveAccounting,
+    clearTimeLimitWarning,
+    goalWithLiveUsage: currentGoalWithLiveUsage,
     beginAccounting,
     accountProgress,
   };

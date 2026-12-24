@@ -37,7 +37,7 @@ const BUNDLED_SETTINGS_SCHEMA_URL = new URL("../config.schema.json", import.meta
 
 export type ModeShortcuts = Static<typeof modeShortcutsSchema>;
 
-type SettingsObject = ExtensionSettingsLayer<typeof extensionSettingsInput.schema>;
+type Settings = ExtensionSettingsLayer<typeof extensionSettingsInput.schema>;
 type ModelModesSettings = ResolvedSettings<typeof modelModesSettingsDefinition>;
 
 type ModeDisplaySettings = {
@@ -96,7 +96,7 @@ export type LoadedModelModesSettings = ReturnType<typeof loadModelModesSettings>
 
 async function updateSettingsObject(
     context: SettingsReadContext,
-    update: (settings: SettingsObject) => void,
+    update: (settings: Settings) => void,
 ): Promise<void> {
     loadModelModesSettings(context);
 

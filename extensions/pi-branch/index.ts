@@ -19,7 +19,7 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MAX_FORK_COUNT = 100;
+const MAX_FORKS = 100;
 const DEFAULT_WORKTREE_DIR_NAME = "worktrees";
 const EXTENSION_ID = "pi-branch";
 const CONFIG_FILE_NAME = "config.json";
@@ -219,53 +219,407 @@ function currentModelArg(ctx: ExtensionCommandContext): string | undefined {
     return `${provider}/${id}`;
 }
 
-function buildPiCommandParts(
-    sessionFile: string | undefined,
-    prompt: string,
-    modelArg: string | undefined,
-): string[] {
-    const commandParts = [...getPiInvocationParts()];
+class ForkLauncher {
+    private readonly prompt: string;
+    private readonly modelArg: string | undefined;
+    private readonly keepOpen: boolean;
+    private readonly launchTargets: LaunchTarget[];
+    private tmuxWindowTarget: string | undefined;
 
-    if (modelArg !== undefined) {
-        commandParts.push("--model", modelArg);
+    constructor(options: {
+        prompt: string;
+        modelArg: string | undefined;
+        keepOpen: boolean;
+        launchTargets: LaunchTarget[];
+        tmuxWindowTarget: string | undefined;
+    }) {
+        this.prompt = options.prompt;
+        this.modelArg = options.modelArg;
+        this.keepOpen = options.keepOpen;
+        this.launchTargets = options.launchTargets;
+        this.tmuxWindowTarget = options.tmuxWindowTarget;
     }
 
-    if (sessionFile !== undefined) {
-        commandParts.push("--session", sessionFile);
+    private commandParts(sessionFile: string | undefined): string[] {
+        const commandParts = [...getPiInvocationParts()];
+
+        if (this.modelArg !== undefined) {
+            commandParts.push("--model", this.modelArg);
+        }
+
+        if (sessionFile !== undefined) {
+            commandParts.push("--session", sessionFile);
+        }
+
+        if (this.prompt.length > 0) {
+            commandParts.push(
+                "--extension",
+                fileURLToPath(import.meta.url),
+                `--branch-prompt=${this.prompt}`,
+            );
+        }
+
+        return commandParts;
     }
 
-    if (prompt.length > 0) {
-        commandParts.push(
-            "--extension",
-            fileURLToPath(import.meta.url),
-            `--branch-prompt=${prompt}`,
+    private shellCommand(sessionFile: string | undefined): string {
+        const piCommand = this.commandParts(sessionFile).map(shellQuote).join(" ");
+        if (!this.keepOpen) {
+            return `exec ${piCommand}`;
+        }
+
+        return `${piCommand}; exec "\${SHELL:-/bin/sh}"`;
+    }
+
+    private startupInput(sessionFile: string | undefined): string {
+        return `${this.shellCommand(sessionFile)}\n`;
+    }
+
+    private async launchTarget(
+        target: LaunchTarget,
+        sessionFile: string | undefined,
+        launchName: string,
+        launchCwd: string,
+    ): Promise<CommandResult> {
+        switch (target) {
+            case "tmux-window": {
+                const tmuxArgs = ["new-window", "-a", "-P", "-F", "#{window_id}"];
+                if (this.tmuxWindowTarget !== undefined) {
+                    tmuxArgs.push("-t", this.tmuxWindowTarget);
+                }
+
+                tmuxArgs.push("-n", launchName, "-c", launchCwd, this.shellCommand(sessionFile));
+
+                return runCommand("tmux", tmuxArgs);
+            }
+            case "ghostty-window":
+                if (process.platform === "darwin") {
+                    return runCommand("osascript", [
+                        "-e",
+                        GHOSTTY_WINDOW_SCRIPT,
+                        "--",
+                        launchCwd,
+                        this.startupInput(sessionFile),
+                    ]);
+                }
+
+                if (this.keepOpen) {
+                    return runCommand("ghostty", [
+                        "+new-window",
+                        `--working-directory=${launchCwd}`,
+                        "-e",
+                        "/bin/sh",
+                        "-c",
+                        this.shellCommand(sessionFile),
+                    ]);
+                }
+
+                return runCommand("ghostty", [
+                    "+new-window",
+                    `--working-directory=${launchCwd}`,
+                    "-e",
+                    ...this.commandParts(sessionFile),
+                ]);
+            case "tmux-current-panes":
+            case "tmux-new-window-panes":
+            case "ghostty-current-panes":
+            case "ghostty-new-window-panes":
+                return {
+                    code: 1,
+                    stderr: `${describeLaunchTarget(target)} requires grouped pane launch`,
+                };
+        }
+    }
+
+    private async launchTmuxCurrentPaneGroup(forks: PreparedFork[]): Promise<CommandResult> {
+        const targetPane = process.env.TMUX_PANE?.trim();
+        if (targetPane === undefined || targetPane.length === 0) {
+            return { code: 1, stderr: "Current tmux pane is unknown." };
+        }
+
+        const targetWindow = await getCurrentTmuxWindowTarget();
+
+        for (const fork of forks) {
+            const result = await runCommand("tmux", [
+                "split-window",
+                "-h",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-t",
+                targetPane,
+                "-c",
+                fork.cwd,
+                this.shellCommand(fork.sessionFile),
+            ]);
+            if (result.code !== 0) {
+                return result;
+            }
+        }
+
+        if (targetWindow !== undefined) {
+            await applySmartTmuxLayout(targetWindow);
+        }
+
+        return { code: 0, stdout: targetWindow };
+    }
+
+    private async launchTmuxNewWindowPaneGroup(
+        forks: PreparedFork[],
+        launchName: string,
+    ): Promise<CommandResult> {
+        const [firstFork] = forks;
+        if (firstFork === undefined) {
+            return { code: 1, stderr: "No forks to launch." };
+        }
+
+        const tmuxArgs = ["new-window", "-a", "-P", "-F", "#{window_id} #{pane_id}"];
+        if (this.tmuxWindowTarget !== undefined) {
+            tmuxArgs.push("-t", this.tmuxWindowTarget);
+        }
+
+        tmuxArgs.push(
+            "-n",
+            launchName,
+            "-c",
+            firstFork.cwd,
+            this.shellCommand(firstFork.sessionFile),
         );
+
+        const windowResult = await runCommand("tmux", tmuxArgs);
+        if (windowResult.code !== 0) {
+            return windowResult;
+        }
+
+        const ids = parseTmuxWindowAndPaneId(windowResult.stdout);
+        if (ids === undefined) {
+            return { code: 1, stderr: "tmux did not report the created window and pane ids." };
+        }
+
+        const rowPaneCounts = tmuxGridRowPaneCounts(forks.length);
+        const rowStartIndexes: number[] = [];
+        let nextRowStartIndex = 0;
+        for (const rowPaneCount of rowPaneCounts) {
+            rowStartIndexes.push(nextRowStartIndex);
+            nextRowStartIndex += rowPaneCount;
+        }
+
+        const rowAnchorPaneIds = [ids.paneId];
+        let remainingRowsPaneId = ids.paneId;
+        for (let rowIndex = 1; rowIndex < rowPaneCounts.length; rowIndex += 1) {
+            const forkIndex = rowStartIndexes[rowIndex];
+            if (forkIndex === undefined) {
+                return { code: 1, stderr: "Could not assign a fork to a tmux grid row." };
+            }
+
+            const fork = forks[forkIndex];
+            if (fork === undefined) {
+                return { code: 1, stderr: "Could not find the fork assigned to a tmux grid row." };
+            }
+
+            const remainingRowCount = rowPaneCounts.length - rowIndex + 1;
+            const result = await runCommand("tmux", [
+                "split-window",
+                "-v",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-l",
+                `${tmuxRemainingRegionPercent(remainingRowCount)}%`,
+                "-t",
+                remainingRowsPaneId,
+                "-c",
+                fork.cwd,
+                this.shellCommand(fork.sessionFile),
+            ]);
+            if (result.code !== 0) {
+                return result;
+            }
+
+            const paneId = result.stdout?.trim();
+            if (paneId === undefined || paneId.length === 0) {
+                return { code: 1, stderr: "tmux did not report the created row pane id." };
+            }
+
+            rowAnchorPaneIds.push(paneId);
+            remainingRowsPaneId = paneId;
+        }
+
+        for (let rowIndex = 0; rowIndex < rowPaneCounts.length; rowIndex += 1) {
+            const rowPaneCount = rowPaneCounts[rowIndex];
+            const rowStartIndex = rowStartIndexes[rowIndex];
+            const rowAnchorPaneId = rowAnchorPaneIds[rowIndex];
+            if (
+                rowPaneCount === undefined ||
+                rowStartIndex === undefined ||
+                rowAnchorPaneId === undefined
+            ) {
+                return { code: 1, stderr: "Could not construct the tmux grid row." };
+            }
+
+            let remainingColumnsPaneId = rowAnchorPaneId;
+
+            for (let columnIndex = 1; columnIndex < rowPaneCount; columnIndex += 1) {
+                const fork = forks[rowStartIndex + columnIndex];
+                if (fork === undefined) {
+                    return {
+                        code: 1,
+                        stderr: "Could not find the fork assigned to a tmux grid column.",
+                    };
+                }
+
+                const remainingColumnCount = rowPaneCount - columnIndex + 1;
+                const result = await runCommand("tmux", [
+                    "split-window",
+                    "-h",
+                    "-d",
+                    "-P",
+                    "-F",
+                    "#{pane_id}",
+                    "-l",
+                    `${tmuxRemainingRegionPercent(remainingColumnCount)}%`,
+                    "-t",
+                    remainingColumnsPaneId,
+                    "-c",
+                    fork.cwd,
+                    this.shellCommand(fork.sessionFile),
+                ]);
+                if (result.code !== 0) {
+                    return result;
+                }
+
+                const paneId = result.stdout?.trim();
+                if (paneId === undefined || paneId.length === 0) {
+                    return { code: 1, stderr: "tmux did not report the created column pane id." };
+                }
+
+                remainingColumnsPaneId = paneId;
+            }
+        }
+
+        return { code: 0, stdout: ids.windowId };
     }
 
-    return commandParts;
-}
-
-function buildPiShellCommand(
-    sessionFile: string | undefined,
-    prompt: string,
-    modelArg: string | undefined,
-    keepOpen: boolean,
-): string {
-    const piCommand = buildPiCommandParts(sessionFile, prompt, modelArg).map(shellQuote).join(" ");
-    if (!keepOpen) {
-        return `exec ${piCommand}`;
+    private ghosttyPaneArgs(forks: PreparedFork[]): string[] {
+        return forks.flatMap((fork) => [fork.cwd, this.startupInput(fork.sessionFile)]);
     }
 
-    return `${piCommand}; exec "\${SHELL:-/bin/sh}"`;
-}
+    private async launchGhosttyPaneGroup(
+        target: "ghostty-current-panes" | "ghostty-new-window-panes",
+        forks: PreparedFork[],
+    ): Promise<CommandResult> {
+        let mode: "current" | "new-window" = "new-window";
+        if (target === "ghostty-current-panes") {
+            mode = "current";
+        }
 
-function buildPiStartupInput(
-    sessionFile: string | undefined,
-    prompt: string,
-    modelArg: string | undefined,
-    keepOpen: boolean,
-): string {
-    return `${buildPiShellCommand(sessionFile, prompt, modelArg, keepOpen)}\n`;
+        return runCommand("osascript", [
+            "-e",
+            buildGhosttySplitScript({ mode, forkCount: forks.length }),
+            "--",
+            ...this.ghosttyPaneArgs(forks),
+        ]);
+    }
+
+    private async launchGroupTarget(
+        target: LaunchTarget,
+        forks: PreparedFork[],
+        launchName: string,
+    ): Promise<CommandResult> {
+        switch (target) {
+            case "tmux-current-panes":
+                return this.launchTmuxCurrentPaneGroup(forks);
+            case "tmux-new-window-panes":
+                return this.launchTmuxNewWindowPaneGroup(forks, launchName);
+            case "ghostty-current-panes":
+            case "ghostty-new-window-panes":
+                return this.launchGhosttyPaneGroup(target, forks);
+            case "tmux-window":
+            case "ghostty-window":
+                return { code: 1, stderr: `${describeLaunchTarget(target)} is not a pane group.` };
+        }
+    }
+
+    async launchGroup(
+        forks: PreparedFork[],
+        launchName: string,
+    ): Promise<{
+        launchedVia?: LaunchTarget;
+        failures: string[];
+        tmuxWindowId?: string;
+    }> {
+        const failures: string[] = [];
+
+        for (const target of this.launchTargets) {
+            try {
+                const result = await this.launchGroupTarget(target, forks, launchName);
+                if (result.code === 0) {
+                    let tmuxWindowId: string | undefined;
+                    if (target === "tmux-new-window-panes") {
+                        tmuxWindowId = parseTmuxWindowId(result.stdout);
+                    }
+
+                    return { launchedVia: target, failures, tmuxWindowId };
+                }
+
+                failures.push(`${describeLaunchTarget(target)}: ${formatExecFailure(result)}`);
+            } catch (cause) {
+                failures.push(`${describeLaunchTarget(target)}: ${formatUnknownError(cause)}`);
+            }
+        }
+
+        return { failures };
+    }
+
+    async launchOne(
+        writer: ForkSessionWriter,
+        launchName: string,
+        launchCwd: string,
+        sessionCwd: string | undefined,
+    ): Promise<{
+        launchedVia?: LaunchTarget;
+        sessionFile?: string;
+        failures: string[];
+        tmuxWindowId?: string;
+    }> {
+        const forkedSessionFile = await writer.create(launchName, sessionCwd);
+        const failures: string[] = [];
+
+        for (const target of this.launchTargets) {
+            try {
+                const result = await this.launchTarget(
+                    target,
+                    forkedSessionFile,
+                    launchName,
+                    launchCwd,
+                );
+                if (result.code === 0) {
+                    let tmuxWindowId: string | undefined;
+                    if (target === "tmux-window") {
+                        tmuxWindowId = parseTmuxWindowId(result.stdout);
+                        if (tmuxWindowId !== undefined) {
+                            this.tmuxWindowTarget = tmuxWindowId;
+                        }
+                    }
+
+                    return {
+                        launchedVia: target,
+                        sessionFile: forkedSessionFile,
+                        failures,
+                        tmuxWindowId,
+                    };
+                }
+
+                failures.push(`${describeLaunchTarget(target)}: ${formatExecFailure(result)}`);
+            } catch (cause) {
+                failures.push(`${describeLaunchTarget(target)}: ${formatUnknownError(cause)}`);
+            }
+        }
+
+        return { sessionFile: forkedSessionFile, failures };
+    }
 }
 
 function isTmux(): boolean {
@@ -438,9 +792,9 @@ async function readInstalledBranchConfigSchemaText(): Promise<string | undefined
 
     try {
         return await fs.readFile(installedSchemaPath, "utf8");
-    } catch (error: unknown) {
+    } catch (cause: unknown) {
         reportExtensionDiagnostic(
-            `[pi-branch] Failed to read installed schema ${installedSchemaPath}: ${formatUnknownError(error)}`,
+            `[pi-branch] Failed to read installed schema ${installedSchemaPath}: ${formatUnknownError(cause)}`,
             "error",
         );
         return undefined;
@@ -451,13 +805,13 @@ async function writeTextFileIfMissing(filePath: string, content: string): Promis
     try {
         await fs.mkdir(path.dirname(filePath), { recursive: true });
         await fs.writeFile(filePath, content, { encoding: "utf8", flag: "wx" });
-    } catch (error: unknown) {
-        if (isFileAlreadyPresentError(error)) {
+    } catch (cause: unknown) {
+        if (isFileAlreadyPresentError(cause)) {
             return;
         }
 
         reportExtensionDiagnostic(
-            `[pi-branch] Failed to scaffold ${filePath}: ${formatUnknownError(error)}`,
+            `[pi-branch] Failed to scaffold ${filePath}: ${formatUnknownError(cause)}`,
             "error",
         );
     }
@@ -471,19 +825,19 @@ async function refreshExtensionOwnedTextFile(filePath: string, content: string):
             if ((await fs.readFile(filePath, "utf8")) === content) {
                 return;
             }
-        } catch (error: unknown) {
-            if (!isFileMissingError(error)) {
+        } catch (cause: unknown) {
+            if (!isFileMissingError(cause)) {
                 reportExtensionDiagnostic(
-                    `[pi-branch] Failed to read ${filePath}: ${formatUnknownError(error)}`,
+                    `[pi-branch] Failed to read ${filePath}: ${formatUnknownError(cause)}`,
                     "error",
                 );
             }
         }
 
         await fs.writeFile(filePath, content, "utf8");
-    } catch (error: unknown) {
+    } catch (cause: unknown) {
         reportExtensionDiagnostic(
-            `[pi-branch] Failed to refresh ${filePath}: ${formatUnknownError(error)}`,
+            `[pi-branch] Failed to refresh ${filePath}: ${formatUnknownError(cause)}`,
             "error",
         );
     }
@@ -582,9 +936,9 @@ async function readBranchConfigFile(input: {
             hasWorktreeDir,
             baseDir: input.baseDir,
         };
-    } catch (error: unknown) {
-        let message = formatUnknownError(error);
-        if (error instanceof SyntaxError) message = "Config must contain valid JSON.";
+    } catch (cause: unknown) {
+        let message = formatUnknownError(cause);
+        if (cause instanceof SyntaxError) message = "Config must contain valid JSON.";
 
         return {
             state: "invalid",
@@ -893,79 +1247,11 @@ class ForkSessionWriter {
 
         try {
             await this.directory;
-        } catch (error) {
+        } catch (cause) {
             // Later forks retry, as each fork did when it created the directory itself.
             this.directory = undefined;
-            throw error;
+            throw cause;
         }
-    }
-}
-
-async function launchForkedPi(
-    target: LaunchTarget,
-    ctx: ExtensionCommandContext,
-    sessionFile: string | undefined,
-    prompt: string,
-    keepOpen: boolean,
-    launchName: string,
-    launchCwd: string,
-    tmuxWindowTarget: string | undefined,
-) {
-    const modelArg = currentModelArg(ctx);
-
-    switch (target) {
-        case "tmux-window": {
-            const tmuxArgs = ["new-window", "-a", "-P", "-F", "#{window_id}"];
-            if (tmuxWindowTarget !== undefined) {
-                tmuxArgs.push("-t", tmuxWindowTarget);
-            }
-
-            tmuxArgs.push(
-                "-n",
-                launchName,
-                "-c",
-                launchCwd,
-                buildPiShellCommand(sessionFile, prompt, modelArg, keepOpen),
-            );
-
-            return runCommand("tmux", tmuxArgs);
-        }
-        case "ghostty-window":
-            if (process.platform === "darwin") {
-                return runCommand("osascript", [
-                    "-e",
-                    GHOSTTY_WINDOW_SCRIPT,
-                    "--",
-                    launchCwd,
-                    buildPiStartupInput(sessionFile, prompt, modelArg, keepOpen),
-                ]);
-            }
-
-            if (keepOpen) {
-                return runCommand("ghostty", [
-                    "+new-window",
-                    `--working-directory=${launchCwd}`,
-                    "-e",
-                    "/bin/sh",
-                    "-c",
-                    buildPiShellCommand(sessionFile, prompt, modelArg, keepOpen),
-                ]);
-            }
-
-            return runCommand("ghostty", [
-                "+new-window",
-                `--working-directory=${launchCwd}`,
-                "-e",
-                ...buildPiCommandParts(sessionFile, prompt, modelArg),
-            ]);
-        case "tmux-current-panes":
-        case "tmux-new-window-panes":
-        case "ghostty-current-panes":
-        case "ghostty-new-window-panes":
-            return {
-                code: 1,
-                stderr: `${describeLaunchTarget(target)} requires grouped pane launch`,
-            };
     }
 }
 
@@ -1055,186 +1341,6 @@ export function tmuxGridRowPaneCounts(paneCount: number): number[] {
     });
 }
 
-async function launchTmuxCurrentPaneGroup(
-    forks: PreparedFork[],
-    prompt: string,
-    modelArg: string | undefined,
-    keepOpen: boolean,
-): Promise<CommandResult> {
-    const targetPane = process.env.TMUX_PANE?.trim();
-    if (targetPane === undefined || targetPane.length === 0) {
-        return { code: 1, stderr: "Current tmux pane is unknown." };
-    }
-
-    const targetWindow = await getCurrentTmuxWindowTarget();
-
-    for (const fork of forks) {
-        const result = await runCommand("tmux", [
-            "split-window",
-            "-h",
-            "-d",
-            "-P",
-            "-F",
-            "#{pane_id}",
-            "-t",
-            targetPane,
-            "-c",
-            fork.cwd,
-            buildPiShellCommand(fork.sessionFile, prompt, modelArg, keepOpen),
-        ]);
-        if (result.code !== 0) {
-            return result;
-        }
-    }
-
-    if (targetWindow !== undefined) {
-        await applySmartTmuxLayout(targetWindow);
-    }
-
-    return { code: 0, stdout: targetWindow };
-}
-
-async function launchTmuxNewWindowPaneGroup(
-    forks: PreparedFork[],
-    prompt: string,
-    modelArg: string | undefined,
-    keepOpen: boolean,
-    launchName: string,
-    tmuxWindowTarget: string | undefined,
-): Promise<CommandResult> {
-    const [firstFork] = forks;
-    if (firstFork === undefined) {
-        return { code: 1, stderr: "No forks to launch." };
-    }
-
-    const tmuxArgs = ["new-window", "-a", "-P", "-F", "#{window_id} #{pane_id}"];
-    if (tmuxWindowTarget !== undefined) {
-        tmuxArgs.push("-t", tmuxWindowTarget);
-    }
-
-    tmuxArgs.push(
-        "-n",
-        launchName,
-        "-c",
-        firstFork.cwd,
-        buildPiShellCommand(firstFork.sessionFile, prompt, modelArg, keepOpen),
-    );
-
-    const windowResult = await runCommand("tmux", tmuxArgs);
-    if (windowResult.code !== 0) {
-        return windowResult;
-    }
-
-    const ids = parseTmuxWindowAndPaneId(windowResult.stdout);
-    if (ids === undefined) {
-        return { code: 1, stderr: "tmux did not report the created window and pane ids." };
-    }
-
-    const rowPaneCounts = tmuxGridRowPaneCounts(forks.length);
-    const rowStartIndexes: number[] = [];
-    let nextRowStartIndex = 0;
-    for (const rowPaneCount of rowPaneCounts) {
-        rowStartIndexes.push(nextRowStartIndex);
-        nextRowStartIndex += rowPaneCount;
-    }
-
-    const rowAnchorPaneIds = [ids.paneId];
-    let remainingRowsPaneId = ids.paneId;
-    for (let rowIndex = 1; rowIndex < rowPaneCounts.length; rowIndex += 1) {
-        const forkIndex = rowStartIndexes[rowIndex];
-        if (forkIndex === undefined) {
-            return { code: 1, stderr: "Could not assign a fork to a tmux grid row." };
-        }
-
-        const fork = forks[forkIndex];
-        if (fork === undefined) {
-            return { code: 1, stderr: "Could not find the fork assigned to a tmux grid row." };
-        }
-
-        const remainingRowCount = rowPaneCounts.length - rowIndex + 1;
-        const result = await runCommand("tmux", [
-            "split-window",
-            "-v",
-            "-d",
-            "-P",
-            "-F",
-            "#{pane_id}",
-            "-l",
-            `${tmuxRemainingRegionPercent(remainingRowCount)}%`,
-            "-t",
-            remainingRowsPaneId,
-            "-c",
-            fork.cwd,
-            buildPiShellCommand(fork.sessionFile, prompt, modelArg, keepOpen),
-        ]);
-        if (result.code !== 0) {
-            return result;
-        }
-
-        const paneId = result.stdout?.trim();
-        if (paneId === undefined || paneId.length === 0) {
-            return { code: 1, stderr: "tmux did not report the created row pane id." };
-        }
-
-        rowAnchorPaneIds.push(paneId);
-        remainingRowsPaneId = paneId;
-    }
-
-    for (let rowIndex = 0; rowIndex < rowPaneCounts.length; rowIndex += 1) {
-        const rowPaneCount = rowPaneCounts[rowIndex];
-        const rowStartIndex = rowStartIndexes[rowIndex];
-        const rowAnchorPaneId = rowAnchorPaneIds[rowIndex];
-        if (
-            rowPaneCount === undefined ||
-            rowStartIndex === undefined ||
-            rowAnchorPaneId === undefined
-        ) {
-            return { code: 1, stderr: "Could not construct the tmux grid row." };
-        }
-
-        let remainingColumnsPaneId = rowAnchorPaneId;
-
-        for (let columnIndex = 1; columnIndex < rowPaneCount; columnIndex += 1) {
-            const fork = forks[rowStartIndex + columnIndex];
-            if (fork === undefined) {
-                return {
-                    code: 1,
-                    stderr: "Could not find the fork assigned to a tmux grid column.",
-                };
-            }
-
-            const remainingColumnCount = rowPaneCount - columnIndex + 1;
-            const result = await runCommand("tmux", [
-                "split-window",
-                "-h",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "-l",
-                `${tmuxRemainingRegionPercent(remainingColumnCount)}%`,
-                "-t",
-                remainingColumnsPaneId,
-                "-c",
-                fork.cwd,
-                buildPiShellCommand(fork.sessionFile, prompt, modelArg, keepOpen),
-            ]);
-            if (result.code !== 0) {
-                return result;
-            }
-
-            const paneId = result.stdout?.trim();
-            if (paneId === undefined || paneId.length === 0) {
-                return { code: 1, stderr: "tmux did not report the created column pane id." };
-            }
-
-            remainingColumnsPaneId = paneId;
-        }
-    }
-
-    return { code: 0, stdout: ids.windowId };
-}
-
 function buildGhosttyConfigScript(configCount: number): string {
     const lines: string[] = [];
     for (let index = 1; index <= configCount; index += 1) {
@@ -1316,168 +1422,6 @@ ${buildGhosttyConfigScript(options.forkCount)}
 end run`;
 }
 
-function buildGhosttyPaneArgs(
-    forks: PreparedFork[],
-    prompt: string,
-    modelArg: string | undefined,
-    keepOpen: boolean,
-): string[] {
-    return forks.flatMap((fork) => [
-        fork.cwd,
-        buildPiStartupInput(fork.sessionFile, prompt, modelArg, keepOpen),
-    ]);
-}
-
-async function launchGhosttyPaneGroup(
-    target: "ghostty-current-panes" | "ghostty-new-window-panes",
-    forks: PreparedFork[],
-    prompt: string,
-    modelArg: string | undefined,
-    keepOpen: boolean,
-): Promise<CommandResult> {
-    let mode: "current" | "new-window" = "new-window";
-    if (target === "ghostty-current-panes") {
-        mode = "current";
-    }
-
-    return runCommand("osascript", [
-        "-e",
-        buildGhosttySplitScript({ mode, forkCount: forks.length }),
-        "--",
-        ...buildGhosttyPaneArgs(forks, prompt, modelArg, keepOpen),
-    ]);
-}
-
-async function launchForkedPiGroup(
-    target: LaunchTarget,
-    ctx: ExtensionCommandContext,
-    forks: PreparedFork[],
-    prompt: string,
-    keepOpen: boolean,
-    launchName: string,
-    tmuxWindowTarget: string | undefined,
-): Promise<CommandResult> {
-    const modelArg = currentModelArg(ctx);
-
-    switch (target) {
-        case "tmux-current-panes":
-            return launchTmuxCurrentPaneGroup(forks, prompt, modelArg, keepOpen);
-        case "tmux-new-window-panes":
-            return launchTmuxNewWindowPaneGroup(
-                forks,
-                prompt,
-                modelArg,
-                keepOpen,
-                launchName,
-                tmuxWindowTarget,
-            );
-        case "ghostty-current-panes":
-        case "ghostty-new-window-panes":
-            return launchGhosttyPaneGroup(target, forks, prompt, modelArg, keepOpen);
-        case "tmux-window":
-        case "ghostty-window":
-            return { code: 1, stderr: `${describeLaunchTarget(target)} is not a pane group.` };
-    }
-}
-
-async function launchForkGroup(
-    ctx: ExtensionCommandContext,
-    launchTargets: LaunchTarget[],
-    forks: PreparedFork[],
-    prompt: string,
-    keepOpen: boolean,
-    launchName: string,
-    tmuxWindowTarget: string | undefined,
-): Promise<{
-    launchedVia?: LaunchTarget;
-    failures: string[];
-    tmuxWindowId?: string;
-}> {
-    const failures: string[] = [];
-
-    for (const target of launchTargets) {
-        try {
-            const result = await launchForkedPiGroup(
-                target,
-                ctx,
-                forks,
-                prompt,
-                keepOpen,
-                launchName,
-                tmuxWindowTarget,
-            );
-            if (result.code === 0) {
-                let tmuxWindowId: string | undefined;
-                if (target === "tmux-new-window-panes") {
-                    tmuxWindowId = parseTmuxWindowId(result.stdout);
-                }
-
-                return { launchedVia: target, failures, tmuxWindowId };
-            }
-
-            failures.push(`${describeLaunchTarget(target)}: ${formatExecFailure(result)}`);
-        } catch (error) {
-            failures.push(`${describeLaunchTarget(target)}: ${formatUnknownError(error)}`);
-        }
-    }
-
-    return { failures };
-}
-
-async function launchOneFork(
-    ctx: ExtensionCommandContext,
-    writer: ForkSessionWriter,
-    launchTargets: LaunchTarget[],
-    prompt: string,
-    keepOpen: boolean,
-    launchName: string,
-    launchCwd: string,
-    sessionCwd: string | undefined,
-    tmuxWindowTarget: string | undefined,
-): Promise<{
-    launchedVia?: LaunchTarget;
-    sessionFile?: string;
-    failures: string[];
-    tmuxWindowId?: string;
-}> {
-    const forkedSessionFile = await writer.create(launchName, sessionCwd);
-    const failures: string[] = [];
-
-    for (const target of launchTargets) {
-        try {
-            const result = await launchForkedPi(
-                target,
-                ctx,
-                forkedSessionFile,
-                prompt,
-                keepOpen,
-                launchName,
-                launchCwd,
-                tmuxWindowTarget,
-            );
-            if (result.code === 0) {
-                let tmuxWindowId: string | undefined;
-                if (target === "tmux-window") {
-                    tmuxWindowId = parseTmuxWindowId(result.stdout);
-                }
-
-                return {
-                    launchedVia: target,
-                    sessionFile: forkedSessionFile,
-                    failures,
-                    tmuxWindowId,
-                };
-            }
-
-            failures.push(`${describeLaunchTarget(target)}: ${formatExecFailure(result)}`);
-        } catch (error) {
-            failures.push(`${describeLaunchTarget(target)}: ${formatUnknownError(error)}`);
-        }
-    }
-
-    return { sessionFile: forkedSessionFile, failures };
-}
-
 type ForkPreparationFailure = {
     name: string;
     error: unknown;
@@ -1506,8 +1450,8 @@ async function prepareForks(
                 launchName,
             );
             staged.push({ name: launchName, cwd: worktree.cwd, sessionFile: undefined, worktree });
-        } catch (error) {
-            staged.push({ name: launchName, error });
+        } catch (cause) {
+            staged.push({ name: launchName, error: cause });
         }
     }
 
@@ -1520,8 +1464,8 @@ async function prepareForks(
             try {
                 const sessionFile = await writer.create(fork.name, fork.worktree?.cwd);
                 return { ...fork, sessionFile };
-            } catch (error) {
-                return { name: fork.name, error };
+            } catch (cause) {
+                return { name: fork.name, error: cause };
             }
         }),
     );
@@ -1555,8 +1499,8 @@ async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandConte
     if (worktreeRoot !== undefined) {
         try {
             gitRepoInfo = await getGitRepoInfo(ctx.cwd);
-        } catch (error) {
-            ctx.ui.notify(formatUnknownError(error), "error");
+        } catch (cause) {
+            ctx.ui.notify(formatUnknownError(cause), "error");
             return;
         }
     }
@@ -1573,6 +1517,13 @@ async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandConte
     }
 
     const writer = new ForkSessionWriter(ctx);
+    const launcher = new ForkLauncher({
+        prompt: parsed.prompt,
+        modelArg: currentModelArg(ctx),
+        keepOpen: parsed.keepOpen,
+        launchTargets,
+        tmuxWindowTarget,
+    });
     if (parsed.mode !== "windows") {
         const launchNames = Array.from({ length: parsed.count }, (_, index) =>
             buildForkName(baseSessionName, index),
@@ -1597,15 +1548,7 @@ async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandConte
             return;
         }
 
-        const result = await launchForkGroup(
-            ctx,
-            launchTargets,
-            forks,
-            parsed.prompt,
-            parsed.keepOpen,
-            baseSessionName,
-            tmuxWindowTarget,
-        );
+        const result = await launcher.launchGroup(forks, baseSessionName);
         if (result.launchedVia === undefined) {
             const reason = result.failures.join("; ") || "no supported launcher available";
             failedReasons.push(reason);
@@ -1647,33 +1590,19 @@ async function handleParsedBranch(parsed: ParsedArgs, ctx: ExtensionCommandConte
                     );
                     launchCwd = worktreeInfo.cwd;
                     sessionCwd = worktreeInfo.cwd;
-                } catch (error) {
-                    failedReasons.push(`${launchName}: ${formatUnknownError(error)}`);
+                } catch (cause) {
+                    failedReasons.push(`${launchName}: ${formatUnknownError(cause)}`);
                     continue;
                 }
             }
 
-            const result = await launchOneFork(
-                ctx,
-                writer,
-                launchTargets,
-                parsed.prompt,
-                parsed.keepOpen,
-                launchName,
-                launchCwd,
-                sessionCwd,
-                tmuxWindowTarget,
-            );
+            const result = await launcher.launchOne(writer, launchName, launchCwd, sessionCwd);
             if (result.launchedVia !== undefined) {
                 launchedVia = result.launchedVia;
                 successfulLaunches += 1;
 
                 if (worktreeInfo !== undefined) {
                     successfulWorktrees.push(worktreeInfo);
-                }
-
-                if (result.tmuxWindowId !== undefined) {
-                    tmuxWindowTarget = result.tmuxWindowId;
                 }
             } else {
                 const reason = result.failures.join("; ") || "no supported launcher available";
@@ -1759,7 +1688,7 @@ function createBranchCommand() {
                 integer: true,
                 position: 0,
                 min: 1,
-                max: MAX_FORK_COUNT,
+                max: MAX_FORKS,
                 default: 1,
                 title: "Count",
                 description: "Number of forks to create",

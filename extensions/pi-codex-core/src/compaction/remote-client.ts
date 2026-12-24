@@ -10,7 +10,7 @@ import {
     CodexStreamRetryable,
     CodexUnexpectedResponse,
     fail,
-    isAbortCause as isCodexAbortCause,
+    isAbortCause,
     ok,
     type CodexFailure,
     type CodexResult,
@@ -44,15 +44,6 @@ type ServerSentEvent = {
     readonly data: readonly string[];
 };
 
-type LinkedAttemptController = {
-    readonly controller: AbortController;
-    readonly dispose: () => void;
-};
-
-type RemoteCompactionRetryAdvice = {
-    deadlineMs?: number;
-};
-
 type RemoteCompactionV2Collector = {
     readonly consume: (event: ServerSentEvent) => CodexResult<void>;
     readonly isComplete: () => boolean;
@@ -77,27 +68,18 @@ export async function executeRemoteCompactionV2(
     for (let attempt = 0; ; attempt += 1) {
         if (signal.aborted) return cancelledRemoteCompaction(signal.reason);
 
-        const linkedAttempt = createLinkedAttemptController(signal);
-
-        const retryAdvice: RemoteCompactionRetryAdvice = {};
+        const currentAttempt = new RemoteCompactionAttempt(signal, services);
         let result: CodexResult<RemoteCompactionV2Response>;
         try {
-            result = await executeRemoteCompactionV2Attempt(
-                runtime.responsesUrl,
-                encodedRequest,
-                linkedAttempt.controller,
-                signal,
-                services,
-                retryAdvice,
-            );
-            if (result.isErr() && !linkedAttempt.controller.signal.aborted) {
-                linkedAttempt.controller.abort(result.error);
+            result = await currentAttempt.execute(runtime.responsesUrl, encodedRequest);
+            if (result.isErr() && !currentAttempt.signal.aborted) {
+                currentAttempt.controller.abort(result.error);
             }
         } catch (cause: unknown) {
-            if (!linkedAttempt.controller.signal.aborted) linkedAttempt.controller.abort(cause);
+            if (!currentAttempt.signal.aborted) currentAttempt.controller.abort(cause);
             throw cause;
         } finally {
-            linkedAttempt.dispose();
+            currentAttempt.dispose();
         }
 
         if (
@@ -116,8 +98,8 @@ export async function executeRemoteCompactionV2(
             delayMs = result.error.retryAfterMs;
         }
 
-        if (retryAdvice.deadlineMs !== undefined) {
-            delayMs = Math.max(0, retryAdvice.deadlineMs - services.clock.nowMs());
+        if (currentAttempt.retryDeadlineMs !== undefined) {
+            delayMs = Math.max(0, currentAttempt.retryDeadlineMs - services.clock.nowMs());
         }
 
         try {
@@ -156,151 +138,468 @@ async function encodeRemoteCompactionRequest(
     }
 }
 
-async function executeRemoteCompactionV2Attempt(
-    responsesUrl: string,
-    request: EncodedRemoteCompactionRequest,
-    attemptController: AbortController,
-    parentSignal: AbortSignal,
-    services: CodexRuntime,
-    retryAdvice: RemoteCompactionRetryAdvice,
-): Promise<CodexResult<RemoteCompactionV2Response>> {
-    const signal = attemptController.signal;
-    let response: Response;
-    try {
-        response = await services.fetch(responsesUrl, {
-            method: "POST",
-            headers: request.headers,
-            signal,
-            body: request.body,
-        });
-    } catch (cause: unknown) {
-        if (isCodexAbortCause(cause) || parentSignal.aborted) {
-            return fail(
-                new CodexRequestCancelled({
-                    operation: "nativeCompaction",
-                    message: "Codex remote compaction request was cancelled.",
-                    cause,
-                }),
-            );
-        }
+class RemoteCompactionAttempt {
+    private readonly parentSignal: AbortSignal;
+    private readonly services: CodexRuntime;
+    readonly controller: AbortController;
+    private readonly onParentAbort: () => void;
+    private retryDeadlineMsValue: number | undefined;
 
-        return fail(
-            new CodexNetworkUnavailable({
-                operation: "nativeCompaction",
-                provider: "openai-codex",
-                message: "Codex remote compaction network request failed.",
-                cause,
-            }),
-        );
+    constructor(parentSignal: AbortSignal, services: CodexRuntime) {
+        this.parentSignal = parentSignal;
+        this.services = services;
+        this.controller = new AbortController();
+        this.onParentAbort = () =>
+            this.controller.abort(
+                this.parentSignal.reason ?? new DOMException("Aborted", "AbortError"),
+            );
+        if (this.parentSignal.aborted) this.onParentAbort();
+        else this.parentSignal.addEventListener("abort", this.onParentAbort, { once: true });
     }
 
-    if (!response.ok) {
-        const receivedAt = services.clock.nowMs();
-        const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"), receivedAt);
-        if (retryAfterMs !== undefined) retryAdvice.deadlineMs = receivedAt + retryAfterMs;
+    get signal(): AbortSignal {
+        return this.controller.signal;
+    }
 
-        let detail: string | undefined;
+    get retryDeadlineMs(): number | undefined {
+        return this.retryDeadlineMsValue;
+    }
+
+    dispose(): void {
+        this.parentSignal.removeEventListener("abort", this.onParentAbort);
+    }
+
+    async execute(
+        responsesUrl: string,
+        request: EncodedRemoteCompactionRequest,
+    ): Promise<CodexResult<RemoteCompactionV2Response>> {
+        let response: Response;
         try {
-            detail = await readSafeHttpErrorDetail(
-                response,
-                request.headers.get("Authorization"),
-                signal,
-                services,
-                attemptController,
-            );
+            response = await this.services.fetch(responsesUrl, {
+                method: "POST",
+                headers: request.headers,
+                signal: this.signal,
+                body: request.body,
+            });
         } catch (cause: unknown) {
-            return cancelledRemoteCompaction(cause);
-        }
+            if (isAbortCause(cause) || this.parentSignal.aborted) {
+                return fail(
+                    new CodexRequestCancelled({
+                        operation: "nativeCompaction",
+                        message: "Codex remote compaction request was cancelled.",
+                        cause,
+                    }),
+                );
+            }
 
-        return fail(
-            new CodexHttpRequestFailed({
-                operation: "nativeCompaction",
-                provider: "openai-codex",
-                status: response.status,
-                message: `Codex remote compaction failed with HTTP ${response.status}.${detail ? ` ${detail}` : ""}`,
-            }),
-        );
-    }
-
-    try {
-        if (!response.body) {
-            const text = await readRemoteCompactionResponseText(
-                response,
-                signal,
-                services,
-                attemptController,
-            );
-            return collectRemoteCompactionV2Output(text, services.clock.nowMs, retryAdvice);
-        }
-
-        return await collectRemoteCompactionV2OutputFromStream(
-            response.body,
-            signal,
-            services,
-            attemptController,
-            retryAdvice,
-        );
-    } catch (cause: unknown) {
-        if (cause instanceof RemoteCompactionIdleTimeout) {
             return fail(
                 new CodexNetworkUnavailable({
                     operation: "nativeCompaction",
                     provider: "openai-codex",
-                    message: "Codex remote compaction stream timed out while idle.",
+                    message: "Codex remote compaction network request failed.",
                     cause,
                 }),
             );
         }
 
-        if (cause instanceof RemoteCompactionTransportFailure) {
+        if (!response.ok) {
+            const receivedAt = this.services.clock.nowMs();
+            const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"), receivedAt);
+            this.recordRetryAfter(retryAfterMs, receivedAt);
+
+            let detail: string | undefined;
+            try {
+                detail = await this.readSafeHttpErrorDetail(
+                    response,
+                    request.headers.get("Authorization"),
+                );
+            } catch (cause: unknown) {
+                return cancelledRemoteCompaction(cause);
+            }
+
             return fail(
-                new CodexNetworkUnavailable({
+                new CodexHttpRequestFailed({
                     operation: "nativeCompaction",
                     provider: "openai-codex",
-                    message: "Codex remote compaction stream failed.",
-                    cause: cause.cause,
+                    status: response.status,
+                    message: `Codex remote compaction failed with HTTP ${response.status}.${detail ? ` ${detail}` : ""}`,
                 }),
             );
         }
 
-        if (isCodexAbortCause(cause) || parentSignal.aborted) {
-            return cancelledRemoteCompaction(cause);
+        try {
+            if (!response.body) {
+                const text = await this.readResponseText(response);
+                return this.collectOutput(text);
+            }
+
+            return await this.collectOutputFromStream(response.body);
+        } catch (cause: unknown) {
+            if (cause instanceof RemoteCompactionIdleTimeoutError) {
+                return fail(
+                    new CodexNetworkUnavailable({
+                        operation: "nativeCompaction",
+                        provider: "openai-codex",
+                        message: "Codex remote compaction stream timed out while idle.",
+                        cause,
+                    }),
+                );
+            }
+
+            if (cause instanceof RemoteCompactionTransportFailureError) {
+                return fail(
+                    new CodexNetworkUnavailable({
+                        operation: "nativeCompaction",
+                        provider: "openai-codex",
+                        message: "Codex remote compaction stream failed.",
+                        cause: cause.cause,
+                    }),
+                );
+            }
+
+            if (isAbortCause(cause) || this.parentSignal.aborted) {
+                return cancelledRemoteCompaction(cause);
+            }
+
+            throw cause;
+        }
+    }
+
+    private recordRetryAfter(retryAfterMs: number | undefined, receivedAt: number): void {
+        if (retryAfterMs !== undefined) this.retryDeadlineMsValue = receivedAt + retryAfterMs;
+    }
+
+    private async withIdleTimeout<T>(operation: Promise<T>): Promise<T> {
+        if (this.signal.aborted) {
+            const abortReason =
+                this.signal.reason instanceof Error
+                    ? this.signal.reason
+                    : new DOMException("Aborted", "AbortError");
+            return Promise.reject(abortReason);
         }
 
-        throw cause;
+        return new Promise<T>((resolve, reject) => {
+            let settled = false;
+            let timeoutTask: ScheduledTask | undefined;
+            const settle = (complete: () => void) => {
+                if (settled) return;
+
+                settled = true;
+                timeoutTask?.cancel();
+                this.signal.removeEventListener("abort", onAbort);
+                complete();
+            };
+
+            const onAbort = () => {
+                const abortReason =
+                    this.signal.reason instanceof Error
+                        ? this.signal.reason
+                        : new DOMException("Aborted", "AbortError");
+
+                settle(() => reject(abortReason));
+            };
+
+            this.signal.addEventListener("abort", onAbort, { once: true });
+            operation.then(
+                (value) => settle(() => resolve(value)),
+                (cause: unknown) =>
+                    settle(() => reject(cause instanceof Error ? cause : new Error(String(cause)))),
+            );
+            timeoutTask = this.services.scheduler.set(
+                REMOTE_COMPACTION_STREAM_IDLE_TIMEOUT_MS,
+                () => {
+                    const cause = new RemoteCompactionIdleTimeoutError();
+
+                    settle(() => reject(cause));
+                    this.controller.abort(cause);
+                },
+            );
+
+            // oxlint-disable-next-line typescript/no-unnecessary-condition -- SAFETY: settled can be mutated synchronously during scheduler registration.
+            if (settled) timeoutTask.cancel();
+        });
+    }
+
+    private async readResponseText(response: Response): Promise<string> {
+        const text = response.text().catch((cause: unknown) => {
+            if (isAbortCause(cause) || this.signal.aborted) throw cause;
+            throw new RemoteCompactionTransportFailureError(
+                "Remote compaction response body read failed.",
+                cause,
+            );
+        });
+
+        return this.withIdleTimeout(text);
+    }
+
+    private async readSafeHttpErrorDetail(
+        response: Response,
+        authorization: string | null,
+    ): Promise<string | undefined> {
+        const credential = authorization?.replace(/^Bearer\s+/iu, "");
+        const requestId = safeDiagnosticValue(response.headers.get("x-request-id"), credential);
+        let payload: unknown;
+
+        try {
+            const body = await this.readResponseTextPrefix(response, MAX_HTTP_ERROR_BODY_BYTES);
+            payload = JSON.parse(body);
+        } catch (cause: unknown) {
+            if (this.signal.reason instanceof RemoteCompactionIdleTimeoutError) {
+                return requestId ? `request_id=${requestId}` : undefined;
+            }
+
+            if (isAbortCause(cause) || this.signal.aborted) throw cause;
+            return requestId ? `request_id=${requestId}` : undefined;
+        }
+
+        const root = JsonObjectDecoder.decode(payload);
+        if (!root) return requestId ? `request_id=${requestId}` : undefined;
+
+        const nestedError = JsonObjectDecoder.decode(root.error);
+        const error = nestedError ?? root;
+        const type = safeDiagnosticValue(error.type, credential);
+        const code = safeDiagnosticValue(error.code, credential);
+        const message = safeDiagnosticValue(error.message ?? error.detail, credential, 500);
+        const fields = [
+            type ? `type=${type}` : undefined,
+            code ? `code=${code}` : undefined,
+            message ? `message=${message}` : undefined,
+            requestId ? `request_id=${requestId}` : undefined,
+        ].filter((field): field is string => field !== undefined);
+
+        return fields.length > 0 ? fields.join(" ") : undefined;
+    }
+
+    private async readResponseTextPrefix(response: Response, maxBytes: number): Promise<string> {
+        if (!response.body) return "";
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let remaining = maxBytes;
+        let text = "";
+
+        try {
+            for (;;) {
+                const { value, done } = await this.readStreamChunk(reader);
+
+                if (done) return text + decoder.decode();
+                if (value.length === 0) continue;
+
+                const retained = value.subarray(0, remaining);
+                text += decoder.decode(retained, { stream: retained.length === value.length });
+                remaining -= retained.length;
+                if (remaining === 0) {
+                    await cancelStreamReader(reader);
+                    return text + decoder.decode();
+                }
+            }
+        } catch (cause: unknown) {
+            await cancelStreamReader(reader);
+            throw cause;
+        }
+    }
+
+    private async readStreamChunk(
+        reader: ReadableStreamDefaultReader<Uint8Array>,
+    ): Promise<ReadableStreamReadResult<Uint8Array>> {
+        const read = reader.read().catch((cause: unknown) => {
+            if (isAbortCause(cause) || this.signal.aborted) throw cause;
+            throw new RemoteCompactionTransportFailureError(
+                "Remote compaction stream read failed.",
+                cause,
+            );
+        });
+
+        return this.withIdleTimeout(read);
+    }
+
+    private async collectOutputFromStream(
+        body: ReadableStream<Uint8Array>,
+    ): Promise<CodexResult<RemoteCompactionV2Response>> {
+        const reader = body.getReader();
+        const decoder = new TextDecoder();
+        const collector = this.createCollector();
+        let buffer = "";
+
+        try {
+            for (;;) {
+                const { value, done } = await this.readStreamChunk(reader);
+
+                if (done) break;
+
+                // The undrained tail holds no delimiter, so a new one can start at most three
+                // characters before the appended text.
+                const scanStart = Math.max(0, buffer.length - 3);
+
+                buffer += decoder.decode(value, { stream: true });
+
+                const drained = drainCompleteServerSentEventBlocks(buffer, scanStart);
+                if (drained.blocks.length === 0 && buffer.length > MAX_SSE_TAIL_CHARS) {
+                    await cancelStreamReader(reader);
+                    return fail(createOversizedRemoteCompactionStreamError());
+                }
+
+                buffer = drained.tail;
+
+                for (const block of drained.blocks) {
+                    if (block.length > MAX_SSE_EVENT_CHARS) {
+                        await cancelStreamReader(reader);
+                        return fail(createOversizedRemoteCompactionStreamError());
+                    }
+
+                    const event = parseServerSentEventBlock(block);
+                    if (!event) continue;
+
+                    const consumed = collector.consume(event);
+                    if (consumed.isErr()) {
+                        await cancelStreamReader(reader);
+                        return fail(consumed.error);
+                    }
+
+                    if (collector.isComplete()) {
+                        await cancelStreamReader(reader);
+                        return collector.finish();
+                    }
+                }
+            }
+        } catch (cause: unknown) {
+            await cancelStreamReader(reader);
+            throw cause;
+        }
+
+        buffer += decoder.decode();
+        if (buffer.trim().length > 0) {
+            if (buffer.length > MAX_SSE_EVENT_CHARS)
+                return fail(createOversizedRemoteCompactionStreamError());
+
+            const event = parseServerSentEventBlock(buffer);
+            if (event) {
+                const consumed = collector.consume(event);
+                if (consumed.isErr()) return fail(consumed.error);
+            }
+        }
+
+        return collector.finish();
+    }
+
+    private collectOutput(sseText: string): CodexResult<RemoteCompactionV2Response> {
+        const collector = this.createCollector();
+        for (const event of parseServerSentEvents(sseText)) {
+            const consumed = collector.consume(event);
+            if (consumed.isErr()) return fail(consumed.error);
+        }
+
+        return collector.finish();
+    }
+
+    private createCollector(): RemoteCompactionV2Collector {
+        let outputItemCount = 0;
+        const compactionItems: ResponsesInputItem[] = [];
+        let completed = false;
+        let responseId: string | undefined;
+        let createdAt: number | string | undefined;
+        let serviceTier: string | undefined;
+        let usage: RemoteCompactionV2Response["usage"];
+
+        return {
+            consume: (event: ServerSentEvent): CodexResult<void> => {
+                if (event.event === "response.output_item.done") {
+                    const item = parseEventItem(event.data);
+                    if (item.isErr()) return fail(item.error);
+                    if (!item.value) return ok(undefined);
+
+                    outputItemCount += 1;
+
+                    if (isRemoteCompactionOutputItem(item.value)) {
+                        compactionItems.push(item.value);
+                    }
+
+                    return ok(undefined);
+                }
+
+                if (event.event === "response.completed") {
+                    const response = parseEventResponse(event.data);
+                    if (response.isErr()) return fail(response.error);
+
+                    completed = true;
+                    responseId = JsonStringDecoder.decode(response.value?.id);
+                    createdAt = parseCreatedAt(response.value);
+                    serviceTier = JsonStringDecoder.decode(response.value?.service_tier);
+                    usage = parseCompactionUsage(response.value);
+                    return ok(undefined);
+                }
+
+                if (event.event === "response.failed" || event.event === "response.incomplete") {
+                    const receivedAt = this.services.clock.nowMs();
+                    const error = parseResponsesStreamFailure(event.data, event.event, receivedAt);
+                    if (error._tag === "CodexStreamRetryable") {
+                        this.recordRetryAfter(error.retryAfterMs, receivedAt);
+                    }
+
+                    return fail(error);
+                }
+
+                return ok(undefined);
+            },
+            isComplete: () => completed,
+            finish: (): CodexResult<RemoteCompactionV2Response> => {
+                if (!completed) {
+                    return fail(
+                        new CodexNetworkUnavailable({
+                            operation: "nativeCompaction",
+                            provider: "openai-codex",
+                            message: "Remote compaction stream closed before response.completed.",
+                            cause: new Error(
+                                "Remote compaction stream closed before response.completed.",
+                            ),
+                        }),
+                    );
+                }
+
+                if (compactionItems.length !== 1) {
+                    return fail(
+                        new CodexUnexpectedResponse({
+                            operation: "nativeCompaction",
+                            provider: "openai-codex",
+                            message: `Remote compaction expected exactly one compaction output item, got ${compactionItems.length} from ${outputItemCount} output items.`,
+                        }),
+                    );
+                }
+
+                const [compactionOutput] = compactionItems;
+                if (!compactionOutput) {
+                    return fail(
+                        new CodexUnexpectedResponse({
+                            operation: "nativeCompaction",
+                            provider: "openai-codex",
+                            message: "Remote compaction output disappeared.",
+                        }),
+                    );
+                }
+
+                return ok({ compactionOutput, id: responseId, createdAt, serviceTier, usage });
+            },
+        };
     }
 }
 
-class RemoteCompactionIdleTimeout extends Error {
+class RemoteCompactionIdleTimeoutError extends Error {
     constructor() {
         super(
             `Remote compaction stream was idle for ${REMOTE_COMPACTION_STREAM_IDLE_TIMEOUT_MS}ms.`,
         );
-        this.name = "RemoteCompactionIdleTimeout";
+        this.name = "RemoteCompactionIdleTimeoutError";
     }
 }
 
-class RemoteCompactionTransportFailure extends Error {
+class RemoteCompactionTransportFailureError extends Error {
     override readonly cause: unknown;
 
     constructor(message: string, cause: unknown) {
         super(message);
-        this.name = "RemoteCompactionTransportFailure";
+        this.name = "RemoteCompactionTransportFailureError";
         this.cause = cause;
     }
-}
-
-function createLinkedAttemptController(parentSignal: AbortSignal): LinkedAttemptController {
-    const controller = new AbortController();
-    const onParentAbort = () =>
-        controller.abort(parentSignal.reason ?? new DOMException("Aborted", "AbortError"));
-    if (parentSignal.aborted) onParentAbort();
-    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
-
-    return {
-        controller,
-        dispose: () => parentSignal.removeEventListener("abort", onParentAbort),
-    };
 }
 
 function isRetryableRemoteCompactionFailure(error: CodexFailure): boolean {
@@ -317,181 +616,6 @@ function cancelledRemoteCompaction<T>(cause: unknown): CodexResult<T> {
             message: "Codex remote compaction request was cancelled.",
             cause,
         }),
-    );
-}
-
-async function withRemoteCompactionIdleTimeout<T>(
-    operation: Promise<T>,
-    signal: AbortSignal,
-    services: CodexRuntime,
-    onTimeout: (cause: RemoteCompactionIdleTimeout) => void,
-): Promise<T> {
-    if (signal.aborted) {
-        const abortReason =
-            signal.reason instanceof Error
-                ? signal.reason
-                : new DOMException("Aborted", "AbortError");
-        return Promise.reject(abortReason);
-    }
-
-    return new Promise<T>((resolve, reject) => {
-        let settled = false;
-        let timeoutTask: ScheduledTask | undefined;
-        const settle = (complete: () => void) => {
-            if (settled) return;
-
-            settled = true;
-            timeoutTask?.cancel();
-            signal.removeEventListener("abort", onAbort);
-            complete();
-        };
-
-        const onAbort = () => {
-            const abortReason =
-                signal.reason instanceof Error
-                    ? signal.reason
-                    : new DOMException("Aborted", "AbortError");
-
-            settle(() => reject(abortReason));
-        };
-
-        signal.addEventListener("abort", onAbort, { once: true });
-        operation.then(
-            (value) => settle(() => resolve(value)),
-            (cause: unknown) =>
-                settle(() => reject(cause instanceof Error ? cause : new Error(String(cause)))),
-        );
-        timeoutTask = services.scheduler.set(REMOTE_COMPACTION_STREAM_IDLE_TIMEOUT_MS, () => {
-            const cause = new RemoteCompactionIdleTimeout();
-
-            settle(() => reject(cause));
-            onTimeout(cause);
-        });
-
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- SAFETY: settled can be mutated synchronously during scheduler registration.
-        if (settled) timeoutTask.cancel();
-    });
-}
-
-async function readRemoteCompactionResponseText(
-    response: Response,
-    signal: AbortSignal,
-    services: CodexRuntime,
-    attemptController: AbortController,
-): Promise<string> {
-    const text = response.text().catch((cause: unknown) => {
-        if (isCodexAbortCause(cause) || signal.aborted) throw cause;
-        throw new RemoteCompactionTransportFailure(
-            "Remote compaction response body read failed.",
-            cause,
-        );
-    });
-
-    return withRemoteCompactionIdleTimeout(text, signal, services, (cause) =>
-        attemptController.abort(cause),
-    );
-}
-
-async function readSafeHttpErrorDetail(
-    response: Response,
-    authorization: string | null,
-    signal: AbortSignal,
-    services: CodexRuntime,
-    attemptController: AbortController,
-): Promise<string | undefined> {
-    const credential = authorization?.replace(/^Bearer\s+/iu, "");
-    const requestId = safeDiagnosticValue(response.headers.get("x-request-id"), credential);
-    let payload: unknown;
-
-    try {
-        const body = await readResponseTextPrefix(
-            response,
-            MAX_HTTP_ERROR_BODY_BYTES,
-            signal,
-            services,
-            attemptController,
-        );
-        payload = JSON.parse(body);
-    } catch (cause: unknown) {
-        if (signal.reason instanceof RemoteCompactionIdleTimeout) {
-            return requestId ? `request_id=${requestId}` : undefined;
-        }
-
-        if (isCodexAbortCause(cause) || signal.aborted) throw cause;
-        return requestId ? `request_id=${requestId}` : undefined;
-    }
-
-    const root = JsonObjectDecoder.decode(payload);
-    if (!root) return requestId ? `request_id=${requestId}` : undefined;
-
-    const nestedError = JsonObjectDecoder.decode(root.error);
-    const error = nestedError ?? root;
-    const type = safeDiagnosticValue(error.type, credential);
-    const code = safeDiagnosticValue(error.code, credential);
-    const message = safeDiagnosticValue(error.message ?? error.detail, credential, 500);
-    const fields = [
-        type ? `type=${type}` : undefined,
-        code ? `code=${code}` : undefined,
-        message ? `message=${message}` : undefined,
-        requestId ? `request_id=${requestId}` : undefined,
-    ].filter((field): field is string => field !== undefined);
-
-    return fields.length > 0 ? fields.join(" ") : undefined;
-}
-
-async function readResponseTextPrefix(
-    response: Response,
-    maxBytes: number,
-    signal: AbortSignal,
-    services: CodexRuntime,
-    attemptController: AbortController,
-): Promise<string> {
-    if (!response.body) return "";
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let remaining = maxBytes;
-    let text = "";
-
-    try {
-        for (;;) {
-            const { value, done } = await readRemoteCompactionStreamChunk(
-                reader,
-                signal,
-                services,
-                attemptController,
-            );
-
-            if (done) return text + decoder.decode();
-            if (value.length === 0) continue;
-
-            const retained = value.subarray(0, remaining);
-            text += decoder.decode(retained, { stream: retained.length === value.length });
-            remaining -= retained.length;
-            if (remaining === 0) {
-                await cancelStreamReader(reader);
-                return text + decoder.decode();
-            }
-        }
-    } catch (cause: unknown) {
-        await cancelStreamReader(reader);
-        throw cause;
-    }
-}
-
-async function readRemoteCompactionStreamChunk(
-    reader: ReadableStreamDefaultReader<Uint8Array>,
-    signal: AbortSignal,
-    services: CodexRuntime,
-    attemptController: AbortController,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-    const read = reader.read().catch((cause: unknown) => {
-        if (isCodexAbortCause(cause) || signal.aborted) throw cause;
-        throw new RemoteCompactionTransportFailure("Remote compaction stream read failed.", cause);
-    });
-
-    return withRemoteCompactionIdleTimeout(read, signal, services, (cause) =>
-        attemptController.abort(cause),
     );
 }
 
@@ -518,197 +642,12 @@ function safeDiagnosticValue(
     return Array.from(normalized).slice(0, maxCharacters).join("");
 }
 
-async function collectRemoteCompactionV2OutputFromStream(
-    body: ReadableStream<Uint8Array>,
-    signal: AbortSignal,
-    services: CodexRuntime,
-    attemptController: AbortController,
-    retryAdvice: RemoteCompactionRetryAdvice,
-): Promise<CodexResult<RemoteCompactionV2Response>> {
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    const collector = createRemoteCompactionV2Collector(services.clock.nowMs, retryAdvice);
-    let buffer = "";
-
-    try {
-        for (;;) {
-            const { value, done } = await readRemoteCompactionStreamChunk(
-                reader,
-                signal,
-                services,
-                attemptController,
-            );
-
-            if (done) break;
-
-            // The undrained tail holds no delimiter, so a new one can start at most three
-            // characters before the appended text.
-            const scanStart = Math.max(0, buffer.length - 3);
-
-            buffer += decoder.decode(value, { stream: true });
-
-            const drained = drainCompleteServerSentEventBlocks(buffer, scanStart);
-            if (drained.blocks.length === 0 && buffer.length > MAX_SSE_TAIL_CHARS) {
-                await cancelStreamReader(reader);
-                return fail(createOversizedRemoteCompactionStreamError());
-            }
-
-            buffer = drained.tail;
-
-            for (const block of drained.blocks) {
-                if (block.length > MAX_SSE_EVENT_CHARS) {
-                    await cancelStreamReader(reader);
-                    return fail(createOversizedRemoteCompactionStreamError());
-                }
-
-                const event = parseServerSentEventBlock(block);
-                if (!event) continue;
-
-                const consumed = collector.consume(event);
-                if (consumed.isErr()) {
-                    await cancelStreamReader(reader);
-                    return fail(consumed.error);
-                }
-
-                if (collector.isComplete()) {
-                    await cancelStreamReader(reader);
-                    return collector.finish();
-                }
-            }
-        }
-    } catch (cause: unknown) {
-        await cancelStreamReader(reader);
-        throw cause;
-    }
-
-    buffer += decoder.decode();
-    if (buffer.trim().length > 0) {
-        if (buffer.length > MAX_SSE_EVENT_CHARS)
-            return fail(createOversizedRemoteCompactionStreamError());
-
-        const event = parseServerSentEventBlock(buffer);
-        if (event) {
-            const consumed = collector.consume(event);
-            if (consumed.isErr()) return fail(consumed.error);
-        }
-    }
-
-    return collector.finish();
-}
-
 async function cancelStreamReader(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
     try {
         await reader.cancel();
     } catch {
         // The original stream result or failure is more useful than cancellation cleanup errors.
     }
-}
-
-function collectRemoteCompactionV2Output(
-    sseText: string,
-    nowMs: () => number,
-    retryAdvice: RemoteCompactionRetryAdvice,
-): CodexResult<RemoteCompactionV2Response> {
-    const collector = createRemoteCompactionV2Collector(nowMs, retryAdvice);
-    for (const event of parseServerSentEvents(sseText)) {
-        const consumed = collector.consume(event);
-        if (consumed.isErr()) return fail(consumed.error);
-    }
-
-    return collector.finish();
-}
-
-function createRemoteCompactionV2Collector(
-    nowMs: () => number,
-    retryAdvice: RemoteCompactionRetryAdvice,
-): RemoteCompactionV2Collector {
-    let outputItemCount = 0;
-    const compactionItems: ResponsesInputItem[] = [];
-    let completed = false;
-    let responseId: string | undefined;
-    let createdAt: number | string | undefined;
-    let serviceTier: string | undefined;
-    let usage: RemoteCompactionV2Response["usage"];
-
-    return {
-        consume(event: ServerSentEvent): CodexResult<void> {
-            if (event.event === "response.output_item.done") {
-                const item = parseEventItem(event.data);
-                if (item.isErr()) return fail(item.error);
-                if (!item.value) return ok(undefined);
-
-                outputItemCount += 1;
-
-                if (isRemoteCompactionOutputItem(item.value)) {
-                    compactionItems.push(item.value);
-                }
-
-                return ok(undefined);
-            }
-
-            if (event.event === "response.completed") {
-                const response = parseEventResponse(event.data);
-                if (response.isErr()) return fail(response.error);
-
-                completed = true;
-                responseId = JsonStringDecoder.decode(response.value?.id);
-                createdAt = parseCreatedAt(response.value);
-                serviceTier = JsonStringDecoder.decode(response.value?.service_tier);
-                usage = parseCompactionUsage(response.value);
-                return ok(undefined);
-            }
-
-            if (event.event === "response.failed" || event.event === "response.incomplete") {
-                const receivedAt = nowMs();
-                const error = parseResponsesStreamFailure(event.data, event.event, receivedAt);
-                if (error._tag === "CodexStreamRetryable" && error.retryAfterMs !== undefined) {
-                    retryAdvice.deadlineMs = receivedAt + error.retryAfterMs;
-                }
-
-                return fail(error);
-            }
-
-            return ok(undefined);
-        },
-        isComplete: () => completed,
-        finish(): CodexResult<RemoteCompactionV2Response> {
-            if (!completed) {
-                return fail(
-                    new CodexNetworkUnavailable({
-                        operation: "nativeCompaction",
-                        provider: "openai-codex",
-                        message: "Remote compaction stream closed before response.completed.",
-                        cause: new Error(
-                            "Remote compaction stream closed before response.completed.",
-                        ),
-                    }),
-                );
-            }
-
-            if (compactionItems.length !== 1) {
-                return fail(
-                    new CodexUnexpectedResponse({
-                        operation: "nativeCompaction",
-                        provider: "openai-codex",
-                        message: `Remote compaction expected exactly one compaction output item, got ${compactionItems.length} from ${outputItemCount} output items.`,
-                    }),
-                );
-            }
-
-            const [compactionOutput] = compactionItems;
-            if (!compactionOutput) {
-                return fail(
-                    new CodexUnexpectedResponse({
-                        operation: "nativeCompaction",
-                        provider: "openai-codex",
-                        message: "Remote compaction output disappeared.",
-                    }),
-                );
-            }
-
-            return ok({ compactionOutput, id: responseId, createdAt, serviceTier, usage });
-        },
-    };
 }
 
 function createOversizedRemoteCompactionStreamError(): CodexUnexpectedResponse {

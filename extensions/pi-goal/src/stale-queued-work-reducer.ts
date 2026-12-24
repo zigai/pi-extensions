@@ -5,30 +5,13 @@ import {
   OBSERVING_TURN_EVENT_DEFAULTS,
   type LifecycleEventDefaults,
 } from "./stale-queued-work-reducer-defaults.ts";
-import {
-  consumeAbortingAgentEnd,
-  consumePendingStaleAgentEnd,
-  dropActiveObligations,
-  markAllObligationsOlder,
-  obligationsForStaleAbort,
-  setAnonymousMatching,
-} from "./stale-queued-work-obligations.ts";
-import {
-  awaitingFromCleanup,
-  cloneTerminalCleanup,
-  consumePendingStaleTurnEnd,
-  noteTerminalEvents,
-  resolveLifecycleAfterTerminalCleanup,
-  terminalCleanupHasPending,
-} from "./stale-queued-work-terminal-cleanup.ts";
+import { TerminalCleanup } from "./stale-queued-work-terminal-cleanup.ts";
 import type {
-  AgentEndMessage,
   StaleQueuedWorkEvent,
   StaleQueuedWorkLifecycleKind,
   StaleQueuedWorkPlan,
   StaleQueuedWorkState,
   StaleQueuedWorkTransitionResult,
-  TerminalCleanup,
 } from "./stale-queued-work-types.ts";
 
 export type {
@@ -91,18 +74,18 @@ function cloneState(state: StaleQueuedWorkState): StaleQueuedWorkState {
         kind: "observingTurn",
         staleGoalIds: new Set(state.staleGoalIds),
         hasRunnableWork: state.hasRunnableWork,
-        terminalCleanup: cloneTerminalCleanup(state.terminalCleanup),
+        terminalCleanup: state.terminalCleanup.clone(),
       };
     case "abortingTurn":
       return {
         kind: "abortingTurn",
         activeTurnIndex: state.activeTurnIndex,
-        terminalCleanup: cloneTerminalCleanup(state.terminalCleanup),
+        terminalCleanup: state.terminalCleanup.clone(),
       };
     case "awaitingTerminalCleanup":
       return {
         kind: "awaitingTerminalCleanup",
-        terminalCleanup: cloneTerminalCleanup(state.terminalCleanup),
+        terminalCleanup: state.terminalCleanup.clone(),
       };
     default: {
       const _exhaustive: never = state;
@@ -133,7 +116,7 @@ function beginObservingFromIdleOrAwaiting(
 function finishObservingTurn(
   state: Extract<StaleQueuedWorkState, { kind: "observingTurn" }>,
 ): StaleQueuedWorkState {
-  if (state.terminalCleanup && terminalCleanupHasPending(state.terminalCleanup)) {
+  if (state.terminalCleanup?.hasPending()) {
     return {
       kind: "awaitingTerminalCleanup",
       terminalCleanup: state.terminalCleanup,
@@ -141,13 +124,6 @@ function finishObservingTurn(
   }
 
   return { kind: "idle" };
-}
-
-function resolveCleanupAfterTerminalEvent(
-  cleanup: TerminalCleanup,
-  observing: Extract<StaleQueuedWorkState, { kind: "observingTurn" }> | null,
-): StaleQueuedWorkState {
-  return resolveLifecycleAfterTerminalCleanup(cleanup, observing);
 }
 
 function reduceObservingContextAbort(
@@ -159,7 +135,7 @@ function reduceObservingContextAbort(
       return transition(state, null);
     }
 
-    setAnonymousMatching(state.terminalCleanup.pendingAgentEndObligations, false);
+    state.terminalCleanup.setAnonymousMatching(false);
 
     return transition(
       {
@@ -170,43 +146,29 @@ function reduceObservingContextAbort(
     );
   }
 
-  const pendingTurnEndIndexes = new Set(state.terminalCleanup?.pendingTurnEndIndexes ?? []);
-  const pendingAgentEndObligations = [...(state.terminalCleanup?.pendingAgentEndObligations ?? [])];
-  markAllObligationsOlder({ pendingTurnEndIndexes, pendingAgentEndObligations });
-  setAnonymousMatching(pendingAgentEndObligations, true);
-  noteTerminalEvents(pendingTurnEndIndexes, currentTurnIndex);
+  const cleanup = state.terminalCleanup ?? new TerminalCleanup();
+  cleanup.markAllOlder();
+  cleanup.setAnonymousMatching(true);
+  cleanup.noteTurnEnd(currentTurnIndex);
+  cleanup.addStaleAbortObligations(state.staleGoalIds, "active");
 
   return transition(
     {
       kind: "abortingTurn",
       activeTurnIndex: currentTurnIndex,
-      terminalCleanup: {
-        pendingTurnEndIndexes,
-        pendingAgentEndObligations: [
-          ...pendingAgentEndObligations,
-          ...obligationsForStaleAbort(state.staleGoalIds, "active"),
-        ],
-      },
+      terminalCleanup: cleanup,
     },
     clearAccountingAbortRefreshPlan(),
   );
-}
-
-function consumeCleanupTurnEnd(cleanup: TerminalCleanup, turnIndex: number | null): boolean {
-  return consumePendingStaleTurnEnd(cleanup, turnIndex);
-}
-
-function consumeCleanupAgentEnd(cleanup: TerminalCleanup, messages: AgentEndMessage[]): boolean {
-  return consumePendingStaleAgentEnd(cleanup, messages);
 }
 
 function releaseAbortingTurn(
   state: Extract<StaleQueuedWorkState, { kind: "abortingTurn" }>,
   includeRefresh: boolean,
 ): StaleQueuedWorkTransitionResult {
-  const cleanup = cloneTerminalCleanup(state.terminalCleanup);
-  const nextState = awaitingFromCleanup(cleanup);
-  const effects: StaleQueuedWorkPlan["effects"] = terminalCleanupHasPending(cleanup)
+  const cleanup = state.terminalCleanup.clone();
+  const nextState = cleanup.awaitingState();
+  const effects: StaleQueuedWorkPlan["effects"] = cleanup.hasPending()
     ? includeRefresh
       ? [{ type: "clearAccounting" }, { type: "refreshUi" }]
       : [{ type: "clearAccounting" }]
@@ -220,10 +182,10 @@ function releaseAbortingTurn(
 function finishActiveAbortingLifecycle(
   state: Extract<StaleQueuedWorkState, { kind: "abortingTurn" }>,
 ): StaleQueuedWorkTransitionResult {
-  const cleanup = cloneTerminalCleanup(state.terminalCleanup);
-  dropActiveObligations(cleanup);
+  const cleanup = state.terminalCleanup.clone();
+  cleanup.dropActiveObligations();
 
-  const nextState: StaleQueuedWorkState = terminalCleanupHasPending(cleanup)
+  const nextState: StaleQueuedWorkState = cleanup.hasPending()
     ? { kind: "awaitingTerminalCleanup", terminalCleanup: cleanup }
     : { kind: "idle" };
   return transition(nextState, skipClearAccountingRefreshPlan());
@@ -287,15 +249,15 @@ function reduceTerminalCleanupEvent(
 
   const consumed =
     event.type === "turnEnd"
-      ? consumeCleanupTurnEnd(cleanup, event.turnIndex)
-      : consumeCleanupAgentEnd(cleanup, event.messages);
+      ? cleanup.consumeTurnEnd(event.turnIndex)
+      : cleanup.consumeAgentEnd(event.messages);
 
   if (!consumed) {
     return transition(draft, emptyPlan());
   }
 
   return transition(
-    resolveCleanupAfterTerminalEvent(cleanup, draft.kind === "observingTurn" ? draft : null),
+    cleanup.resolveLifecycle(draft.kind === "observingTurn" ? draft : null),
     skipRefreshPlan(),
   );
 }
@@ -343,18 +305,21 @@ function reduceAbortingTurnState(
       return transition(draft, skipClearAccountingRefreshPlan());
     case "turnEnd": {
       if (event.turnIndex !== null && draft.activeTurnIndex === event.turnIndex) {
-        draft.terminalCleanup.pendingTurnEndIndexes.delete(event.turnIndex);
+        draft.terminalCleanup.consumeTurnEnd(event.turnIndex);
         return transition(draft, skipClearAccountingRefreshPlan());
       }
 
-      if (consumeCleanupTurnEnd(draft.terminalCleanup, event.turnIndex)) {
+      if (draft.terminalCleanup.consumeTurnEnd(event.turnIndex)) {
         return transition(draft, skipRefreshPlan());
       }
 
       return transition(draft, emptyPlan());
     }
     case "agentEnd": {
-      const result = consumeAbortingAgentEnd(draft, event.messages);
+      const result = draft.terminalCleanup.consumeAbortingAgentEnd(
+        draft.activeTurnIndex,
+        event.messages,
+      );
       if (result.consumedActive) {
         return finishActiveAbortingLifecycle(draft);
       }

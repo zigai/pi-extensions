@@ -329,7 +329,7 @@ export class Monitors {
         return [...this.monitors.values()].map(snapshot);
     }
 
-    get(id: string): MonitorSnapshot {
+    require(id: string): MonitorSnapshot {
         return snapshot(this.lookup(id));
     }
 

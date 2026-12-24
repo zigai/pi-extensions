@@ -139,7 +139,7 @@ export default function monitorExtension(pi: ExtensionAPI): void {
             return;
         }
 
-        const monitor = state.monitors.get(id);
+        const monitor = state.monitors.require(id);
         let log = "(no output)";
 
         try {
@@ -153,7 +153,7 @@ export default function monitorExtension(pi: ExtensionAPI): void {
 
         await ctx.ui.editor(
             "Monitor output (changes are not saved)",
-            `${describeMonitor(state.monitors.get(id), Date.now())}\n\n${plainText(log)}`,
+            `${describeMonitor(state.monitors.require(id), Date.now())}\n\n${plainText(log)}`,
         );
     }
 
@@ -200,7 +200,7 @@ export default function monitorExtension(pi: ExtensionAPI): void {
         if (active !== state || selectedMonitor === undefined) return;
 
         try {
-            const liveMonitor = state.monitors.get(selectedMonitor.id);
+            const liveMonitor = state.monitors.require(selectedMonitor.id);
 
             const actionItems: PopoverItem<MonitorAction>[] = [
                 { id: "output", value: "output", label: "View output" },
@@ -317,7 +317,7 @@ export default function monitorExtension(pi: ExtensionAPI): void {
             }
 
             try {
-                const monitor = state.monitors.get(id);
+                const monitor = state.monitors.require(id);
                 const actions = ["View output"];
                 if (monitor.state === "running") actions.push("Stop monitor");
                 actions.push("Close");

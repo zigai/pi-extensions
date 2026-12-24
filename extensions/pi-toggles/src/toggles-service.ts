@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type {
     ExtensionAPI,
     ExtensionContext,
@@ -9,12 +8,9 @@ import {
     registerCompactionSelector,
     type CompactionSelectionHandle,
 } from "@zigai/pi-extension-internals/compaction-handlers";
-import {
-    resolveModelRole,
-    selectCompactionHandler,
-    selectPreset,
-    type PresetSelection,
-} from "./preset-selection.ts";
+import { selectCompactionHandler, selectPreset } from "./preset-selection.ts";
+import { PresetSelectionController } from "./preset-selection-controller.ts";
+import { ToolReconciler } from "./tool-reconciler.ts";
 import type { ExtensionActivationProposal } from "./activation-coordination.ts";
 import { buildCapabilityCatalog, LAZY_SEARCH_TOOL_NAME } from "./capability-catalog.ts";
 import {
@@ -71,10 +67,6 @@ export type LazyActivationResult = {
     readonly matches: readonly string[];
     readonly added: readonly string[];
 };
-
-function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-    return left.size === right.size && [...left].every((value) => right.has(value));
-}
 
 function sameGoalPolicy(left: GoalPolicy | undefined, right: GoalPolicy): boolean {
     return (
@@ -163,8 +155,6 @@ function formatDecisionTraceSource(trace: DecisionTrace): string {
 export class TogglesService {
     readonly #settingsStore: SettingsStore;
     readonly #facts: ContextFacts;
-    readonly #inheritedToolState = new Map<string, boolean>();
-    readonly #lazyActivated = new Set<string>();
     readonly #extensionActivationProposals = new Map<string, ExtensionActivationProposal>();
     readonly #runtimeDiagnostics: string[] = [];
     #diagnosticsTruncated = false;
@@ -192,9 +182,6 @@ export class TogglesService {
     #planReadDynamicFacts = true;
     #statusPublished = false;
     #lastStatusText: string | undefined;
-    #reconcileTail: Promise<void> = Promise.resolve();
-    #reconcilePending: Promise<void> | undefined;
-    #reconcileDirty = false;
     #disposed = false;
     readonly #lifetime = new AbortController();
     #goalPolicy: GoalPolicy | undefined;
@@ -204,19 +191,8 @@ export class TogglesService {
     >();
     readonly #promptPreparation = new WeakMap<object, Promise<void>>();
     #compactionSelection: CompactionSelectionHandle | undefined;
-    #preset: PresetSelection | undefined;
-    #appliedPreset: string | undefined;
-    #manualModel = false;
-    readonly #presetSelection = new AsyncLocalStorage<boolean>();
-    #manualSelectionRevision = 0;
-    #manualSelection:
-        | {
-              model: ExtensionContext["model"];
-              thinkingLevel: ReturnType<ExtensionAPI["getThinkingLevel"]>;
-          }
-        | undefined;
-    #modeContextInitialized = false;
-    #promptStarted = false;
+    readonly #presetSelection: PresetSelectionController;
+    readonly #toolReconciler: ToolReconciler;
 
     private readonly pi: ExtensionAPI;
     private readonly ctx: ExtensionContext;
@@ -224,6 +200,16 @@ export class TogglesService {
     constructor(pi: ExtensionAPI, ctx: ExtensionContext) {
         this.pi = pi;
         this.ctx = ctx;
+        this.#presetSelection = new PresetSelectionController(pi, ctx, {
+            isDisposed: () => this.#disposed,
+            recordDiagnostics: (...messages) => this.recordDiagnostics(...messages),
+        });
+        this.#toolReconciler = new ToolReconciler(pi, {
+            getPlan: () => this.#plan,
+            onTransition: () => this.refreshObservedCatalogAndPlan(),
+            isDisposed: () => this.#disposed,
+            recordDiagnostics: (...messages) => this.recordDiagnostics(...messages),
+        });
         this.#settingsStore = new SettingsStore(ctx);
         const restored = restoreSessionPolicy(ctx);
         this.#sessionPolicy = restored.policy;
@@ -368,10 +354,7 @@ export class TogglesService {
     }
 
     async settleActivation(): Promise<void> {
-        await this.#reconcileTail;
-        if (this.#reconcilePending !== undefined) {
-            await this.#reconcilePending;
-        }
+        await this.#toolReconciler.settle();
     }
 
     dispose(): void {
@@ -381,24 +364,7 @@ export class TogglesService {
         this.#disposed = true;
         this.#lifetime.abort();
         this.#compactionSelection?.dispose();
-        const available = new Set(this.pi.getAllTools().map((tool) => tool.name));
-        const current = new Set(this.pi.getActiveTools());
-        const restored = new Set(current);
-        for (const [name, active] of this.#inheritedToolState) {
-            if (name === LAZY_SEARCH_TOOL_NAME || !available.has(name)) {
-                continue;
-            }
-            if (active) {
-                restored.add(name);
-            } else {
-                restored.delete(name);
-            }
-        }
-        if (!sameStringSet(current, restored)) {
-            this.pi.setActiveTools([...restored]);
-        }
-        this.#inheritedToolState.clear();
-        this.#lazyActivated.clear();
+        this.#toolReconciler.restoreAndClear();
         this.#extensionActivationProposals.clear();
         if (this.#goalPolicy !== undefined) {
             this.pi.events.emit(GOAL_POLICY_RELEASED_EVENT, {
@@ -451,14 +417,7 @@ export class TogglesService {
     setContext(input: SetContextInput): void {
         if (this.#disposed) return;
         if (input.owner === "pi-model-modes" && input.key === "mode.active") {
-            if (this.#presetSelection.getStore() !== true) {
-                if (!this.#modeContextInitialized && !this.#promptStarted) {
-                    this.#manualModel = false;
-                } else {
-                    this.noteModelSelection();
-                }
-            }
-            this.#modeContextInitialized = true;
+            this.#presetSelection.noteModeActiveContext();
         }
         const before = this.#facts.revision;
         this.#facts.setContext(input);
@@ -479,7 +438,7 @@ export class TogglesService {
         void this.reconcile();
     }
 
-    findCapability(
+    resolveCapability(
         reference: string,
     ):
         | { readonly status: "found"; readonly capability: Capability }
@@ -711,7 +670,7 @@ export class TogglesService {
             } else if (entry.effectiveState === "inactive") {
                 active.delete(entry.capability.name);
             } else if (entry.effectiveState === "lazy") {
-                if (this.#lazyActivated.has(entry.capability.name)) {
+                if (this.#toolReconciler.hasLazyActivated(entry.capability.name)) {
                     active.add(entry.capability.name);
                 } else {
                     active.delete(entry.capability.name);
@@ -732,8 +691,7 @@ export class TogglesService {
                 return writeResultToMutation(result);
             }
         }
-        this.#manualModel = false;
-        this.#appliedPreset = undefined;
+        this.#presetSelection.resetSelection();
         this.#configuration = this.createConfiguration();
         this.#policyRevision += 1;
         this.updateProfileFact();
@@ -766,8 +724,7 @@ export class TogglesService {
                 return writeResultToMutation(result);
             }
         }
-        this.#manualModel = false;
-        this.#appliedPreset = undefined;
+        this.#presetSelection.resetSelection();
         this.#configuration = this.createConfiguration();
         this.#policyRevision += 1;
         this.updateProfileFact();
@@ -807,8 +764,7 @@ export class TogglesService {
             }
         }
         if (profileChanged) {
-            this.#manualModel = false;
-            this.#appliedPreset = undefined;
+            this.#presetSelection.resetSelection();
         }
         this.#configuration = this.createConfiguration();
         this.#policyRevision += 1;
@@ -820,10 +776,7 @@ export class TogglesService {
 
     async activateLazy(query: string, limit: number): Promise<LazyActivationResult> {
         const matches = rankLazyTools(this.#plan, query, limit);
-        const added = matches.filter((name) => !this.#lazyActivated.has(name));
-        for (const name of added) {
-            this.#lazyActivated.add(name);
-        }
+        const added = this.#toolReconciler.activateLazy(matches);
         await this.reconcile();
         return { matches, added };
     }
@@ -846,27 +799,31 @@ export class TogglesService {
 
     activateDiscoveredTools(names: readonly string[]): void {
         const allowed = names.filter((name) => this.canDiscoverTool(name));
-        for (const entry of this.#plan.capabilities) {
-            if (
-                entry.capability.kind === "tool" &&
-                entry.effectiveState === "lazy" &&
-                allowed.includes(entry.capability.name)
-            ) {
-                this.#lazyActivated.add(entry.capability.name);
-            }
-        }
+        const lazyNames = this.#plan.capabilities
+            .filter(
+                (entry) =>
+                    entry.capability.kind === "tool" &&
+                    entry.effectiveState === "lazy" &&
+                    allowed.includes(entry.capability.name),
+            )
+            .map((entry) => entry.capability.name);
+        this.#toolReconciler.activateLazy(lazyNames);
         this.pi.setActiveTools(allowed);
         this.refreshCatalogAndPlan();
     }
 
-    canInvokeTool(
+    checkToolInvocation(
         name: string,
     ): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
         this.ensureCurrentPlan();
-        return decideToolEntryInvocation(this.#planTools.get(name), name, this.#lazyActivated);
+        return decideToolEntryInvocation(
+            this.#planTools.get(name),
+            name,
+            this.#toolReconciler.lazyActivated,
+        );
     }
 
-    canInvokeSkill(text: string): ReturnType<typeof decideSkillInvocation> {
+    checkSkillInvocation(text: string): ReturnType<typeof decideSkillInvocation> {
         return decideSkillInvocation(this.#plan, text);
     }
 
@@ -878,9 +835,10 @@ export class TogglesService {
             return `Capability ${capability.id} is not in the current policy plan.`;
         }
         let modelSelection = "preset at next agent start";
-        if (this.#manualModel) modelSelection = "manual";
+        if (this.#presetSelection.isManualModel) modelSelection = "manual";
+        const preset = this.#presetSelection.preset;
         const lines = [
-            `Preset: ${this.#preset?.name ?? "none"} (${this.#preset?.reason ?? "no matching selection"})`,
+            `Preset: ${preset?.name ?? "none"} (${preset?.reason ?? "no matching selection"})`,
             `Model selection: ${modelSelection}`,
             `Compaction handler: ${selectCompactionHandler(this.#configuration, this.#facts.resolve) ?? "automatic"}`,
             `Capability: ${capability.id}`,
@@ -926,7 +884,7 @@ export class TogglesService {
     }
 
     preparePrompt(prompt: string | undefined, options: object): Promise<void> {
-        this.#promptStarted = true;
+        this.#presetSelection.notePromptStarted();
         const prepared = this.#promptPreparation.get(options);
         if (prepared !== undefined) return prepared;
         const operation = (async () => {
@@ -1012,108 +970,16 @@ export class TogglesService {
         };
     }
 
-    getModelRole(role: string): ReturnType<typeof resolveModelRole> {
-        if (this.#preset === undefined)
-            return { status: "missing", reason: "No preset is selected." };
-        return resolveModelRole(this.#preset.profile, role);
+    getModelRole(role: string): ReturnType<PresetSelectionController["getModelRole"]> {
+        return this.#presetSelection.getModelRole(role);
     }
 
     noteModelSelection(): void {
-        if (this.#disposed || this.#presetSelection.getStore() === true) return;
-        this.#manualModel = true;
-        this.#manualSelectionRevision += 1;
-        this.#manualSelection = {
-            model: this.ctx.model,
-            thinkingLevel: this.pi.getThinkingLevel(),
-        };
+        this.#presetSelection.noteModelSelection();
     }
 
-    async applyPreset(): Promise<void> {
-        if (this.#disposed || this.#manualModel || this.#preset === undefined) return;
-        const preset = this.#preset;
-        const signature = JSON.stringify([
-            preset.name,
-            preset.profile.modelMode,
-            preset.profile.modelRoles,
-        ]);
-        if (signature === this.#appliedPreset) return;
-        const revision = this.#manualSelectionRevision;
-        // Pi uses source "set" for both user and extension selections. Async context
-        // tags only our operation, including the mode owner's accepted promise and
-        // the SDK's awaited authentication and model_select listener chain.
-        await this.#presetSelection.run(true, async () => {
-            try {
-                if (preset.profile.modelMode !== undefined) {
-                    let operation: Promise<void> | undefined;
-                    const accept = (value: Promise<void>): void => {
-                        operation = value;
-                    };
-                    this.pi.events.emit("pi-model-modes:select", {
-                        version: 1,
-                        sessionId: this.ctx.sessionManager.getSessionId(),
-                        mode: preset.profile.modelMode,
-                        accept,
-                    });
-                    if (operation === undefined) {
-                        throw new Error("Required model mode owner is unavailable.");
-                    }
-                    await operation;
-                } else if (preset.profile.modelRoles?.main !== undefined) {
-                    const role = resolveModelRole(preset.profile, "main");
-                    if (role.status !== "resolved") {
-                        throw new Error("Required main model role is invalid.");
-                    }
-                    const model = this.ctx.modelRegistry.find(
-                        role.model.provider,
-                        role.model.modelId,
-                    );
-                    if (model === undefined) {
-                        throw new Error("Required main model is unavailable.");
-                    }
-                    if (this.#disposed) return;
-                    if (!(await this.pi.setModel(model))) {
-                        throw new Error("Required main model has no credentials.");
-                    }
-                    if (this.#disposed || revision !== this.#manualSelectionRevision) return;
-                    if (role.model.thinkingLevel !== undefined)
-                        this.pi.setThinkingLevel(role.model.thinkingLevel);
-                }
-                if (this.#disposed) return;
-                if (revision === this.#manualSelectionRevision) this.#appliedPreset = signature;
-            } catch {
-                if (this.#disposed || revision !== this.#manualSelectionRevision) return;
-                const message = `Preset ${preset.name} model selection failed.`;
-                this.recordDiagnostics(message);
-                this.ctx.abort();
-                throw new Error(message);
-            } finally {
-                if (revision !== this.#manualSelectionRevision) await this.restoreManualSelection();
-            }
-        });
-    }
-
-    private async restoreManualSelection(): Promise<void> {
-        // A model switch cannot be cancelled after checkAuth starts. If it commits
-        // late, restore the newest manual snapshot; a user can also supersede this
-        // restoration while its own authentication is pending.
-        while (!this.#disposed) {
-            const revision = this.#manualSelectionRevision;
-            const selection = this.#manualSelection;
-            if (selection === undefined) return;
-            if (
-                selection.model !== undefined &&
-                (selection.model.provider !== this.ctx.model?.provider ||
-                    selection.model.id !== this.ctx.model?.id)
-            ) {
-                if (!(await this.pi.setModel(selection.model))) {
-                    throw new Error("Manual model selection could not be restored.");
-                }
-            }
-            if (this.#disposed) return;
-            if (revision !== this.#manualSelectionRevision) continue;
-            this.pi.setThinkingLevel(selection.thinkingLevel);
-            return;
-        }
+    applyPreset(): Promise<void> {
+        return this.#presetSelection.applyPreset();
     }
 
     async buildSystemPrompt(basePrompt: string, skills: readonly Skill[]): Promise<string> {
@@ -1352,8 +1218,9 @@ export class TogglesService {
             this.#compactionSelection = undefined;
         }
         const facts = this.#facts.planResolver();
-        this.#preset = selectPreset(this.#configuration, facts.resolve);
-        this.#facts.set("preset.active", this.#preset?.name ?? null);
+        const preset = selectPreset(this.#configuration, facts.resolve);
+        this.#presetSelection.setPreset(preset);
+        this.#facts.set("preset.active", preset?.name ?? null);
         this.#plannedFactRevision = this.#facts.revision;
         const plan = resolveCapabilityPolicy(
             this.#catalog,
@@ -1466,94 +1333,7 @@ export class TogglesService {
     }
 
     private reconcile(): Promise<void> {
-        this.#reconcileDirty = true;
-        if (this.#reconcilePending !== undefined) {
-            return this.#reconcilePending;
-        }
-        const operation = this.#reconcileTail.then(async () => {
-            while (this.#reconcileDirty && !this.#disposed) {
-                this.#reconcileDirty = false;
-                // Rebuild observed state only after an actual runtime transition.
-                // Explicit refresh/discovery paths still always rescan external tools
-                // and dynamic facts, even when every declaration is unchanged.
-                if (await this.applyToolPlan()) this.refreshObservedCatalogAndPlan();
-            }
-        });
-        const handled = operation.catch((cause: unknown) => {
-            this.recordDiagnostics(
-                `Reconciliation failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-            );
-        });
-        const pending = handled.finally(() => {
-            if (this.#reconcilePending === pending) {
-                this.#reconcilePending = undefined;
-            }
-        });
-        this.#reconcilePending = pending;
-        this.#reconcileTail = pending;
-        return pending;
-    }
-
-    private async applyToolPlan(): Promise<boolean> {
-        const current = new Set(this.pi.getActiveTools());
-        const desired = new Set(current);
-        const toolEntries = this.#plan.capabilities.filter(
-            (entry): entry is EffectiveCapability & { capability: Capability & { kind: "tool" } } =>
-                entry.capability.kind === "tool",
-        );
-        const lazyExists = toolEntries.some((entry) => entry.effectiveState === "lazy");
-
-        for (const entry of toolEntries) {
-            const name = entry.capability.name;
-            const managed = entry.desiredState !== "inherit" || name === LAZY_SEARCH_TOOL_NAME;
-            if (!managed) {
-                const inherited = this.#inheritedToolState.get(name);
-                if (inherited !== undefined) {
-                    if (inherited) {
-                        desired.add(name);
-                    } else {
-                        desired.delete(name);
-                    }
-                    this.#inheritedToolState.delete(name);
-                }
-                continue;
-            }
-            if (!this.#inheritedToolState.has(name)) {
-                this.#inheritedToolState.set(name, current.has(name));
-            }
-
-            if (name === LAZY_SEARCH_TOOL_NAME) {
-                if (lazyExists) {
-                    desired.add(name);
-                } else {
-                    desired.delete(name);
-                }
-                continue;
-            }
-            if (entry.effectiveState === "active") {
-                desired.add(name);
-            } else if (entry.effectiveState === "inactive") {
-                desired.delete(name);
-                this.#lazyActivated.delete(name);
-            } else if (entry.effectiveState === "lazy") {
-                if (this.#lazyActivated.has(name)) {
-                    desired.add(name);
-                } else {
-                    desired.delete(name);
-                }
-            }
-        }
-
-        if (!sameStringSet(current, desired)) {
-            this.pi.setActiveTools([...desired]);
-        }
-        const observed = new Set(this.pi.getActiveTools());
-        if (!sameStringSet(observed, desired)) {
-            this.recordDiagnostics(
-                `Active tool drift after reconciliation. Desired: ${[...desired].sort().join(", ")}; observed: ${[...observed].sort().join(", ")}.`,
-            );
-        }
-        return !sameStringSet(current, observed);
+        return this.#toolReconciler.reconcile();
     }
 
     private recordDiagnostics(...messages: readonly string[]): void {

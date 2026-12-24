@@ -1,3 +1,5 @@
+import type { TerminalCleanup } from "./stale-queued-work-terminal-cleanup.ts";
+
 export type StaleQueuedWorkEffect =
   | { type: "clearAccounting" }
   | { type: "refreshUi" }
@@ -21,11 +23,6 @@ export type AgentEndObligation = {
   goalIds: Set<string>;
   acceptsAnonymous: boolean;
   phase: TerminalObligationPhase;
-};
-
-export type TerminalCleanup = {
-  pendingTurnEndIndexes: Set<number>;
-  pendingAgentEndObligations: AgentEndObligation[];
 };
 
 export type ObservingTurnState = {

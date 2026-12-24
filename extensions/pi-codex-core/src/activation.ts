@@ -117,9 +117,9 @@ function isCodexCoreToolName(toolName: string): toolName is CodexCoreToolName {
     return isOneOf(CODEX_CORE_TOOL_NAMES, toolName);
 }
 
-function isOneOf<const TValue extends string>(
-    allowed: readonly TValue[],
+function isOneOf<const Value extends string>(
+    allowed: readonly Value[],
     value: string,
-): value is TValue {
+): value is Value {
     return allowed.some((candidate) => candidate === value);
 }

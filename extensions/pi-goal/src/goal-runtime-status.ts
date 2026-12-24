@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { formatFooterStatus } from "./format.ts";
-import type { GoalRecoveryMachineState } from "./recovery-machine.ts";
+import type { GoalRecoveryMachine } from "./recovery-machine.ts";
 import type { ThreadGoal } from "./types.ts";
 
 export interface StatusContext {
@@ -11,7 +11,7 @@ export interface StatusContext {
 interface GoalRuntimeStatusDeps {
   getGoalForDisplay: () => ThreadGoal | null;
   getGoalStatus: () => ThreadGoal["status"] | null;
-  getRecoveryAttention: () => GoalRecoveryMachineState["attention"];
+  getRecoveryAttention: () => GoalRecoveryMachine["attention"];
   isProviderLimitAutoResumeScheduled: (goalId: string) => boolean;
 }
 

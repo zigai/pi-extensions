@@ -251,7 +251,7 @@ export class BackgroundCommands {
         return [...this.jobs.values()].map((entry) => snapshot(entry.job));
     }
 
-    get(id: string): CommandSnapshot {
+    require(id: string): CommandSnapshot {
         return snapshot(this.lookup(id).job);
     }
 

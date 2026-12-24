@@ -1,10 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { compactContinuationPrompt, continuationGoalIdFromPrompt } from "./prompts.ts";
-import {
-  recoveryPhaseBlocksContinuation,
-  type GoalRecoveryMachineState,
-} from "./recovery-machine.ts";
+import { recoveryPhaseBlocksContinuation, type GoalRecoveryMachine } from "./recovery-machine.ts";
 import { isRecoveryPendingAttention } from "./recovery.ts";
 import { CONTINUATION_RETRY_MS } from "./runtime-config.ts";
 import type { StaleQueuedWorkGuard } from "./stale-queued-work-guard.ts";
@@ -13,7 +10,7 @@ import { CUSTOM_ENTRY_TYPE, type ThreadGoal } from "./types.ts";
 interface ContinuationSchedulerDeps {
   pi: Pick<ExtensionAPI, "sendMessage">;
   getGoal: () => ThreadGoal | null;
-  getRecoveryState: () => GoalRecoveryMachineState;
+  getRecoveryState: () => GoalRecoveryMachine;
   staleQueuedWorkGuard: StaleQueuedWorkGuard;
   getCurrentTurnIndex: () => number | null;
   getAgentRunSequence: () => number;

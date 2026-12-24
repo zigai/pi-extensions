@@ -11,7 +11,7 @@ import { createApplyPatchTool } from "../src/tools/apply-patch/tool.ts";
 import { createImagegenTool } from "../src/tools/imagegen.ts";
 import { createViewImageTool } from "../src/tools/view-image/tool.ts";
 import { createWebRunTool } from "../src/tools/web-run/tool.ts";
-import { TEST_THEME, makeRenderContext, testDouble } from "./helpers.ts";
+import { testTheme, makeRenderContext, testDouble } from "./helpers.ts";
 
 const completeContext = {
     toolName: "tool",
@@ -485,7 +485,7 @@ test("native and Glowup expanded sources keep all entries and the same readable 
     const native = tool.renderResult(
         result,
         { expanded: true, isPartial: false },
-        TEST_THEME,
+        testTheme,
         makeRenderContext({}),
     );
     assert.equal(
@@ -692,7 +692,7 @@ test("native web_run shows the same reached pages as Glowup", () => {
             .join("\n");
 
     assert.equal(
-        plainComponent(tool.renderCall(REFERENCE_ARGS, TEST_THEME, context)),
+        plainComponent(tool.renderCall(REFERENCE_ARGS, testTheme, context)),
         ['Searched the web for "plugins"', "Opened https://example.org/start"].join("\n"),
     );
     const glowupRows = plainNode(
@@ -704,7 +704,7 @@ test("native web_run shows the same reached pages as Glowup", () => {
     );
     assert.equal(
         plainComponent(
-            tool.renderResult(result, { expanded: false, isPartial: false }, TEST_THEME, context),
+            tool.renderResult(result, { expanded: false, isPartial: false }, testTheme, context),
         ),
         glowupRows.replaceAll("• ", ""),
     );

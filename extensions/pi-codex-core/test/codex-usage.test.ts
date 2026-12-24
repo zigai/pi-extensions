@@ -3,8 +3,7 @@ import { test } from "vitest";
 import type { ProviderHeaders } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
-    consumeCodexRateLimitResetCredit,
-    fetchCodexUsage,
+    CodexUsageClient,
     formatCodexUsage,
     parseCodexRateLimitResetCreditsPayload,
     parseCodexUsagePayload,
@@ -201,11 +200,8 @@ test("fetches Codex usage from the selected provider base URL", async () => {
         return new Response("not found", { status: 404 });
     });
 
-    const result = await fetchCodexUsage(
+    const result = await new CodexUsageClient(runtime).fetchUsage(
         makeUsageContext("https://proxy.example/backend-api", { accountId: "base-url-account" }),
-        {
-            runtime,
-        },
     );
 
     assert.ok(result.isOk());
@@ -230,12 +226,11 @@ test("preserves an explicitly selected account over the token claim", async () =
     });
     const token = makeCodexJwtAccountToken("token-account");
 
-    const result = await fetchCodexUsage(
+    const result = await new CodexUsageClient(runtime).fetchUsage(
         makeUsageContext("https://proxy.example/backend-api", {
             apiKey: token,
             accountId: "selected-account",
         }),
-        { runtime },
     );
 
     assert.ok(result.isOk());
@@ -256,7 +251,7 @@ test("omits provider headers explicitly cleared with null", async () => {
         });
     });
 
-    const result = await fetchCodexUsage(
+    const result = await new CodexUsageClient(runtime).fetchUsage(
         makeUsageContext("https://proxy.example/backend-api", {
             modelHeaders: {
                 "X-Model": "model-value",
@@ -268,7 +263,6 @@ test("omits provider headers explicitly cleared with null", async () => {
                 "x-removed": null,
             },
         }),
-        { runtime },
     );
 
     assert.ok(result.isOk());
@@ -296,15 +290,16 @@ test("reuses settled credits for a shared account until request-start expiry", a
     const ctx = makeUsageContext("https://cache.example/backend-api", {
         accountId: "shared-cache",
     });
-    const first = await fetchCodexUsage(ctx, { runtime });
+    const client = new CodexUsageClient(runtime);
+    const first = await client.fetchUsage(ctx);
     now += 4_999;
-    const cached = await fetchCodexUsage(ctx, { runtime });
+    const cached = await client.fetchUsage(ctx);
     assert.ok(first.isOk() && cached.isOk());
     assert.equal(first.value.resetCredits?.availableCount, 1);
     assert.equal(cached.value.resetCredits?.availableCount, 1);
     assert.equal(creditRequests, 1);
     now += 1;
-    const expired = await fetchCodexUsage(ctx, { runtime });
+    const expired = await client.fetchUsage(ctx);
     assert.ok(expired.isOk());
     assert.equal(expired.value.resetCredits?.availableCount, 2);
     assert.equal(creditRequests, 2);
@@ -318,13 +313,14 @@ test("credit cache separates accounts and URLs and retains only one slot", async
         requests += 1;
         return Response.json({ available_count: requests, credits: [] });
     });
+    const client = new CodexUsageClient(runtime);
     for (const [url, accountId] of [
         ["https://separation-a.example", "a"],
         ["https://separation-a.example", "b"],
         ["https://separation-b.example", "b"],
         ["https://separation-a.example", "a"],
     ] as const) {
-        const result = await fetchCodexUsage(makeUsageContext(url, { accountId }), { runtime });
+        const result = await client.fetchUsage(makeUsageContext(url, { accountId }));
         assert.ok(result.isOk());
         assert.equal(result.value.resetCredits?.availableCount, requests);
     }
@@ -342,11 +338,12 @@ test("failed enrichment remains optional and does not poison the credit cache", 
         return Response.json({ available_count: 3, credits: [] });
     });
     const ctx = makeUsageContext("https://failed-enrichment.example", { accountId: "failure" });
-    const first = await fetchCodexUsage(ctx, { runtime });
+    const client = new CodexUsageClient(runtime);
+    const first = await client.fetchUsage(ctx);
     assert.ok(first.isOk());
     assert.equal(first.value.planType, "pro");
     assert.equal(first.value.resetCredits, undefined);
-    const second = await fetchCodexUsage(ctx, { runtime });
+    const second = await client.fetchUsage(ctx);
     assert.ok(second.isOk());
     assert.equal(second.value.resetCredits?.availableCount, 3);
     assert.equal(requests, 2);
@@ -373,9 +370,8 @@ for (const abortedCaller of [0, 1]) {
             accountId: "overlap",
         });
         const results = controllers.map(async (controller, index) =>
-            fetchCodexUsage(ctx, {
-                signal: controller.signal,
-                runtime: makeTestRuntime(async (input, init) => {
+            new CodexUsageClient(
+                makeTestRuntime(async (input, init) => {
                     if (String(input).endsWith("/usage")) return Response.json({ rate_limit: {} });
 
                     requests.push(init?.signal);
@@ -391,7 +387,7 @@ for (const abortedCaller of [0, 1]) {
 
                     return response.promise;
                 }),
-            }),
+            ).fetchUsage(ctx, { signal: controller.signal }),
         );
         await Promise.all(started.map(async (item) => item.promise));
         assert.equal(requests.length, 2);
@@ -431,13 +427,14 @@ for (const settleAfterExpiry of [false, true]) {
         const ctx = makeUsageContext(`https://slow-${settleAfterExpiry}.example`, {
             accountId: "slow",
         });
-        const pending = fetchCodexUsage(ctx, { runtime });
+        const client = new CodexUsageClient(runtime);
+        const pending = client.fetchUsage(ctx);
         await started.promise;
         now += settleAfterExpiry ? 5_001 : 4_000;
         response.resolve(Response.json({ available_count: 1, credits: [] }));
         assert.ok((await pending).isOk());
         now = FIXED_NOW_MS + 5_001;
-        const refreshed = await fetchCodexUsage(ctx, { runtime });
+        const refreshed = await client.fetchUsage(ctx);
         assert.ok(refreshed.isOk());
         assert.equal(refreshed.value.resetCredits?.availableCount, 2);
         assert.equal(requests, 2);
@@ -470,21 +467,21 @@ for (const readDuringConsumption of [false, true]) {
         const ctx = makeUsageContext(`https://invalidate-${readDuringConsumption}.example`, {
             accountId: "invalidate",
         });
+        const client = new CodexUsageClient(runtime);
         const consume = readDuringConsumption
-            ? consumeCodexRateLimitResetCredit(ctx, "stable-redemption", { runtime })
+            ? client.consumeRateLimitResetCredit(ctx, "stable-redemption")
             : undefined;
         if (consume) await postStarted.promise;
 
-        const pending = fetchCodexUsage(ctx, { runtime });
+        const pending = client.fetchUsage(ctx);
         await readStarted.promise;
-        const consumption =
-            consume ?? consumeCodexRateLimitResetCredit(ctx, "stable-redemption", { runtime });
+        const consumption = consume ?? client.consumeRateLimitResetCredit(ctx, "stable-redemption");
         await postStarted.promise;
         postResponse.resolve(Response.json({ code: "reset" }));
         assert.ok((await consumption).isOk());
         readResponse.resolve(Response.json({ available_count: 9, credits: [] }));
         assert.ok((await pending).isOk());
-        const refreshed = await fetchCodexUsage(ctx, { runtime });
+        const refreshed = await client.fetchUsage(ctx);
         assert.ok(refreshed.isOk());
         assert.equal(refreshed.value.resetCredits?.availableCount, 0);
         assert.equal(requests, 2);

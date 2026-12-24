@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { createGoalRecoveryMachine, setRecoveryPausedAttention } from "../src/recovery-machine.ts";
+import { GoalRecoveryMachine } from "../src/recovery-machine.ts";
 import type { StatusContext } from "../src/goal-runtime-status.ts";
 import { createGoalRecoveryRuntime } from "../src/recovery-runtime.ts";
 import { CONTEXT_OVERFLOW_SIGNATURE } from "../src/recovery.ts";
@@ -19,7 +19,7 @@ const activeGoal: ThreadGoal = {
 };
 
 function createRecoveryTestRuntime(goal: ThreadGoal | null = activeGoal) {
-  let recoveryState = createGoalRecoveryMachine();
+  let recoveryState = new GoalRecoveryMachine();
   let continueCount = 0;
   let refreshCount = 0;
 
@@ -32,7 +32,7 @@ function createRecoveryTestRuntime(goal: ThreadGoal | null = activeGoal) {
     getRecoveryState: () => recoveryState,
     clearContinuationState: () => {},
     pauseGoalForRecovery: (_ctx, reason) => {
-      setRecoveryPausedAttention(recoveryState, reason);
+      recoveryState.setPausedAttention(reason);
     },
     refreshUi: () => {
       refreshCount += 1;
@@ -155,7 +155,7 @@ test("recovery pause delegates reason without clearing continuation in recovery 
   let continuationCleared = false;
   let pauseReason: string | null = null;
   let refreshCount = 0;
-  const recoveryState = createGoalRecoveryMachine();
+  const recoveryState = new GoalRecoveryMachine();
 
   const runtime = createGoalRecoveryRuntime<StatusContext>({
     getGoal: () => activeGoal,

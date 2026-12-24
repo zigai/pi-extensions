@@ -25,7 +25,7 @@ import { parseWebRunSources } from "../src/tools/web-run/output.ts";
 import { createWebRunTool } from "../src/tools/web-run/tool.ts";
 import { imageDetailMarker, rewriteProviderImageDetails } from "../src/images/detail.ts";
 import {
-    TEST_THEME,
+    testTheme,
     makeTestRuntime,
     renderComponent,
     makeRenderContext,
@@ -89,7 +89,7 @@ test("renders compact invocation summaries for Codex tools", () => {
     };
     assert.match(
         renderComponent(
-            webRunTool.renderCall(webRunArgs, TEST_THEME, makeRenderContext(webRunArgs)),
+            webRunTool.renderCall(webRunArgs, testTheme, makeRenderContext(webRunArgs)),
         ),
         /Searched the web for "official TypeScript documentation handbook"/,
     );
@@ -101,7 +101,7 @@ test("renders compact invocation summaries for Codex tools", () => {
         referenced_image_paths: ["input.png"],
     };
     const renderedImagegenCall = renderComponent(
-        imagegenTool.renderCall(imagegenArgs, TEST_THEME, makeRenderContext(imagegenArgs)),
+        imagegenTool.renderCall(imagegenArgs, testTheme, makeRenderContext(imagegenArgs)),
     );
     assert.match(renderedImagegenCall, /imagegen "Make a compact blue robot icon/);
     assert.match(renderedImagegenCall, /not truncated early"/);
@@ -115,7 +115,7 @@ test("renders compact invocation summaries for Codex tools", () => {
     };
     assert.match(
         renderComponent(
-            viewImageTool.renderCall(viewImageArgs, TEST_THEME, makeRenderContext(viewImageArgs)),
+            viewImageTool.renderCall(viewImageArgs, testTheme, makeRenderContext(viewImageArgs)),
         ),
         /view_image \/tmp\/pi-agent\/pi-codex-core\/imagegen\/session\/latest\.png • detail=high/,
     );
@@ -131,7 +131,7 @@ test("renders compact invocation summaries for Codex tools", () => {
 *** End Patch`,
     };
     const renderedApplyPatchCall = renderComponent(
-        applyPatchTool.renderCall(applyPatchArgs, TEST_THEME, makeRenderContext(applyPatchArgs)),
+        applyPatchTool.renderCall(applyPatchArgs, testTheme, makeRenderContext(applyPatchArgs)),
     );
     assert.match(
         renderedApplyPatchCall.split("\n")[0] ?? "",
@@ -148,13 +148,13 @@ test("native patch preview preserves deletion-first ties, move paths, and invali
     const args = {
         patch: "*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@ section\n-a\n-b\n+b\n+a\n \n*** End Patch",
     };
-    const rendered = renderComponent(tool.renderCall(args, TEST_THEME, makeRenderContext(args)));
+    const rendered = renderComponent(tool.renderCall(args, testTheme, makeRenderContext(args)));
     assert.match(rendered, /old\.txt → new\.txt/);
     assert.match(rendered, /- a *\n {2}b *\n\+ a/);
     assert.match(rendered, /\+1 -1/);
     const invalid = { patch: "*** Begin Patch" };
     assert.equal(
-        renderComponent(tool.renderCall(invalid, TEST_THEME, makeRenderContext(invalid))).trim(),
+        renderComponent(tool.renderCall(invalid, testTheme, makeRenderContext(invalid))).trim(),
         "apply_patch patch",
     );
 });
@@ -203,7 +203,7 @@ test("renders apply_patch results with line stats and expanded diffs", () => {
         applyPatchTool.renderResult(
             result,
             { expanded: false, isPartial: false },
-            TEST_THEME,
+            testTheme,
             makeRenderContext(args),
         ),
     );
@@ -216,7 +216,7 @@ test("renders apply_patch results with line stats and expanded diffs", () => {
         applyPatchTool.renderResult(
             result,
             { expanded: true, isPartial: false },
-            TEST_THEME,
+            testTheme,
             makeRenderContext(args, undefined, { expanded: true }),
         ),
     );
@@ -527,7 +527,7 @@ test("native web_run hides successful results until expanded and shows readable 
     const compact = tool.renderResult(
         result,
         { expanded: false, isPartial: false },
-        TEST_THEME,
+        testTheme,
         makeRenderContext({}),
     );
     assert.equal(renderUnpadded(compact).trim(), "");
@@ -535,7 +535,7 @@ test("native web_run hides successful results until expanded and shows readable 
         tool.renderResult(
             result,
             { expanded: true, isPartial: false },
-            TEST_THEME,
+            testTheme,
             makeRenderContext({}),
         ),
     );
@@ -583,7 +583,7 @@ test("native web_run renders separate lifecycle actions and visible errors witho
         response_length: "short" as const,
     };
     assert.equal(
-        renderUnpadded(tool.renderCall(args, TEST_THEME, makeRenderContext(args))),
+        renderUnpadded(tool.renderCall(args, testTheme, makeRenderContext(args))),
         [
             'Searched the web for "first query"',
             'Searched the web for "second query"',
@@ -594,7 +594,7 @@ test("native web_run renders separate lifecycle actions and visible errors witho
     );
     assert.equal(
         renderUnpadded(
-            tool.renderCall({ open: [{ ref_id: "https://example.org" }] }, TEST_THEME, {
+            tool.renderCall({ open: [{ ref_id: "https://example.org" }] }, testTheme, {
                 ...makeRenderContext(args),
                 executionStarted: true,
                 isPartial: true,
@@ -604,7 +604,7 @@ test("native web_run renders separate lifecycle actions and visible errors witho
     );
     assert.equal(
         renderUnpadded(
-            tool.renderCall({}, TEST_THEME, {
+            tool.renderCall({}, testTheme, {
                 ...makeRenderContext({}),
                 executionStarted: false,
                 argsComplete: false,
@@ -618,7 +618,7 @@ test("native web_run renders separate lifecycle actions and visible errors witho
     });
     assert.equal(
         renderUnpadded(
-            tool.renderResult(error, { expanded: false, isPartial: false }, TEST_THEME, {
+            tool.renderResult(error, { expanded: false, isPartial: false }, testTheme, {
                 ...makeRenderContext(args),
                 isError: true,
             }),
@@ -627,7 +627,7 @@ test("native web_run renders separate lifecycle actions and visible errors witho
     );
     assert.equal(
         renderUnpadded(
-            tool.renderResult(error, { expanded: true, isPartial: false }, TEST_THEME, {
+            tool.renderResult(error, { expanded: true, isPartial: false }, testTheme, {
                 ...makeRenderContext(args),
                 isError: true,
             }),
@@ -660,7 +660,7 @@ test("renders viewed image fallback when inline images are hidden", () => {
         viewImageTool.renderResult(
             result,
             { expanded: false, isPartial: false },
-            TEST_THEME,
+            testTheme,
             makeRenderContext(args, { preview: null }, { showImages: false }),
         ),
     );
@@ -689,7 +689,7 @@ test("renders non-inline view_image results without loading a preview file", () 
         viewImageTool.renderResult(
             result,
             { expanded: false, isPartial: false },
-            TEST_THEME,
+            testTheme,
             makeRenderContext(args, state),
         ),
     );
@@ -731,7 +731,7 @@ test("renders viewed inline images when terminal images are available", () => {
         viewImageTool.renderResult(
             result,
             { expanded: false, isPartial: false },
-            TEST_THEME,
+            testTheme,
             makeRenderContext(args, { preview: null }),
         ),
     );
@@ -983,7 +983,7 @@ test("web_run names pages from earlier calls by their URL", async () => {
         };
         assert.equal(
             renderUnpadded(
-                tool.renderCall(args, TEST_THEME, { ...makeRenderContext(args), isPartial: true }),
+                tool.renderCall(args, testTheme, { ...makeRenderContext(args), isPartial: true }),
             ),
             [
                 "Opening https://example.org/search",
@@ -1011,7 +1011,7 @@ test("web_run advertises literature queries only for capable search models", () 
     assert.deepEqual(tool.prepareArguments?.(query), query);
     assert.ok(tool.renderCall);
     assert.equal(
-        renderUnpadded(tool.renderCall(query, TEST_THEME, makeRenderContext(query))),
+        renderUnpadded(tool.renderCall(query, testTheme, makeRenderContext(query))),
         'Searched papers for "groundwater"',
     );
     const basic = createWebRunTool({

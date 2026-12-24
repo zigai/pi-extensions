@@ -16,19 +16,17 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CODEX_CORE_CONFIG } from "../src/config/config.ts";
 import {
-    cancelScheduledCodexAutoCompaction,
+    clearCodexReplayWindowState,
+    CodexAutoCompactionScheduler,
     handleCodexNativeCompaction as handleCodexNativeCompactionWithServices,
     isNativeCompactionDetails,
-    maybeTriggerCodexAutoCompaction,
     NATIVE_COMPACTION_SHIM_SUMMARY,
     rewriteProviderRequestWithNativeCompaction,
-    scheduleCodexAutoCompaction,
 } from "../src/compaction/service.ts";
 import { executeRemoteCompactionV2 } from "../src/compaction/remote-client.ts";
 import {
     buildRemoteCompactionV2Request,
     buildRemoteCompactionV2Window,
-    createTokenEstimateCache,
     shrinkRemoteCompactionRequestForContextWindow,
 } from "../src/compaction/request-budget.ts";
 import type { JsonObject, JsonValue, ResponsesInputItem } from "../src/compaction/types.ts";
@@ -2403,7 +2401,6 @@ test("Responses Lite retains original-detail images by capped patch budget", asy
     const compactedWindow = await buildRemoteCompactionV2Window(
         litePromptInput,
         { type: "compaction", encrypted_content: "sealed-original-images" },
-        createTokenEstimateCache(),
         { tokenizer: compactionTokenizer, imageBudgetInput },
     );
 
@@ -2615,7 +2612,7 @@ test("keeps native fallback replay isolated by session branch", async () => {
 });
 
 test("skips provider payload parsing when no native compaction state exists", async () => {
-    cancelScheduledCodexAutoCompaction();
+    clearCodexReplayWindowState();
     let inputReads = 0;
     const payload = {
         model: "gpt-5.4-mini",
@@ -2696,15 +2693,16 @@ test("auto compaction defers until Pi is idle after agent_end", async () => {
         },
     };
 
-    assert.equal(scheduleCodexAutoCompaction(ctx, config, runtime), true);
+    const scheduler = new CodexAutoCompactionScheduler(runtime);
+    assert.equal(scheduler.schedule(ctx, config), true);
     assert.equal(compactCalls.length, 0);
     scheduledTasks.shift()?.();
     assert.equal(compactCalls.length, 0);
     idle.value = true;
-    assert.equal(scheduleCodexAutoCompaction(ctx, config, runtime), true);
+    assert.equal(scheduler.schedule(ctx, config), true);
     scheduledTasks.shift()?.();
     assert.equal(compactCalls.length, 1);
-    assert.equal(scheduleCodexAutoCompaction(ctx, config, runtime), true);
+    assert.equal(scheduler.schedule(ctx, config), true);
     scheduledTasks.shift()?.();
     assert.equal(compactCalls.length, 1);
 });
@@ -2728,7 +2726,8 @@ test("auto compaction ignores stale session contexts", () => {
         compaction: { ...DEFAULT_CODEX_CORE_CONFIG.compaction, enabled: true, auto: true },
     };
 
-    assert.equal(scheduleCodexAutoCompaction(fixture.context, config, runtime), true);
+    const scheduler = new CodexAutoCompactionScheduler(runtime);
+    assert.equal(scheduler.schedule(fixture.context, config), true);
     fixture.invalidate();
     assert.doesNotThrow(() => scheduledTasks.shift()?.());
     assert.equal(compactCalls.length, 0);
@@ -2747,12 +2746,13 @@ test("keeps the default automatic trigger at 80% independently of the request bu
             usageTokens: () => usage.tokens,
         },
     );
+    const scheduler = new CodexAutoCompactionScheduler();
     assert.equal(DEFAULT_CODEX_CORE_CONFIG.compaction.thresholdPercent, 80);
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, DEFAULT_CODEX_CORE_CONFIG), false);
+    assert.equal(scheduler.maybeTrigger(ctx, DEFAULT_CODEX_CORE_CONFIG), false);
     usage.tokens = 400_000;
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, DEFAULT_CODEX_CORE_CONFIG), true);
+    assert.equal(scheduler.maybeTrigger(ctx, DEFAULT_CODEX_CORE_CONFIG), true);
     assert.equal(compactCalls.length, 1);
-    cancelScheduledCodexAutoCompaction();
+    scheduler.cancelAll();
 });
 
 test("uses Pi model context for GPT-5.6 auto compaction", () => {
@@ -2777,11 +2777,12 @@ test("uses Pi model context for GPT-5.6 auto compaction", () => {
         },
     };
 
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, config), false);
+    const scheduler = new CodexAutoCompactionScheduler();
+    assert.equal(scheduler.maybeTrigger(ctx, config), false);
     usage.tokens = 239_360;
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, config), true);
+    assert.equal(scheduler.maybeTrigger(ctx, config), true);
     assert.equal(compactCalls.length, 1);
-    cancelScheduledCodexAutoCompaction();
+    scheduler.cancelAll();
 });
 
 test("auto compaction waits for pending messages to drain", () => {
@@ -2800,12 +2801,13 @@ test("auto compaction waits for pending messages to drain", () => {
         compaction: { ...DEFAULT_CODEX_CORE_CONFIG.compaction, enabled: true, auto: true },
     };
 
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, config), false);
+    const scheduler = new CodexAutoCompactionScheduler();
+    assert.equal(scheduler.maybeTrigger(ctx, config), false);
     assert.equal(compactCalls.length, 0);
     pendingMessages.value = false;
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, config), true);
+    assert.equal(scheduler.maybeTrigger(ctx, config), true);
     assert.equal(compactCalls.length, 1);
-    cancelScheduledCodexAutoCompaction();
+    scheduler.cancelAll();
 });
 
 test("auto compaction retries immediately after branch progress", () => {
@@ -2824,11 +2826,12 @@ test("auto compaction retries immediately after branch progress", () => {
         compaction: { ...DEFAULT_CODEX_CORE_CONFIG.compaction, enabled: true, auto: true },
     };
 
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, config), true);
+    const scheduler = new CodexAutoCompactionScheduler();
+    assert.equal(scheduler.maybeTrigger(ctx, config), true);
     latestEntryId = "entry-b";
-    assert.equal(maybeTriggerCodexAutoCompaction(ctx, config), true);
+    assert.equal(scheduler.maybeTrigger(ctx, config), true);
     assert.equal(compactCalls.length, 2);
-    cancelScheduledCodexAutoCompaction();
+    scheduler.cancelAll();
 });
 
 test("auto compaction skips interrupted assistant turns", async () => {
@@ -2856,8 +2859,9 @@ test("auto compaction skips interrupted assistant turns", async () => {
         },
     };
 
+    const scheduler = new CodexAutoCompactionScheduler(runtime);
     assert.equal(
-        scheduleCodexAutoCompaction(ctx, config, runtime, {
+        scheduler.schedule(ctx, config, {
             completedMessages: [{ role: "assistant", stopReason: "error" }],
         }),
         false,
@@ -2865,13 +2869,13 @@ test("auto compaction skips interrupted assistant turns", async () => {
     assert.equal(scheduledTasks.length, 0);
     assert.equal(compactCalls.length, 0);
     assert.equal(
-        scheduleCodexAutoCompaction(ctx, config, runtime, {
+        scheduler.schedule(ctx, config, {
             completedMessages: [{ role: "assistant", stopReason: "aborted" }],
         }),
         false,
     );
 
-    cancelScheduledCodexAutoCompaction();
+    scheduler.cancelAll();
 });
 
 test("replays native compaction across models in the same compatibility family", async () => {

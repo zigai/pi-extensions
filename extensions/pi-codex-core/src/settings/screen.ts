@@ -19,15 +19,16 @@ import {
 import { CODEX_TEXT_MODEL_CHOICES } from "../codex/models.ts";
 import { supportsCodexPromptPersonality } from "../prompt/personality.ts";
 import {
-    consumeCodexRateLimitResetCredit,
+    CodexUsageClient,
     createCodexRateLimitResetRedeemRequestId,
-    fetchCodexUsage,
     formatCodexUsage,
     formatResetConsumeResult,
     type CodexRateLimitResetConsumeResult,
     type CodexUsageSnapshot,
 } from "../codex/usage.ts";
 import type { SharedCodexSettingsTab, SharedCodexSettingsTabSession } from "./integration.ts";
+
+const defaultUsageClient = new CodexUsageClient();
 
 export type CodexSettingsTab = "general" | "tools" | "openai" | "usage";
 
@@ -128,7 +129,7 @@ export async function openCodexSettingsScreen(
                 tasks.start(async (signal) => {
                     try {
                         signal.throwIfAborted();
-                        const usage = await fetchCodexUsage(ctx, { signal });
+                        const usage = await defaultUsageClient.fetchUsage(ctx, { signal });
                         signal.throwIfAborted();
                         usageState = Result.isOk(usage)
                             ? usage.value
@@ -174,9 +175,11 @@ export async function openCodexSettingsScreen(
                             (async (id, consumeOptions) => {
                                 consumeOptions?.signal?.throwIfAborted();
 
-                                const result = await consumeCodexRateLimitResetCredit(ctx, id, {
-                                    signal: consumeOptions?.signal,
-                                });
+                                const result = await defaultUsageClient.consumeRateLimitResetCredit(
+                                    ctx,
+                                    id,
+                                    { signal: consumeOptions?.signal },
+                                );
 
                                 consumeOptions?.signal?.throwIfAborted();
                                 return result;

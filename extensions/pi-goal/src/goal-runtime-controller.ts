@@ -17,14 +17,8 @@ import { ensureGoalConfigFiles, loadGoalSettings } from "./goal-settings.ts";
 import { createProviderLimitAutoResumeScheduler } from "./provider-limit-auto-resume.ts";
 import { compactContinuationPrompt } from "./prompts.ts";
 import { createGoalRecoveryRuntime } from "./recovery-runtime.ts";
-import {
-  clearActiveHostOverflowRecovery,
-  goalStartTurnStrategy,
-  resetRecoveryMachine,
-  setRecoveryPausedAttention,
-  type GoalStartTurnStrategy,
-} from "./recovery-machine.ts";
-import { goalWithLiveUsage, updateGoalStatus } from "./state.ts";
+import { goalStartTurnStrategy, type GoalStartTurnStrategy } from "./recovery-machine.ts";
+import { updateGoalStatus } from "./state.ts";
 import { registerGoalTools } from "./tools.ts";
 import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
 
@@ -54,25 +48,23 @@ export function createGoalRuntimeController(pi: ExtensionAPI): GoalRuntimeContro
   const persistence = createGoalPersistence({ pi });
   const goalToolPolicy = createGoalToolPolicyController(pi, pi.events);
 
-  const clearActiveAccounting = (): void => {
-    runtimeState.accounting.activeGoalId = null;
-    runtimeState.accounting.lastAccountedAt = null;
-  };
-
-  const resetErrorRecovery = (): void => {
-    resetRecoveryMachine(runtimeState.recoveryState);
-  };
-
-  const goalForDisplay = () =>
-    goalWithLiveUsage(
-      persistence.getGoal(),
-      runtimeState.accounting.activeGoalId,
-      runtimeState.accounting.lastAccountedAt,
-    );
-
   let autoResumeContext: ExtensionContext | null = null;
   let providerLimitAutoResume: ReturnType<typeof createProviderLimitAutoResumeScheduler>;
   let stateController: ReturnType<typeof createGoalStateController>;
+
+  const goalAccounting = createGoalAccounting({
+    getGoal: () => persistence.getGoal(),
+    applyRuntimeAccountingTransition(ctx, nextGoal) {
+      stateController.applyGoalTransition({ kind: "runtime_accounting", nextGoal }, ctx);
+    },
+    sendMessage: pi.sendMessage.bind(pi),
+  });
+
+  const resetErrorRecovery = (): void => {
+    runtimeState.recoveryState.reset();
+  };
+
+  const goalForDisplay = () => goalAccounting.goalWithLiveUsage();
 
   function resumeGoalWithContinuation(
     goalId: string,
@@ -132,31 +124,20 @@ export function createGoalRuntimeController(pi: ExtensionAPI): GoalRuntimeContro
     getRecoveryState: () => runtimeState.recoveryState,
     transitionEffectHandlers: {
       clearContinuation: continuation.clearContinuationState,
-      clearActiveAccounting,
+      clearActiveAccounting: goalAccounting.clearActiveAccounting,
       resetRecovery: resetErrorRecovery,
-      clearTimeLimitWarning: () => {
-        runtimeState.accounting.timeLimitWarningSentFor = null;
-      },
+      clearTimeLimitWarning: goalAccounting.clearTimeLimitWarning,
       clearHostOverflowRecovery: () => {
-        clearActiveHostOverflowRecovery(runtimeState.recoveryState);
+        runtimeState.recoveryState.clearActiveHostOverflowRecovery();
       },
       setRecoveryPausedAttention: (reason: string) => {
-        setRecoveryPausedAttention(runtimeState.recoveryState, reason);
+        runtimeState.recoveryState.setPausedAttention(reason);
       },
       markContinuationQueued: continuation.markContinuationQueued,
       stopStatusRefresh: () => status.stopStatusRefresh(),
     },
     syncGoalToolPolicy: (goal) => goalToolPolicy.sync(goal),
     refreshUi: (ctx) => status.refreshUi(ctx),
-  });
-
-  const goalAccounting = createGoalAccounting({
-    getGoal: () => stateController.getGoal(),
-    getAccounting: () => runtimeState.accounting,
-    applyRuntimeAccountingTransition(ctx, nextGoal) {
-      stateController.applyGoalTransition({ kind: "runtime_accounting", nextGoal }, ctx);
-    },
-    sendMessage: pi.sendMessage.bind(pi),
   });
 
   const recoveryRuntime = createGoalRecoveryRuntime({
@@ -184,7 +165,7 @@ export function createGoalRuntimeController(pi: ExtensionAPI): GoalRuntimeContro
     recoveryRuntime,
     status,
     providerLimitAutoResume,
-    clearActiveAccounting,
+    clearActiveAccounting: goalAccounting.clearActiveAccounting,
     resetErrorRecovery,
     resumeGoalWithContinuation,
   });

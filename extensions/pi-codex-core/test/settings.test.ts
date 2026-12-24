@@ -25,7 +25,7 @@ import {
 } from "../src/config/config.ts";
 import {
     DEFAULT_TEST_EXTENSION_MODEL,
-    TEST_THEME,
+    testTheme,
     makeExtensionContext,
     testDouble,
 } from "./helpers.ts";
@@ -85,7 +85,7 @@ test("codex command persists changed global settings and applies trusted project
             cwd,
             trusted: true,
             run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 component.handleInput?.(" ");
             },
             notify(message, type) {
@@ -134,7 +134,7 @@ test("codex command refuses malformed config without applying or overwriting it"
         });
         const ctx = makeSettingsContext({
             run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 component.handleInput?.(" ");
             },
             notify(message, type) {
@@ -180,7 +180,7 @@ test("codex command reports write errors without applying settings", async () =>
         });
         const ctx = makeSettingsContext({
             run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 component.handleInput?.(" ");
             },
             notify(message, type) {
@@ -241,7 +241,7 @@ test("codex command merges contributed settings tabs and routes subcommands", as
         });
         const ctx = makeSettingsContext({
             run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 rendered = component.render(120).join("\n");
             },
         });
@@ -265,7 +265,7 @@ test("settings screen refreshes draft from effective config after save", async (
     let rendered = "";
     const ctx = makeSettingsContext({
         run(factory) {
-            const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+            const component = factory({ requestRender() {} }, testTheme, {}, () => {});
             component.handleInput?.("\t");
             component.handleInput?.(" ");
             rendered = component.render(120).join("\n");
@@ -292,7 +292,7 @@ test("contributed settings keep the changed item selected after save", async () 
     let rendered = "";
     const ctx = makeSettingsContext({
         async run(factory) {
-            const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+            const component = factory({ requestRender() {} }, testTheme, {}, () => {});
             component.handleInput?.("\x1b[B");
             component.handleInput?.(" ");
             await new Promise<void>((resolve) => {
@@ -348,7 +348,7 @@ test("settings tasks recover from failures and dispose contributions before afte
 
     const ctx = makeSettingsContext({
         async run(factory) {
-            const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {
+            const component = factory({ requestRender() {} }, testTheme, {}, () => {
                 events.push("closed");
             });
             for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -411,7 +411,7 @@ test("settings screen saves standalone web search mode", async () => {
     initTheme(undefined, false);
     const ctx = makeSettingsContext({
         run(factory) {
-            const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+            const component = factory({ requestRender() {} }, testTheme, {}, () => {});
             component.handleInput?.("\x1b[B");
             component.handleInput?.(" ");
         },
@@ -435,7 +435,7 @@ test("settings screen keeps the changed setting selected after save", async () =
     let rendered = "";
     const ctx = makeSettingsContext({
         run(factory) {
-            const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+            const component = factory({ requestRender() {} }, testTheme, {}, () => {});
             component.handleInput?.("\x1b[B");
             component.handleInput?.(" ");
             rendered = component.render(120).join("\n");
@@ -460,7 +460,7 @@ test("settings screen shows personality only for supported bundled prompts", asy
         const ctx = makeSettingsContext({
             model: { ...DEFAULT_TEST_EXTENSION_MODEL, id: modelId },
             run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 rendered = component.render(120).join("\n");
             },
         });
@@ -520,7 +520,7 @@ test("settings screen renders a description for every setting", async () => {
         const ctx = makeSettingsContext({
             model: DEFAULT_TEST_EXTENSION_MODEL,
             run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 for (const _description of descriptionsByTab[tab]) {
                     renderedSelections.push(component.render(160).join("\n"));
                     component.handleInput?.("\x1b[B");
@@ -557,7 +557,7 @@ test("settings screen cancels owned reset work when the custom UI closes", async
 
     const ctx = makeSettingsContext({
         run(factory) {
-            const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+            const component = factory({ requestRender() {} }, testTheme, {}, () => {});
             component.handleInput?.("\x1b[B");
             component.handleInput?.(" ");
             component.handleInput?.("y");
@@ -642,7 +642,7 @@ test("settings screen aborts its default reset HTTP request when closed", async 
                 baseUrl: `http://127.0.0.1:${address.port}/backend-api`,
             },
             async run(factory) {
-                const component = factory({ requestRender() {} }, TEST_THEME, {}, () => {});
+                const component = factory({ requestRender() {} }, testTheme, {}, () => {});
                 component.handleInput?.("\x1b[B");
                 component.handleInput?.(" ");
                 component.handleInput?.("y");
@@ -670,11 +670,11 @@ test("settings screen aborts its default reset HTTP request when closed", async 
             onChange: () => ({ ok: false }),
         });
         await disconnected;
-        const req = requests[0];
-        assert.ok(req);
-        assert.equal(req.method, "POST");
-        assert.equal(req.url, "/backend-api/wham/rate-limit-reset-credits/consume");
-        const body = JsonObjectDecoder.Parse(JSON.parse(req.body));
+        const request = requests[0];
+        assert.ok(request);
+        assert.equal(request.method, "POST");
+        assert.equal(request.url, "/backend-api/wham/rate-limit-reset-credits/consume");
+        const body = JsonObjectDecoder.Parse(JSON.parse(request.body));
         assert.deepEqual(Object.keys(body), ["redeem_request_id"]);
         assert.ok(JsonStringDecoder.Parse(body.redeem_request_id).length > 0);
     } finally {

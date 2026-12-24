@@ -107,11 +107,11 @@ type TestEvent = Extract<
     }
 >;
 
-type TestEventByType = { [TType in TestEvent["type"]]: Extract<TestEvent, { type: TType }> };
+type TestEventByType = { [Type in TestEvent["type"]]: Extract<TestEvent, { type: Type }> };
 
 type TestHandlers = {
-    [TType in TestEvent["type"]]?: (
-        event: TestEventByType[TType],
+    [Type in TestEvent["type"]]?: (
+        event: TestEventByType[Type],
         ctx: TestContext,
     ) => void | Promise<void>;
 };
@@ -137,9 +137,9 @@ class FakePi {
     gitStatus = "## main\n";
     private readonly pendingEvents: TestEvent[] = [];
 
-    on<TType extends TestEvent["type"]>(
-        event: TType,
-        handler: NonNullable<TestHandlers[TType]>,
+    on<Type extends TestEvent["type"]>(
+        event: Type,
+        handler: NonNullable<TestHandlers[Type]>,
     ): void {
         this.handlers[event] = handler;
     }
@@ -193,9 +193,9 @@ class FakePi {
         await this.dispatch(event.type, event, ctx);
     }
 
-    private async dispatch<TType extends TestEvent["type"]>(
-        type: TType,
-        event: TestEventByType[TType],
+    private async dispatch<Type extends TestEvent["type"]>(
+        type: Type,
+        event: TestEventByType[Type],
         ctx: TestContext,
     ): Promise<void> {
         await this.handlers[type]?.(event, ctx);

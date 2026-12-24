@@ -7,8 +7,8 @@ export type CodexConfigDiagnostic = {
     readonly message: string;
 };
 
-export type CodexCoreConfigParseResult<TConfig> = {
-    readonly config: TConfig;
+export type CodexCoreConfigParseResult<Config> = {
+    readonly config: Config;
     readonly diagnostics: readonly CodexConfigDiagnostic[];
 };
 

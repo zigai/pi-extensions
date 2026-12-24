@@ -22,7 +22,7 @@ import {
 } from "../src/scoped-model-selector-patch.ts";
 import {
     aliasForProviderRequest,
-    isProviderPayloadObject,
+    isProviderPayload,
     rewritePayloadModel,
 } from "../src/provider-payload.ts";
 import type { ProviderRowComponent } from "../src/provider-row.ts";
@@ -173,9 +173,9 @@ test("rewrites provider request payloads only for object payloads", () => {
         model: "gpt-5",
         messages: [],
     });
-    assert.equal(isProviderPayloadObject(["not", "object"]), false);
-    assert.equal(isProviderPayloadObject(null), false);
-    assert.equal(isProviderPayloadObject({ model: "fast" }), true);
+    assert.equal(isProviderPayload(["not", "object"]), false);
+    assert.equal(isProviderPayload(null), false);
+    assert.equal(isProviderPayload({ model: "fast" }), true);
 });
 
 test("resolves provider request aliases from selected model or request payload", () => {

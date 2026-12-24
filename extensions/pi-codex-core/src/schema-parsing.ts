@@ -1,19 +1,19 @@
 import { Type, type Static, type TSchema } from "typebox";
 import { Compile } from "typebox/compile";
 
-export type SchemaValidator<TValue> = {
-    readonly Parse: (value: unknown) => TValue;
-    readonly decode: (value: unknown) => TValue | undefined;
+export type SchemaValidator<Value> = {
+    readonly Parse: (value: unknown) => Value;
+    readonly decode: (value: unknown) => Value | undefined;
 };
 
-function createSchemaValidator<TValue>(
-    parseValue: SchemaValidator<TValue>["Parse"],
-): SchemaValidator<TValue> {
+function createSchemaValidator<Value>(
+    parseValue: SchemaValidator<Value>["Parse"],
+): SchemaValidator<Value> {
     return {
-        Parse(value: unknown): TValue {
+        Parse(value: unknown): Value {
             return parseValue(value);
         },
-        decode(value: unknown): TValue | undefined {
+        decode(value: unknown): Value | undefined {
             try {
                 return parseValue(value);
             } catch {
@@ -23,10 +23,10 @@ function createSchemaValidator<TValue>(
     };
 }
 
-export function guardValidator<TValue>(
-    guard: (value: unknown) => value is TValue,
-): SchemaValidator<TValue> {
-    return createSchemaValidator((value): TValue => {
+export function guardValidator<Value>(
+    guard: (value: unknown) => value is Value,
+): SchemaValidator<Value> {
+    return createSchemaValidator((value): Value => {
         if (!guard(value)) throw new Error("Value does not match the expected shape.");
         return value;
     });
@@ -43,10 +43,10 @@ export function compileSchema<const T extends TSchema>(schema: T): SchemaValidat
     });
 }
 
-export function parseWithSchema<TValue>(
-    validator: SchemaValidator<TValue>,
+export function parseWithSchema<Value>(
+    validator: SchemaValidator<Value>,
     value: unknown,
-): TValue | undefined {
+): Value | undefined {
     return validator.decode(value);
 }
 

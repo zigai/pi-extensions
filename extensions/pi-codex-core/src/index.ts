@@ -80,6 +80,9 @@ export default function extension(pi: ExtensionAPI): void {
 
     let config: CodexCoreConfig = DEFAULT_CODEX_CORE_CONFIG;
     let sessionGeneration = 0;
+    let autoCompactionScheduler:
+        | InstanceType<CompactionModule["CodexAutoCompactionScheduler"]>
+        | undefined;
     let requestTierWrapper: ReturnType<typeof installCodexRequestTierWrapper>;
     const syncRequestTierWrapper = (ctx: Parameters<typeof syncCodexCoreTools>[1]): void => {
         requestTierWrapper?.dispose();
@@ -342,8 +345,9 @@ export default function extension(pi: ExtensionAPI): void {
             return;
         }
 
-        const { scheduleCodexAutoCompaction } = await loadCompactionModule();
-        scheduleCodexAutoCompaction(ctx, config, undefined, {
+        const { CodexAutoCompactionScheduler } = await loadCompactionModule();
+        autoCompactionScheduler ??= new CodexAutoCompactionScheduler();
+        autoCompactionScheduler.schedule(ctx, config, {
             completedMessages: event.messages,
         });
     });
@@ -355,8 +359,9 @@ export default function extension(pi: ExtensionAPI): void {
 
         if (!config.compaction.enabled || !config.compaction.auto) return;
 
-        const { scheduleCodexAutoCompaction } = await loadCompactionModule();
-        scheduleCodexAutoCompaction(ctx, config);
+        const { CodexAutoCompactionScheduler } = await loadCompactionModule();
+        autoCompactionScheduler ??= new CodexAutoCompactionScheduler();
+        autoCompactionScheduler.schedule(ctx, config);
     });
 
     pi.on("before_provider_request", async (event, ctx) => {
@@ -424,11 +429,17 @@ export default function extension(pi: ExtensionAPI): void {
         clearProviderRequestTemplate(sessionId);
         warnedPromptConflictSessions.delete(sessionId);
 
+        if (event.reason === "quit" || event.reason === "reload") {
+            autoCompactionScheduler?.cancelAll();
+        } else {
+            autoCompactionScheduler?.clearSession(ctx.sessionManager.getSessionId());
+        }
+
         if (compactionModulePromise !== undefined) {
-            const { cancelScheduledCodexAutoCompaction, clearCodexCompactionSessionState } =
+            const { clearCodexReplayWindowState, clearCodexCompactionSessionState } =
                 await compactionModulePromise;
             if (event.reason === "quit" || event.reason === "reload") {
-                cancelScheduledCodexAutoCompaction();
+                clearCodexReplayWindowState();
             } else {
                 clearCodexCompactionSessionState(ctx.sessionManager.getSessionId());
             }

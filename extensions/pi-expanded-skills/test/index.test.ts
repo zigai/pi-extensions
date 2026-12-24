@@ -21,7 +21,7 @@ import extension, {
     packageName,
     parseOpenAiAllowImplicitInvocation,
     renderSkillContent,
-    type SkillExtensionAPI,
+    type SkillExtensionApi,
     type SkillExtensionContext,
     type SkillExtensionEventHandlers,
 } from "../src/index.ts";
@@ -632,6 +632,37 @@ describe("skill usage tracking", () => {
         ]);
     });
 
+    it("drops a tool_result usage record when the session switches while resolving the file", async () => {
+        const skillPath = await writeSkill({
+            frontmatter: "name: referenced\ndescription: References a topic",
+            body: "Read [topic](TOPIC.md) for details.",
+        });
+        const topicPath = join(dirname(skillPath), "TOPIC.md");
+        await writeFile(topicPath, "# Topic\n", "utf-8");
+        const { records, store } = makeRecordingSkillUsageStore();
+        const { pi, handlers } = createExtensionHarness([
+            makeSkillCommand("referenced", skillPath),
+        ]);
+        extension(pi, { skillUsageStore: store });
+
+        const pendingResult = handlers.toolResult(
+            {
+                type: "tool_result",
+                toolCallId: "read-stale",
+                toolName: "read",
+                input: { path: "TOPIC.md" },
+                content: [{ type: "text", text: "Topic" }],
+                isError: false,
+                details: undefined,
+            },
+            makeContext(vi.fn(), { cwd: dirname(skillPath), sessionId: "session-a" }),
+        );
+        await handlers.sessionStart();
+        await pendingResult;
+
+        expect(records).toEqual([]);
+    });
+
     it("persists direct user skill invocations without storing raw arguments", async () => {
         const skillPath = await writeSkill({
             frontmatter: "name: visible\ndescription: Visible skill",
@@ -913,7 +944,7 @@ async function writeSkill(options: {
     return skillPath;
 }
 
-function requireHandler<THandler>(handler: THandler | undefined): THandler {
+function requireHandler<Handler>(handler: Handler | undefined): Handler {
     if (handler === undefined) {
         throw new Error("Expected extension handler to be registered.");
     }
@@ -929,7 +960,7 @@ function createExtensionHarness(
         readonly killed?: boolean;
     },
 ): {
-    readonly pi: SkillExtensionAPI;
+    readonly pi: SkillExtensionApi;
     readonly events: string[];
     readonly execCalls: string[][];
     readonly handlers: {
@@ -965,7 +996,7 @@ function createExtensionHarness(
     const events: string[] = [];
     const execCalls: string[][] = [];
     const capturedHandlers: Partial<SkillExtensionEventHandlers> = {};
-    const pi: SkillExtensionAPI = {
+    const pi: SkillExtensionApi = {
         events: createEventBus(),
         on(eventName, handler) {
             events.push(eventName);

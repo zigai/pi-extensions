@@ -541,7 +541,7 @@ export async function handleTogglesCommand(
             await showText("Pi capability catalog", formatList(service, request.kind), ctx);
             return;
         case "set": {
-            const found = service.findCapability(request.reference);
+            const found = service.resolveCapability(request.reference);
             if (found.status !== "found") {
                 report(ctx, found.message, "warning");
                 return;
@@ -560,7 +560,7 @@ export async function handleTogglesCommand(
             if (request.reference === undefined) {
                 mutation = await service.clearScope(request.scope);
             } else {
-                const found = service.findCapability(request.reference);
+                const found = service.resolveCapability(request.reference);
                 if (found.status !== "found") {
                     report(ctx, found.message, "warning");
                     return;
@@ -582,7 +582,7 @@ export async function handleTogglesCommand(
             return;
         }
         case "explain": {
-            const found = service.findCapability(request.reference);
+            const found = service.resolveCapability(request.reference);
             if (found.status !== "found") {
                 report(ctx, found.message, "warning");
                 return;

@@ -27,11 +27,11 @@ const STDERR_TAIL_CHARS = 2_000;
 const CONNECT_RETRY_DELAYS_MS = [250, 1_000];
 const MIN_REDACTED_LENGTH = 4;
 
-class CatalogChanged extends Error {}
+class CatalogChangedError extends Error {}
 
-class TaskUnsupported extends Error {}
+class TaskUnsupportedError extends Error {}
 
-class ConnectionFailed extends Error {}
+class ConnectionFailedError extends Error {}
 
 function errorMessage(cause: unknown): string {
     if (!(cause instanceof Error)) return String(cause);
@@ -156,7 +156,7 @@ export class LazyServer {
                 await this.closing;
             }
 
-            if (cause instanceof ConnectionFailed) throw cause;
+            if (cause instanceof ConnectionFailedError) throw cause;
 
             if (options.signal?.aborted === true || this.shutdown.signal.aborted)
                 throw new McpAbortError();
@@ -236,13 +236,13 @@ export class LazyServer {
                 !isDeepStrictEqual(tool, previous) ||
                 current.instructions !== expected.instructions
             ) {
-                throw new CatalogChanged(
+                throw new CatalogChangedError(
                     `MCP catalog is stale for ${this.name}/${name}; definitions refreshed, retry with the current signature and permission policy`,
                 );
             }
 
             if (tool.execution?.taskSupport === "required") {
-                throw new TaskUnsupported(
+                throw new TaskUnsupportedError(
                     "This MCP tool requires task support unavailable in the client",
                 );
             }
@@ -269,9 +269,9 @@ export class LazyServer {
 
     private callFailure(cause: unknown, options: McpRequestOptions): Error {
         if (
-            cause instanceof CatalogChanged ||
-            cause instanceof TaskUnsupported ||
-            cause instanceof ConnectionFailed
+            cause instanceof CatalogChangedError ||
+            cause instanceof TaskUnsupportedError ||
+            cause instanceof ConnectionFailedError
         )
             return cause;
 
@@ -475,13 +475,13 @@ export class LazyServer {
         }
     }
 
-    private connectFailed(cause: unknown): ConnectionFailed {
+    private connectFailed(cause: unknown): ConnectionFailedError {
         let message = this.describe(`MCP server "${this.name}" failed to connect`, cause);
         if (cause instanceof McpAuthRequiredError)
             message = `MCP server "${this.name}" requires sign-in, which pi-lazy-mcp does not support`;
 
         this.failure = message;
-        return new ConnectionFailed(message);
+        return new ConnectionFailedError(message);
     }
 
     private async connectOnce(): Promise<McpClient> {

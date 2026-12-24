@@ -9,7 +9,7 @@ type CommonEnds = {
     readonly newEnd: number;
 };
 
-function findCommonEnds(oldLines: readonly string[], newLines: readonly string[]): CommonEnds {
+function commonEnds(oldLines: readonly string[], newLines: readonly string[]): CommonEnds {
     const shorterLength = Math.min(oldLines.length, newLines.length);
     let prefix = 0;
     while (prefix < shorterLength && oldLines[prefix] === newLines[prefix]) prefix += 1;
@@ -55,7 +55,7 @@ export function diffPatchLines(
     oldLines: readonly string[],
     newLines: readonly string[],
 ): readonly PatchLineEdit[] {
-    const ends = findCommonEnds(oldLines, newLines);
+    const ends = commonEnds(oldLines, newLines);
     const { prefix, oldEnd, newEnd } = ends;
     const table = makeLcsTable(oldLines, newLines, ends);
     const width = newEnd - prefix + 1;
@@ -123,7 +123,7 @@ export function longestCommonSubsequenceLength(
     oldLines: readonly string[],
     newLines: readonly string[],
 ): number {
-    const { prefix, oldEnd, newEnd } = findCommonEnds(oldLines, newLines);
+    const { prefix, oldEnd, newEnd } = commonEnds(oldLines, newLines);
     const width = newEnd - prefix + 1;
     let previousRow = new Int32Array(width);
     let currentRow = new Int32Array(width);

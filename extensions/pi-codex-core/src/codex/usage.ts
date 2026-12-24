@@ -91,14 +91,201 @@ export type CodexRateLimitResetConsumeResult = {
     readonly raw: JsonValue | undefined;
 };
 
-let resetCreditsCache:
-    | {
-          readonly key: string;
-          readonly expiresAt: number;
-          readonly credits: CodexRateLimitResetCredits;
-      }
-    | undefined;
-let resetCreditsCacheGeneration = 0;
+export type CodexUsageOptions = {
+    readonly signal?: AbortSignal | undefined;
+};
+
+export class CodexUsageClient {
+    private readonly runtime: CodexRuntime;
+    private resetCreditsCache:
+        | {
+              readonly key: string;
+              readonly expiresAt: number;
+              readonly credits: CodexRateLimitResetCredits;
+          }
+        | undefined;
+    private resetCreditsCacheGeneration = 0;
+
+    constructor(runtime: CodexRuntime = defaultCodexRuntime) {
+        this.runtime = runtime;
+    }
+
+    async fetchUsage(
+        ctx: ExtensionContext,
+        options: CodexUsageOptions = {},
+    ): Promise<CodexResult<CodexUsageSnapshot>> {
+        const signal = options.signal ?? ctx.signal;
+        const model = requireOpenAICodexModel(ctx.model);
+        if (model.isErr()) return fail(model.error);
+
+        const headers = await buildCodexUsageHeaders(ctx, model.value);
+        if (headers.isErr()) return fail(headers.error);
+
+        const requestInit: RequestInit = { method: "GET", headers: headers.value };
+        if (signal) requestInit.signal = signal;
+
+        const response = await this.fetchResponse(
+            buildCodexUsageUrl(model.value.baseUrl),
+            requestInit,
+        );
+        if (response.isErr()) return fail(response.error);
+
+        if (!response.value.ok) {
+            return fail(
+                new CodexHttpRequestFailed({
+                    operation: "codexUsage",
+                    provider: "openai-codex",
+                    status: response.value.status,
+                    message: `Codex usage request failed with HTTP ${response.value.status}.`,
+                }),
+            );
+        }
+
+        const rawUsagePayload = await parseJsonResponse(response.value, "codexUsage");
+        if (rawUsagePayload.isErr()) return fail(rawUsagePayload.error);
+
+        const snapshot = parseCodexUsagePayload(rawUsagePayload.value);
+        if (snapshot.resetCredits && snapshot.resetCredits.availableCount <= 0) return ok(snapshot);
+
+        const detailedResetCredits = await this.fetchRateLimitResetCreditsWithHeaders(
+            headers.value,
+            model.value.baseUrl,
+            { signal },
+        );
+        if (detailedResetCredits.isErr() || !detailedResetCredits.value) return ok(snapshot);
+        return ok({ ...snapshot, resetCredits: detailedResetCredits.value });
+    }
+
+    async consumeRateLimitResetCredit(
+        ctx: ExtensionContext,
+        redeemRequestId = createCodexRateLimitResetRedeemRequestId(this.runtime.idGenerator),
+        options: CodexUsageOptions = {},
+    ): Promise<CodexResult<CodexRateLimitResetConsumeResult>> {
+        const signal = options.signal ?? ctx.signal;
+        const model = requireOpenAICodexModel(ctx.model);
+        if (model.isErr()) return fail(model.error);
+
+        const headers = await buildCodexUsageHeaders(ctx, model.value);
+        if (headers.isErr()) return fail(headers.error);
+
+        headers.value.set("content-type", "application/json");
+        this.resetCreditsCacheGeneration += 1;
+        this.resetCreditsCache = undefined;
+
+        const requestInit: RequestInit = {
+            method: "POST",
+            headers: headers.value,
+            body: JSON.stringify({ redeem_request_id: redeemRequestId }),
+        };
+        if (signal) requestInit.signal = signal;
+
+        const response = await this.fetchResponse(
+            buildCodexRateLimitResetConsumeUrl(model.value.baseUrl),
+            requestInit,
+        ).finally(() => {
+            this.resetCreditsCacheGeneration += 1;
+            this.resetCreditsCache = undefined;
+        });
+        if (response.isErr()) return fail(response.error);
+
+        if (!response.value.ok) {
+            return fail(
+                new CodexHttpRequestFailed({
+                    operation: "codexResetCredit",
+                    provider: "openai-codex",
+                    status: response.value.status,
+                    message: `Codex reset request failed with HTTP ${response.value.status}.`,
+                }),
+            );
+        }
+
+        const rawConsumePayload = await parseJsonResponse(response.value, "codexResetCredit");
+        if (rawConsumePayload.isErr()) return fail(rawConsumePayload.error);
+        return ok(parseCodexRateLimitResetConsumePayload(rawConsumePayload.value));
+    }
+
+    private async fetchRateLimitResetCreditsWithHeaders(
+        headers: Headers,
+        modelBaseUrl: string | undefined,
+        options: { readonly signal?: AbortSignal | undefined } = {},
+    ): Promise<CodexResult<CodexRateLimitResetCredits | undefined>> {
+        const { signal } = options;
+        if (signal?.aborted) {
+            return fail(
+                new CodexRequestCancelled({
+                    operation: "codexUsage",
+                    message: "Codex usage request was cancelled.",
+                    cause: signal.reason,
+                }),
+            );
+        }
+
+        const creditsUrl = buildCodexRateLimitResetCreditsUrl(modelBaseUrl);
+        const accountId = headers.get("chatgpt-account-id")?.trim();
+        const cacheKey =
+            accountId && accountId.length > 0 ? `${creditsUrl}:${accountId}` : undefined;
+        if (
+            cacheKey &&
+            this.resetCreditsCache &&
+            this.resetCreditsCache.key === cacheKey &&
+            this.resetCreditsCache.expiresAt > this.runtime.clock.nowMs()
+        ) {
+            return ok(this.resetCreditsCache.credits);
+        }
+
+        // Cold requests remain caller-owned: overlapping callers may each perform a GET.
+        // Only settled data is shared; expiry remains anchored to this request's start.
+        const generation = this.resetCreditsCacheGeneration;
+        const expiresAt = this.runtime.clock.nowMs() + RESET_CREDITS_CACHE_MS;
+        const requestInit: RequestInit = { method: "GET", headers };
+        if (signal) requestInit.signal = signal;
+
+        const response = await this.fetchResponse(creditsUrl, requestInit);
+        if (response.isErr()) return fail(response.error);
+        if (!response.value.ok) return ok(undefined);
+
+        const rawCreditsPayload = await parseJsonResponse(response.value, "codexResetCredits");
+        if (rawCreditsPayload.isErr()) return fail(rawCreditsPayload.error);
+
+        const credits = parseCodexRateLimitResetCreditsPayload(rawCreditsPayload.value);
+        if (
+            cacheKey &&
+            credits &&
+            !signal?.aborted &&
+            generation === this.resetCreditsCacheGeneration &&
+            expiresAt > this.runtime.clock.nowMs()
+        ) {
+            this.resetCreditsCache = { key: cacheKey, expiresAt, credits };
+        }
+
+        return ok(credits);
+    }
+
+    private async fetchResponse(url: string, init: RequestInit): Promise<CodexResult<Response>> {
+        try {
+            return ok(await this.runtime.fetch(url, init));
+        } catch (cause: unknown) {
+            if (isAbortCause(cause)) {
+                return fail(
+                    new CodexRequestCancelled({
+                        operation: "codexUsage",
+                        message: "Codex usage request was cancelled.",
+                        cause,
+                    }),
+                );
+            }
+
+            return fail(
+                new CodexNetworkUnavailable({
+                    operation: "codexUsage",
+                    provider: "openai-codex",
+                    message: "Codex usage network request failed.",
+                    cause,
+                }),
+            );
+        }
+    }
+}
 
 export function buildCodexUsageUrl(modelBaseUrl?: string): string {
     return `${resolveCodexWhamBaseUrl(modelBaseUrl)}/wham/usage`;
@@ -117,114 +304,10 @@ function resolveCodexWhamBaseUrl(modelBaseUrl: string | undefined): string {
     return codexBaseUrl.endsWith("/codex") ? codexBaseUrl.slice(0, -"/codex".length) : codexBaseUrl;
 }
 
-export type CodexUsageOptions = {
-    readonly runtime?: CodexRuntime | undefined;
-    readonly signal?: AbortSignal | undefined;
-};
-
-export async function fetchCodexUsage(
-    ctx: ExtensionContext,
-    options: CodexUsageOptions = {},
-): Promise<CodexResult<CodexUsageSnapshot>> {
-    const runtime = options.runtime ?? defaultCodexRuntime;
-    const signal = options.signal ?? ctx.signal;
-    const model = requireOpenAICodexModel(ctx.model);
-    if (model.isErr()) return fail(model.error);
-
-    const headers = await buildCodexUsageHeaders(ctx, model.value);
-    if (headers.isErr()) return fail(headers.error);
-
-    const requestInit: RequestInit = { method: "GET", headers: headers.value };
-    if (signal) requestInit.signal = signal;
-
-    const response = await fetchUsageResponse(
-        runtime,
-        buildCodexUsageUrl(model.value.baseUrl),
-        requestInit,
-    );
-    if (response.isErr()) return fail(response.error);
-
-    if (!response.value.ok) {
-        return fail(
-            new CodexHttpRequestFailed({
-                operation: "codexUsage",
-                provider: "openai-codex",
-                status: response.value.status,
-                message: `Codex usage request failed with HTTP ${response.value.status}.`,
-            }),
-        );
-    }
-
-    const rawUsagePayload = await parseJsonResponse(response.value, "codexUsage");
-    if (rawUsagePayload.isErr()) return fail(rawUsagePayload.error);
-
-    const snapshot = parseCodexUsagePayload(rawUsagePayload.value);
-    if (snapshot.resetCredits && snapshot.resetCredits.availableCount <= 0) return ok(snapshot);
-
-    const detailedResetCredits = await fetchCodexRateLimitResetCreditsWithHeaders(
-        headers.value,
-        model.value.baseUrl,
-        runtime,
-        { signal },
-    );
-    if (detailedResetCredits.isErr() || !detailedResetCredits.value) return ok(snapshot);
-    return ok({ ...snapshot, resetCredits: detailedResetCredits.value });
-}
-
 export function createCodexRateLimitResetRedeemRequestId(
     idGenerator: IdGenerator = defaultCodexRuntime.idGenerator,
 ): string {
     return idGenerator.randomUUID();
-}
-
-export async function consumeCodexRateLimitResetCredit(
-    ctx: ExtensionContext,
-    redeemRequestId = createCodexRateLimitResetRedeemRequestId(),
-    options: CodexUsageOptions = {},
-): Promise<CodexResult<CodexRateLimitResetConsumeResult>> {
-    const runtime = options.runtime ?? defaultCodexRuntime;
-    const signal = options.signal ?? ctx.signal;
-    const model = requireOpenAICodexModel(ctx.model);
-    if (model.isErr()) return fail(model.error);
-
-    const headers = await buildCodexUsageHeaders(ctx, model.value);
-    if (headers.isErr()) return fail(headers.error);
-
-    headers.value.set("content-type", "application/json");
-    resetCreditsCacheGeneration += 1;
-    resetCreditsCache = undefined;
-
-    const requestInit: RequestInit = {
-        method: "POST",
-        headers: headers.value,
-        body: JSON.stringify({ redeem_request_id: redeemRequestId }),
-    };
-    if (signal) requestInit.signal = signal;
-
-    const response = await fetchUsageResponse(
-        runtime,
-        buildCodexRateLimitResetConsumeUrl(model.value.baseUrl),
-        requestInit,
-    ).finally(() => {
-        resetCreditsCacheGeneration += 1;
-        resetCreditsCache = undefined;
-    });
-    if (response.isErr()) return fail(response.error);
-
-    if (!response.value.ok) {
-        return fail(
-            new CodexHttpRequestFailed({
-                operation: "codexResetCredit",
-                provider: "openai-codex",
-                status: response.value.status,
-                message: `Codex reset request failed with HTTP ${response.value.status}.`,
-            }),
-        );
-    }
-
-    const rawConsumePayload = await parseJsonResponse(response.value, "codexResetCredit");
-    if (rawConsumePayload.isErr()) return fail(rawConsumePayload.error);
-    return ok(parseCodexRateLimitResetConsumePayload(rawConsumePayload.value));
 }
 
 export function parseCodexUsagePayload(payload: unknown): CodexUsageSnapshot {
@@ -420,92 +503,6 @@ function applyProviderHeaders(
     for (const [name, value] of Object.entries(providerHeaders ?? {})) {
         if (value === null) headers.delete(name);
         else headers.set(name, value);
-    }
-}
-
-async function fetchCodexRateLimitResetCreditsWithHeaders(
-    headers: Headers,
-    modelBaseUrl: string | undefined,
-    runtime: CodexRuntime,
-    options: { readonly signal?: AbortSignal | undefined } = {},
-): Promise<CodexResult<CodexRateLimitResetCredits | undefined>> {
-    const { signal } = options;
-    if (signal?.aborted) {
-        return fail(
-            new CodexRequestCancelled({
-                operation: "codexUsage",
-                message: "Codex usage request was cancelled.",
-                cause: signal.reason,
-            }),
-        );
-    }
-
-    const creditsUrl = buildCodexRateLimitResetCreditsUrl(modelBaseUrl);
-    const accountId = headers.get("chatgpt-account-id")?.trim();
-    const cacheKey = accountId && accountId.length > 0 ? `${creditsUrl}:${accountId}` : undefined;
-    if (
-        cacheKey &&
-        resetCreditsCache &&
-        resetCreditsCache.key === cacheKey &&
-        resetCreditsCache.expiresAt > runtime.clock.nowMs()
-    ) {
-        return ok(resetCreditsCache.credits);
-    }
-
-    // Cold requests remain caller-owned: overlapping callers may each perform a GET.
-    // Only settled data is shared; expiry remains anchored to this request's start.
-    const generation = resetCreditsCacheGeneration;
-    const expiresAt = runtime.clock.nowMs() + RESET_CREDITS_CACHE_MS;
-    const requestInit: RequestInit = { method: "GET", headers };
-    if (signal) requestInit.signal = signal;
-
-    const response = await fetchUsageResponse(runtime, creditsUrl, requestInit);
-    if (response.isErr()) return fail(response.error);
-    if (!response.value.ok) return ok(undefined);
-
-    const rawCreditsPayload = await parseJsonResponse(response.value, "codexResetCredits");
-    if (rawCreditsPayload.isErr()) return fail(rawCreditsPayload.error);
-
-    const credits = parseCodexRateLimitResetCreditsPayload(rawCreditsPayload.value);
-    if (
-        cacheKey &&
-        credits &&
-        !signal?.aborted &&
-        generation === resetCreditsCacheGeneration &&
-        expiresAt > runtime.clock.nowMs()
-    ) {
-        resetCreditsCache = { key: cacheKey, expiresAt, credits };
-    }
-
-    return ok(credits);
-}
-
-async function fetchUsageResponse(
-    runtime: CodexRuntime,
-    url: string,
-    init: RequestInit,
-): Promise<CodexResult<Response>> {
-    try {
-        return ok(await runtime.fetch(url, init));
-    } catch (cause: unknown) {
-        if (isAbortCause(cause)) {
-            return fail(
-                new CodexRequestCancelled({
-                    operation: "codexUsage",
-                    message: "Codex usage request was cancelled.",
-                    cause,
-                }),
-            );
-        }
-
-        return fail(
-            new CodexNetworkUnavailable({
-                operation: "codexUsage",
-                provider: "openai-codex",
-                message: "Codex usage network request failed.",
-                cause,
-            }),
-        );
     }
 }
 

@@ -164,7 +164,3 @@ export function reasonFromRecoveryPendingAttention(
 ): string | null {
   return attention?.kind === "pending" ? attention.reason : null;
 }
-
-export function recoveryAttentionMessage(reason: string): string {
-  return recoveryPausedAttentionMessage(reason);
-}

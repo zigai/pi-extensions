@@ -48,10 +48,10 @@ async function hostDirectory(): Promise<string> {
     return directory;
 }
 
-const emptyObject = { type: "object", properties: {} };
+const emptySchema = { type: "object", properties: {} };
 
 function catalogOf(...tools: string[]): Catalog {
-    return { tools: tools.map((name) => ({ name, inputSchema: emptyObject })) };
+    return { tools: tools.map((name) => ({ name, inputSchema: emptySchema })) };
 }
 
 type FixtureOptions = {

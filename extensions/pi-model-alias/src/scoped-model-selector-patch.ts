@@ -410,11 +410,11 @@ export function installScopedModelsProviderPatchFromPi(
                 // The constructor already rendered once before its factory returned.
                 component.refresh?.();
                 opening.captured = true;
-            } catch (error) {
+            } catch (cause) {
                 warnPiInternalPatchUnavailable(
                     "pi-model-alias",
                     "scoped models selector interception",
-                    error,
+                    cause,
                 );
             }
 

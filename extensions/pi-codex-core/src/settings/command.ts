@@ -263,11 +263,11 @@ function applyChangedConfigValues(
     };
 }
 
-function changedValue<TValue>(
-    globalValue: TValue,
-    previousEffectiveValue: TValue,
-    nextEffectiveValue: TValue,
-): TValue {
+function changedValue<Value>(
+    globalValue: Value,
+    previousEffectiveValue: Value,
+    nextEffectiveValue: Value,
+): Value {
     return Object.is(previousEffectiveValue, nextEffectiveValue) ? globalValue : nextEffectiveValue;
 }
 

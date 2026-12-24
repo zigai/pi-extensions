@@ -10,9 +10,7 @@ import { PHYSICAL_MODEL_ID } from "@zigai/pi-extension-internals";
 import type { ModelLike } from "../src/model-filter.ts";
 import type { PatchedModelRegistry } from "../src/model-registry-patch.ts";
 import type { PatchedModelRuntime } from "../src/model-runtime-patch.ts";
-import type { LoadedModelFilterSettings, ModelFilterSettingsLoadState } from "../src/settings.ts";
-
-type RuntimeState = ModelFilterSettingsLoadState & { loadSettings(): LoadedModelFilterSettings };
+import type { LoadedModelFilterSettings } from "../src/settings.ts";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 const agentDir = await mkdtemp(join(tmpdir(), "pi-model-filter-"));
@@ -125,13 +123,9 @@ function afterReading(path: string, onRead: () => void): () => void {
 
 test("loadModelFilterSettings falls back for missing and malformed config files", async () => {
     await rm(configPath, { force: true });
-    const state: RuntimeState = {
-        loadSettings() {
-            return modelFilter.loadModelFilterSettings(state);
-        },
-    };
+    const store = new modelFilter.ModelFilterSettingsStore();
 
-    const missing = modelFilter.loadModelFilterSettings(state);
+    const missing = store.load();
     assert.deepEqual(missing.settings.includeRules, []);
     assert.deepEqual(missing.settings.excludeRules, []);
     assert.equal(missing.diagnostic, undefined);
@@ -142,19 +136,16 @@ test("loadModelFilterSettings falls back for missing and malformed config files"
     });
     assert.match(await readFile(schemaPath, "utf8"), /Pi Model Filter settings/);
     await writeFile(schemaPath, "stale schema", "utf8");
-    state.configCache = undefined;
-    modelFilter.loadModelFilterSettings(state);
+    new modelFilter.ModelFilterSettingsStore().load();
     assert.match(await readFile(schemaPath, "utf8"), /Pi Model Filter settings/);
     await writeFile(configPath, "{ not json", "utf8");
-    state.configCache = undefined;
-    const malformed = modelFilter.loadModelFilterSettings(state);
+    const malformed = new modelFilter.ModelFilterSettingsStore().load();
     assert.match(malformed.diagnostic ?? "", /Failed to load/);
     assert.deepEqual(malformed.settings.includeRules, []);
     assert.deepEqual(malformed.settings.excludeRules, []);
     assert.equal(await readFile(configPath, "utf8"), "{ not json");
     await writeFile(schemaPath, "stale schema", "utf8");
-    state.configCache = undefined;
-    modelFilter.loadModelFilterSettings(state);
+    new modelFilter.ModelFilterSettingsStore().load();
     assert.equal(await readFile(configPath, "utf8"), "{ not json");
     assert.match(await readFile(schemaPath, "utf8"), /Pi Model Filter settings/);
 });
@@ -168,19 +159,14 @@ test("loadModelFilterSettings reuses an unchanged config without reloading setti
         }),
         "utf8",
     );
-    const state: RuntimeState = {
-        loadSettings() {
-            return modelFilter.loadModelFilterSettings(state);
-        },
-    };
-    const loaded = modelFilter.loadModelFilterSettings(state);
+    const store = new modelFilter.ModelFilterSettingsStore();
+    const loaded = store.load();
 
     await writeFile(schemaPath, "stale after scaffold", "utf8");
-    const loadedAgain = modelFilter.loadModelFilterSettings(state);
+    const loadedAgain = store.load();
     assert.equal(loadedAgain, loaded);
     assert.equal(await readFile(schemaPath, "utf8"), "stale after scaffold");
-    state.configCache = undefined;
-    modelFilter.loadModelFilterSettings(state);
+    new modelFilter.ModelFilterSettingsStore().load();
     assert.match(await readFile(schemaPath, "utf8"), /Pi Model Filter settings/);
 });
 
@@ -190,12 +176,12 @@ test("loadModelFilterSettings rereads a config saved while it was loading", asyn
     await writeFile(configPath, JSON.stringify({ include: [], exclude: [] }), "utf8");
     await utimes(configPath, firstMtime, firstMtime);
 
-    const state: ModelFilterSettingsLoadState = {};
+    const store = new modelFilter.ModelFilterSettingsStore();
     const restoreRead = afterReading(configPath, () => {
         utimesSync(configPath, savedMtime, savedMtime);
     });
     try {
-        assert.deepEqual(modelFilter.loadModelFilterSettings(state).settings.includeRules, []);
+        assert.deepEqual(store.load().settings.includeRules, []);
     } finally {
         restoreRead();
     }
@@ -206,7 +192,7 @@ test("loadModelFilterSettings rereads a config saved while it was loading", asyn
         "utf8",
     );
     await utimes(configPath, savedMtime, savedMtime);
-    assert.equal(modelFilter.loadModelFilterSettings(state).settings.includeRules.length, 1);
+    assert.equal(store.load().settings.includeRules.length, 1);
 });
 
 test("loadModelFilterSettings parses and trims valid config rules", async () => {
@@ -218,13 +204,7 @@ test("loadModelFilterSettings parses and trims valid config rules", async () => 
         }),
         "utf8",
     );
-    const state: RuntimeState = {
-        loadSettings() {
-            return modelFilter.loadModelFilterSettings(state);
-        },
-    };
-
-    const loaded = modelFilter.loadModelFilterSettings(state);
+    const loaded = new modelFilter.ModelFilterSettingsStore().load();
     assert.equal(loaded.diagnostic, undefined);
     assert.deepEqual(loaded.settings.includeRules[0]?.providerPattern, "openai");
     assert.deepEqual(loaded.settings.includeRules[0]?.modelPatterns, ["gpt-*"]);
@@ -240,13 +220,7 @@ test("loadModelFilterSettings rejects unknown config keys", async () => {
         }),
         "utf8",
     );
-    const state: RuntimeState = {
-        loadSettings() {
-            return modelFilter.loadModelFilterSettings(state);
-        },
-    };
-
-    const loaded = modelFilter.loadModelFilterSettings(state);
+    const loaded = new modelFilter.ModelFilterSettingsStore().load();
     assert.deepEqual(loaded.settings.includeRules, []);
     assert.deepEqual(loaded.settings.excludeRules, []);
     assert.match(loaded.diagnostic ?? "", /schema|property|ignored/);
@@ -257,11 +231,6 @@ test("registry patch filters list and lookup results and remains idempotent", ()
         modelFilter.normalizeRules([{ provider: "openai", models: ["gpt-5"] }]),
         modelFilter.normalizeRules([{ provider: "*", models: ["*-mini"] }]),
     );
-    const state: RuntimeState = {
-        loadSettings() {
-            return loaded;
-        },
-    };
     const registry: PatchedModelRegistry = {
         getModelsOfType(type, providerId) {
             if (type !== "chat") return [];
@@ -289,8 +258,8 @@ test("registry patch filters list and lookup results and remains idempotent", ()
         },
     };
 
-    modelFilter.installRegistryPatch(registry, () => state.loadSettings().settings);
-    modelFilter.installRegistryPatch(registry, () => state.loadSettings().settings);
+    modelFilter.installRegistryPatch(registry, () => loaded.settings);
+    modelFilter.installRegistryPatch(registry, () => loaded.settings);
 
     assert.deepEqual(
         registry.getAll().map((model) => model.id),
@@ -314,11 +283,6 @@ test("model runtime patch filters synchronous and asynchronous model views", asy
         modelFilter.normalizeRules([{ provider: "openai", models: ["gpt-5"] }]),
         modelFilter.normalizeRules([{ provider: "*", models: ["*-mini"] }]),
     );
-    const state: RuntimeState = {
-        loadSettings() {
-            return loaded;
-        },
-    };
     const runtime: PatchedModelRuntime = {
         getModelsOfType(type, providerId) {
             if (type !== "chat") return [];
@@ -354,8 +318,8 @@ test("model runtime patch filters synchronous and asynchronous model views", asy
         },
     };
 
-    modelFilter.installModelRuntimePatch(runtime, () => state.loadSettings().settings);
-    modelFilter.installModelRuntimePatch(runtime, () => state.loadSettings().settings);
+    modelFilter.installModelRuntimePatch(runtime, () => loaded.settings);
+    modelFilter.installModelRuntimePatch(runtime, () => loaded.settings);
 
     assert.deepEqual(
         runtime.getModels().map((model) => model.id),

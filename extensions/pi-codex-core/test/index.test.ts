@@ -28,7 +28,7 @@ import { CODEX_RESPONSES_LITE_HEADER } from "../src/codex/responses-compat.ts";
 import { getProviderRequestTemplate } from "../src/compaction/provider-request-template.ts";
 import {
     DEFAULT_TEST_EXTENSION_MODEL,
-    TEST_THEME,
+    testTheme,
     makeExtensionHarness,
     makeExtensionContext,
     makeRenderContext,
@@ -113,7 +113,7 @@ test("web_run names pages from a resumed session and forgets them in the next se
     assert.ok(tool?.renderCall);
     const args = { find: [{ ref_id: "turn4view0", pattern: "install" }] };
     const renderFind = () =>
-        tool.renderCall?.(args, TEST_THEME, makeRenderContext(args)).render(200).join("\n").trim();
+        tool.renderCall?.(args, testTheme, makeRenderContext(args)).render(200).join("\n").trim();
 
     const resumed = testDouble<ExtensionContext>(
         makeExtensionContext("/workspace", false, undefined, { entries: [earlierResult] }),
@@ -645,7 +645,7 @@ function makeStartupWarningContext(
         hasUI: true,
         mode: "tui",
         ui: {
-            theme: TEST_THEME,
+            theme: testTheme,
             setStatus() {},
             notify: onNotify,
         },

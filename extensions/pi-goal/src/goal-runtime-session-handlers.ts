@@ -8,18 +8,14 @@ import type {
   SessionTreeEvent,
 } from "@earendil-works/pi-coding-agent";
 
-import {
-  clearActiveHostOverflowRecovery,
-  recoveryPhaseBlocksContinuation,
-  type GoalRecoveryMachineState,
-} from "./recovery-machine.ts";
+import { recoveryPhaseBlocksContinuation, type GoalRecoveryMachine } from "./recovery-machine.ts";
 import { isRecoveryPendingAttention, reasonFromRecoveryPendingAttention } from "./recovery.ts";
 import { applyStaleQueuedWorkEffects, runStaleQueuedWorkPlan } from "./goal-runtime-event-utils.ts";
 import type { GoalRuntimeSessionHandlerContext } from "./goal-runtime-event-handler-types.ts";
 import type { ThreadGoal } from "./types.ts";
 
 interface PendingRecoveryShutdownContext {
-  recoveryState: Pick<GoalRecoveryMachineState, "attention">;
+  recoveryState: Pick<GoalRecoveryMachine, "attention">;
   getGoal: () => ThreadGoal | null;
 }
 
@@ -100,7 +96,7 @@ export function createSessionEventHandlers(deps: GoalRuntimeSessionHandlerContex
                 return false;
               }
 
-              clearActiveHostOverflowRecovery(runtimeState.recoveryState);
+              runtimeState.recoveryState.clearActiveHostOverflowRecovery();
               status.refreshUi(ctx);
 
               return true;

@@ -118,8 +118,8 @@ export class VirtualTerminal implements Terminal {
         this.resizeHandler?.();
     }
 
-    async settle(renderDelayMilliseconds = 24): Promise<void> {
-        await delay(renderDelayMilliseconds);
+    async settle(renderDelayMs = 24): Promise<void> {
+        await delay(renderDelayMs);
         await this.pendingWrites;
         await delay(0);
         await this.pendingWrites;

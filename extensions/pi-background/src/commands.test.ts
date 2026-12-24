@@ -103,7 +103,7 @@ it("returns a running job before the command completes, then notifies once with 
     const socket = await fixture.connection;
 
     expect(job.state).toBe("running");
-    expect(commands.get(job.id).state).toBe("running");
+    expect(commands.require(job.id).state).toBe("running");
     expect(notifications).toEqual([]);
     socket.write("finish");
 
@@ -173,7 +173,7 @@ it("shutdown stops owned work and suppresses completion notifications", async ()
     await disconnected;
     await commands.dispose();
 
-    expect(commands.get(job.id).state).toBe("stopped");
+    expect(commands.require(job.id).state).toBe("stopped");
     expect(notifications).toEqual([]);
     expect(() => commands.start("printf unexpected", directory)).toThrow("closed");
 });
@@ -184,7 +184,7 @@ it("reports launch failures and rejects unknown jobs", async () => {
 
     expect(failed).toMatchObject({ id: job.id, state: "failed", exitCode: null });
     expect(failed.error).toBe("Could not execute the background command.");
-    expect(() => commands.get("missing")).toThrow("Unknown background command");
+    expect(() => commands.require("missing")).toThrow("Unknown background command");
 });
 
 it("collects completed and running tasks together without waiting for services or replaying results", async () => {
@@ -206,7 +206,7 @@ it("collects completed and running tasks together without waiting for services o
         },
     ]);
 
-    expect(commands.get(service.id)).toMatchObject({ kind: "service", state: "running" });
+    expect(commands.require(service.id)).toMatchObject({ kind: "service", state: "running" });
     expect(await commands.wait()).toEqual({ jobs: [], timedOut: false });
     expect(await commands.wait([first.id])).toMatchObject({ jobs: [{ job: { id: first.id } }] });
 });
@@ -242,7 +242,7 @@ it("returns running output at the default checkpoint and later collects the task
         });
 
         expect(vi.getTimerCount()).toBe(0);
-        expect(commands.get(job.id).state).toBe("running");
+        expect(commands.require(job.id).state).toBe("running");
     } finally {
         vi.useRealTimers();
     }
@@ -318,7 +318,7 @@ it("cancels a wait without stopping the task or collecting its result", async ()
 
     controller.abort();
     await rejection;
-    expect(commands.get(job.id).state).toBe("running");
+    expect(commands.require(job.id).state).toBe("running");
     socket.write("finish");
     expect(await commands.wait()).toMatchObject({
         jobs: [{ job: { id: job.id }, output: "finished\n" }],

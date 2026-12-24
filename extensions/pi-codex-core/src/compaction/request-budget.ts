@@ -254,24 +254,182 @@ export function shrinkRemoteCompactionRequestForContextWindow(
 export async function buildRemoteCompactionV2Window(
     promptInput: readonly ResponsesInputItem[],
     compactionOutput: ResponsesInputItem,
-    cache: TokenEstimateCache,
     options: TokenWorkOptions & {
         readonly imageBudgetInput?: readonly ResponsesInputItem[] | undefined;
     },
 ): Promise<ResponsesInputItem[]> {
-    options.signal?.throwIfAborted();
+    const budgeter = new CompactionTokenBudgeter(options);
     const retained = promptInput.filter(isRetainedRemoteCompactionMessage);
     const imageBudgetRetained = (options.imageBudgetInput ?? promptInput).filter(
         isRetainedRemoteCompactionMessage,
     );
-    const truncated = await truncateRetainedMessages(
+    const truncated = await budgeter.truncateRetainedMessages(
         retained,
         RETAINED_MESSAGE_TOKEN_BUDGET,
-        cache,
-        options,
         imageBudgetRetained.length === retained.length ? imageBudgetRetained : retained,
     );
     return [...truncated, compactionOutput];
+}
+
+class CompactionTokenBudgeter {
+    private readonly tokenizer: CodexTokenizer;
+    private readonly signal: AbortSignal | undefined;
+    private readonly textTokens = new Map<string, number>();
+
+    constructor(options: TokenWorkOptions) {
+        this.tokenizer = options.tokenizer;
+        this.signal = options.signal;
+    }
+
+    async truncateRetainedMessages(
+        items: readonly ResponsesInputItem[],
+        maxTokens: number,
+        imageBudgetItems: readonly ResponsesInputItem[],
+    ): Promise<ResponsesInputItem[]> {
+        this.signal?.throwIfAborted();
+        let remaining = maxTokens;
+        const retainedReversed: ResponsesInputItem[] = [];
+        for (let index = items.length - 1; index >= 0; index -= 1) {
+            if (remaining <= 0) continue;
+
+            const item = items[index];
+            if (item === undefined) continue;
+
+            const imageBudgetItem = imageBudgetItems[index] ?? item;
+            const tokenCount = Math.max(1, await this.messageTextTokenCount(imageBudgetItem));
+            if (tokenCount <= remaining) {
+                retainedReversed.push(item);
+                remaining -= tokenCount;
+            } else {
+                const truncated = await this.truncateMessageTextToTokenBudget(
+                    imageBudgetItem,
+                    remaining,
+                );
+                if (truncated) {
+                    retainedReversed.push(
+                        inputImageCount(item) > 0 && !hasInputImageDetail(item)
+                            ? stripResponsesLiteImageDetails(truncated)
+                            : truncated,
+                    );
+                }
+
+                remaining = 0;
+            }
+        }
+
+        return retainedReversed.reverse();
+    }
+
+    private async messageTextTokenCount(item: ResponsesInputItem): Promise<number> {
+        const content = item.content;
+        if (!isJsonArray(content)) {
+            const text = JsonStringDecoder.decode(content);
+            return text === undefined ? 0 : this.estimateTextTokens(text);
+        }
+
+        let tokenCount = 0;
+        for (const part of content) {
+            tokenCount += await this.retainedContentPartTokenCount(part);
+        }
+
+        return tokenCount;
+    }
+
+    private async retainedContentPartTokenCount(part: JsonValue): Promise<number> {
+        const object = JsonObjectDecoder.decode(part);
+        const text = JsonStringDecoder.decode(object?.text);
+        if (text !== undefined) return this.estimateTextTokens(text);
+        if (object?.type === "input_image") return inputImageTokenCount(object);
+        return this.estimateTextTokens(JSON.stringify(part));
+    }
+
+    private async truncateMessageTextToTokenBudget(
+        item: ResponsesInputItem,
+        maxTokens: number,
+    ): Promise<ResponsesInputItem | undefined> {
+        if (maxTokens <= 0) return undefined;
+
+        const cloned = structuredClone(item);
+        const content = cloned.content;
+        const textContent = JsonStringDecoder.decode(content);
+        if (textContent !== undefined) {
+            const text = await this.tokenizer.truncate(textContent, maxTokens, {
+                signal: this.signal,
+            });
+            return text.length > 0 ? { ...cloned, content: text } : undefined;
+        }
+
+        if (!isJsonArray(content)) return cloned;
+
+        let remaining = maxTokens;
+        const retainedReversed: JsonValue[] = [];
+        for (let index = content.length - 1; index >= 0; index -= 1) {
+            const part = content[index];
+            if (part === undefined) continue;
+
+            const object = JsonObjectDecoder.decode(part);
+            if (object?.type === "input_image") {
+                const tokenCount = inputImageTokenCount(object);
+                if (tokenCount <= remaining) {
+                    retainedReversed.push(object);
+                    remaining -= tokenCount;
+                } else {
+                    // Do not backfill older content after an atomic image exhausts the boundary.
+                    remaining = 0;
+                }
+                continue;
+            }
+
+            if (remaining <= 0) continue;
+
+            const partText = JsonStringDecoder.decode(object?.text);
+            if (partText !== undefined) {
+                const tokenCount = await this.estimateTextTokens(partText);
+                const text =
+                    tokenCount <= remaining
+                        ? partText
+                        : await this.tokenizer.truncate(partText, remaining, {
+                              signal: this.signal,
+                          });
+
+                remaining -= Math.min(tokenCount, remaining);
+
+                if (text.length > 0 && object !== undefined)
+                    retainedReversed.push({ ...object, text });
+                continue;
+            }
+
+            const tokenCount = await this.estimateTextTokens(JSON.stringify(part));
+            if (tokenCount <= remaining) {
+                retainedReversed.push(part);
+                remaining -= tokenCount;
+            } else {
+                remaining = 0;
+            }
+        }
+
+        if (retainedReversed.length === 0) return undefined;
+
+        retainedReversed.reverse();
+
+        return { ...cloned, content: retainedReversed };
+    }
+
+    private async estimateTextTokens(text: string): Promise<number> {
+        this.signal?.throwIfAborted();
+
+        if (text.length > TOKEN_ESTIMATE_CACHE_TEXT_MAX_CHARS) {
+            return this.tokenizer.count(text, { signal: this.signal });
+        }
+
+        const cached = this.textTokens.get(text);
+        if (cached !== undefined) return cached;
+
+        const count = await this.tokenizer.count(text, { signal: this.signal });
+        this.textTokens.set(text, count);
+
+        return count;
+    }
 }
 
 function isRetainedRemoteCompactionMessage(item: ResponsesInputItem): boolean {
@@ -283,82 +441,6 @@ function isRetainedRemoteCompactionMessage(item: ResponsesInputItem): boolean {
     if (/^Previous compaction summary:/i.test(text)) return false;
     if (/^The conversation history before this point was compacted/i.test(text)) return false;
     return text.length > 0 || inputImageCount(item) > 0;
-}
-
-async function truncateRetainedMessages(
-    items: readonly ResponsesInputItem[],
-    maxTokens: number,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-    imageBudgetItems: readonly ResponsesInputItem[],
-): Promise<ResponsesInputItem[]> {
-    let remaining = maxTokens;
-    const retainedReversed: ResponsesInputItem[] = [];
-    for (let index = items.length - 1; index >= 0; index -= 1) {
-        if (remaining <= 0) continue;
-
-        const item = items[index];
-        if (item === undefined) continue;
-
-        const imageBudgetItem = imageBudgetItems[index] ?? item;
-        const tokenCount = Math.max(
-            1,
-            await messageTextTokenCount(imageBudgetItem, cache, options),
-        );
-        if (tokenCount <= remaining) {
-            retainedReversed.push(item);
-            remaining -= tokenCount;
-        } else {
-            const truncated = await truncateMessageTextToTokenBudget(
-                imageBudgetItem,
-                remaining,
-                cache,
-                options,
-            );
-            if (truncated) {
-                retainedReversed.push(
-                    inputImageCount(item) > 0 && !hasInputImageDetail(item)
-                        ? stripResponsesLiteImageDetails(truncated)
-                        : truncated,
-                );
-            }
-
-            remaining = 0;
-        }
-    }
-
-    return retainedReversed.reverse();
-}
-
-async function messageTextTokenCount(
-    item: ResponsesInputItem,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<number> {
-    const content = item.content;
-    if (!isJsonArray(content)) {
-        const text = JsonStringDecoder.decode(content);
-        return text === undefined ? 0 : estimateTextTokens(text, cache, options);
-    }
-
-    let tokenCount = 0;
-    for (const part of content) {
-        tokenCount += await retainedContentPartTokenCount(part, cache, options);
-    }
-
-    return tokenCount;
-}
-
-async function retainedContentPartTokenCount(
-    part: JsonValue,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<number> {
-    const object = JsonObjectDecoder.decode(part);
-    const text = JsonStringDecoder.decode(object?.text);
-    if (text !== undefined) return estimateTextTokens(text, cache, options);
-    if (object?.type === "input_image") return inputImageTokenCount(object);
-    return estimateTextTokens(JSON.stringify(part), cache, options);
 }
 
 function inputImageTokenCount(part: ResponsesInputItem): number {
@@ -387,75 +469,6 @@ function parseBase64ImageDataUrl(
     const mimeType = match?.[1];
     const base64 = match?.[2];
     return mimeType && base64 ? { mimeType, base64 } : undefined;
-}
-
-async function truncateMessageTextToTokenBudget(
-    item: ResponsesInputItem,
-    maxTokens: number,
-    cache: TokenEstimateCache,
-    options: TokenWorkOptions,
-): Promise<ResponsesInputItem | undefined> {
-    if (maxTokens <= 0) return undefined;
-
-    const cloned = structuredClone(item);
-    const content = cloned.content;
-    const textContent = JsonStringDecoder.decode(content);
-    if (textContent !== undefined) {
-        const text = await options.tokenizer.truncate(textContent, maxTokens, options);
-        return text.length > 0 ? { ...cloned, content: text } : undefined;
-    }
-
-    if (!isJsonArray(content)) return cloned;
-
-    let remaining = maxTokens;
-    const retainedReversed: JsonValue[] = [];
-    for (let index = content.length - 1; index >= 0; index -= 1) {
-        const part = content[index];
-        if (part === undefined) continue;
-
-        const object = JsonObjectDecoder.decode(part);
-        if (object?.type === "input_image") {
-            const tokenCount = inputImageTokenCount(object);
-            if (tokenCount <= remaining) {
-                retainedReversed.push(object);
-                remaining -= tokenCount;
-            } else {
-                // Do not backfill older content after an atomic image exhausts the boundary.
-                remaining = 0;
-            }
-            continue;
-        }
-
-        if (remaining <= 0) continue;
-
-        const partText = JsonStringDecoder.decode(object?.text);
-        if (partText !== undefined) {
-            const tokenCount = await estimateTextTokens(partText, cache, options);
-            const text =
-                tokenCount <= remaining
-                    ? partText
-                    : await options.tokenizer.truncate(partText, remaining, options);
-
-            remaining -= Math.min(tokenCount, remaining);
-
-            if (text.length > 0 && object !== undefined) retainedReversed.push({ ...object, text });
-            continue;
-        }
-
-        const tokenCount = await estimateTextTokens(JSON.stringify(part), cache, options);
-        if (tokenCount <= remaining) {
-            retainedReversed.push(part);
-            remaining -= tokenCount;
-        } else {
-            remaining = 0;
-        }
-    }
-
-    if (retainedReversed.length === 0) return undefined;
-
-    retainedReversed.reverse();
-
-    return { ...cloned, content: retainedReversed };
 }
 
 export function hasCompactionOutputItem(compactedWindow: readonly ResponsesInputItem[]): boolean {
@@ -635,28 +648,4 @@ function estimateItemTokens(item: ResponsesInputItem): number {
         default:
             return tokensForBytes(jsonBytes(item));
     }
-}
-
-export function createTokenEstimateCache(): TokenEstimateCache {
-    return { textTokens: new Map() };
-}
-
-async function estimateTextTokens(
-    text: string,
-    cache: TokenEstimateCache | undefined,
-    options: TokenWorkOptions,
-): Promise<number> {
-    options.signal?.throwIfAborted();
-
-    if (!cache || text.length > TOKEN_ESTIMATE_CACHE_TEXT_MAX_CHARS) {
-        return options.tokenizer.count(text, options);
-    }
-
-    const cached = cache.textTokens.get(text);
-    if (cached !== undefined) return cached;
-
-    const count = await options.tokenizer.count(text, options);
-    cache.textTokens.set(text, count);
-
-    return count;
 }

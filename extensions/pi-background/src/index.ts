@@ -134,7 +134,7 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
         if (action === "details") {
             await ctx.ui.editor(
                 "Background command details (changes are not saved)",
-                plainOutput(describe(state.commands.get(id))),
+                plainOutput(describe(state.commands.require(id))),
             );
 
             return;
@@ -142,7 +142,7 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
 
         if (state.viewer !== undefined) return;
 
-        const job = state.commands.get(id);
+        const job = state.commands.require(id);
         const { LogViewer: LogViewerClass } = await import("./log-viewer.ts");
 
         if (active !== state) return;
@@ -217,7 +217,7 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
         if (active !== state || selectedJob === undefined) return;
 
         try {
-            const liveJob = state.commands.get(selectedJob.id);
+            const liveJob = state.commands.require(selectedJob.id);
 
             const actionItems: PopoverItem<BackgroundJobAction>[] = [
                 { id: "output", value: "output", label: "View output" },
@@ -365,7 +365,7 @@ export default function backgroundExtension(pi: ExtensionAPI): void {
             }
 
             try {
-                const job = state.commands.get(id);
+                const job = state.commands.require(id);
                 const actions = ["View output", "View details"];
                 if (job.state === "running") actions.push("Stop command");
 

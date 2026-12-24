@@ -95,10 +95,10 @@ export type SkillExtensionContext = Pick<ExtensionContext, "cwd" | "hasUI" | "ab
     readonly ui: Pick<ExtensionContext["ui"], "addAutocompleteProvider" | "notify">;
 };
 
-type SkillExtensionHandler<TEvent, TResult = undefined> = (
-    event: TEvent,
+type SkillExtensionHandler<Event, Result = undefined> = (
+    event: Event,
     ctx: SkillExtensionContext,
-) => Promise<TResult | void> | TResult | void;
+) => Promise<Result | void> | Result | void;
 
 export type SkillExtensionEventHandlers = {
     readonly agent_start: SkillExtensionHandler<AgentStartEvent>;
@@ -127,10 +127,10 @@ export type SkillExtensionEventHandlers = {
     >;
 };
 
-export type SkillExtensionAPI = Pick<ExtensionAPI, "exec" | "getCommands" | "events"> & {
-    on<TEvent extends keyof SkillExtensionEventHandlers>(
-        event: TEvent,
-        handler: SkillExtensionEventHandlers[TEvent],
+export type SkillExtensionApi = Pick<ExtensionAPI, "exec" | "getCommands" | "events"> & {
+    on<Event extends keyof SkillExtensionEventHandlers>(
+        event: Event,
+        handler: SkillExtensionEventHandlers[Event],
     ): void;
 };
 
@@ -222,7 +222,7 @@ type SkillFile = {
     readonly shell: DynamicShell;
 };
 
-type VersionedFileCache<TValue> = Map<string, { readonly version: string; readonly value: TValue }>;
+type VersionedFileCache<Value> = Map<string, { readonly version: string; readonly value: Value }>;
 
 type SkillCommandIndex = {
     readonly byName: ReadonlyMap<string, SlashCommandInfo>;
@@ -270,10 +270,10 @@ function loadYamlParseDocument(): typeof ParseDocumentFn {
     return cachedYamlParseDocument;
 }
 
-function setBoundedCacheEntry<TValue>(
-    cache: VersionedFileCache<TValue>,
+function setBoundedCacheEntry<Value>(
+    cache: VersionedFileCache<Value>,
     key: string,
-    entry: { readonly version: string; readonly value: TValue },
+    entry: { readonly version: string; readonly value: Value },
 ): void {
     if (cache.has(key)) cache.delete(key);
     cache.set(key, entry);
@@ -285,33 +285,14 @@ function setBoundedCacheEntry<TValue>(
     }
 }
 
-export default function extension(pi: SkillExtensionAPI, options?: ExtensionOptions): void {
+export default function extension(pi: SkillExtensionApi, options?: ExtensionOptions): void {
     const skillUsageStore =
         options?.skillUsageStore ?? createJsonlSkillUsageStore(defaultSkillUsageLogPath());
-    const referencedSkillFiles = new Map<string, Promise<ReadonlySet<string>>>();
-    const seenMentionExpansionKeys = new Set<string>();
-    let skillTargetIndex: SkillTargetIndex | undefined;
+    const usageTracker = new SkillUsageTracker(skillUsageStore, () => pi.getCommands());
+    const targetResolver = new SkillTargetResolver();
 
     let generation = 0;
     let active = true;
-    const ownedSkillUsageStore = (ctx: SkillExtensionContext): SkillUsageStore => {
-        const current = generation;
-        return {
-            async record(record) {
-                if (!active || current !== generation) return;
-                try {
-                    await skillUsageStore.record(record);
-                } catch (cause: unknown) {
-                    if (!active || current !== generation) return;
-                    reportExtensionDiagnostic(
-                        `[${packageName}] Failed to persist skill usage: ${formatSafeErrorSummary(cause)}`,
-                        "warning",
-                        ctx,
-                    );
-                }
-            },
-        };
-    };
     let preparations = new WeakMap<BuildSystemPromptOptions, Promise<void>>();
     const prepareSkills = (
         input: BuildSystemPromptOptions,
@@ -370,12 +351,12 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         active = false;
         generation += 1;
         preparations = new WeakMap();
-        referencedSkillFiles.clear();
-        seenMentionExpansionKeys.clear();
+        targetResolver.clearReferencedFiles();
+        usageTracker.deactivate();
     });
 
     pi.on("input", async (event, ctx): Promise<InputEventResult | void> => {
-        const usageStore = ownedSkillUsageStore(ctx);
+        const usageRecorder = usageTracker.forSession(ctx);
         const invocation = parseSkillInvocation(event.text);
         if (!invocation) {
             return;
@@ -409,8 +390,7 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         );
         const text = appendSkillArguments(renderedContent, invocation.args);
 
-        await recordSkillUsage(usageStore, {
-            ctx,
+        await usageRecorder.record({
             event: "user_invocation",
             invocation: {
                 inputSource: event.source,
@@ -432,7 +412,7 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
     });
 
     pi.on("tool_result", async (event, ctx) => {
-        const usageStore = ownedSkillUsageStore(ctx);
+        const usageRecorder = usageTracker.forSession(ctx);
         if (!isReadToolResult(event) || event.isError) {
             return;
         }
@@ -443,18 +423,12 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         }
 
         const inputPath = resolveReadInputPath(readInput.path, ctx.cwd);
-        skillTargetIndex = resolveSkillTargetIndex(pi.getCommands(), skillTargetIndex);
-        const target = await findSkillFileTarget(
-            skillTargetIndex.entries,
-            inputPath,
-            referencedSkillFiles,
-        );
+        const target = await targetResolver.findTarget(pi.getCommands(), inputPath);
         if (!target) {
             return;
         }
 
-        await recordSkillUsage(usageStore, {
-            ctx,
+        await usageRecorder.record({
             event: "agent_read",
             read: {
                 toolCallId: event.toolCallId,
@@ -503,31 +477,23 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
     });
 
     pi.on("agent_start", () => {
-        while (seenMentionExpansionKeys.size > MAX_SEEN_MENTION_KEYS) {
-            const oldest = seenMentionExpansionKeys.values().next();
-            if (oldest.done === true) break;
-            seenMentionExpansionKeys.delete(oldest.value);
-        }
+        usageTracker.pruneMentions();
     });
 
     pi.on("context", async (event, ctx) => {
-        await recordMentionSkillUsageFromTexts(ownedSkillUsageStore(ctx), {
-            getCommands: () => pi.getCommands(),
-            ctx,
-            seenMentionExpansionKeys,
-            source: "context",
-            texts: collectContextSkillBlockTexts(event.messages),
-        });
+        const usageRecorder = usageTracker.forSession(ctx);
+        await usageRecorder.recordMentions(
+            "context",
+            collectContextSkillBlockTexts(event.messages),
+        );
     });
 
     pi.on("before_provider_request", async (event, ctx) => {
-        await recordMentionSkillUsageFromTexts(ownedSkillUsageStore(ctx), {
-            getCommands: () => pi.getCommands(),
-            ctx,
-            seenMentionExpansionKeys,
-            source: "provider_payload",
-            texts: collectUnknownSkillBlockTexts(event.payload),
-        });
+        const usageRecorder = usageTracker.forSession(ctx);
+        await usageRecorder.recordMentions(
+            "provider_payload",
+            collectUnknownSkillBlockTexts(event.payload),
+        );
     });
 
     pi.on("session_start", (_event, ctx) => {
@@ -535,9 +501,8 @@ export default function extension(pi: SkillExtensionAPI, options?: ExtensionOpti
         generation += 1;
         active = true;
         preparations = new WeakMap();
-        skillTargetIndex = undefined;
-        referencedSkillFiles.clear();
-        seenMentionExpansionKeys.clear();
+        targetResolver.reset();
+        usageTracker.activate();
         unregisterPreparation = registerPreparation();
         if (!ctx.hasUI) {
             return;
@@ -589,28 +554,109 @@ function defaultSkillUsageLogPath(): string {
     return join(getAgentDir(), SKILL_USAGE_STATE_DIR, packageName, SKILL_USAGE_LOG_FILE);
 }
 
-async function recordSkillUsage(
-    store: SkillUsageStore,
-    input: {
-        readonly ctx: SkillExtensionContext;
-        readonly event: SkillUsageRecord["event"];
-        readonly target: SkillFileTarget;
-        readonly read?: SkillUsageRead;
-        readonly invocation?: SkillUsageInvocation;
-        readonly mention?: SkillUsageMention;
-    },
-): Promise<void> {
-    await store.record(makeSkillUsageRecord(input));
+class SkillUsageTracker {
+    private readonly store: SkillUsageStore;
+    private readonly getCommands: () => readonly SlashCommandInfo[];
+    private readonly seenMentionExpansionKeys = new Set<string>();
+    private generation = 0;
+    private active = true;
+
+    constructor(store: SkillUsageStore, getCommands: () => readonly SlashCommandInfo[]) {
+        this.store = store;
+        this.getCommands = getCommands;
+    }
+
+    activate(): void {
+        this.generation += 1;
+        this.active = true;
+        this.seenMentionExpansionKeys.clear();
+    }
+
+    deactivate(): void {
+        this.active = false;
+        this.generation += 1;
+        this.seenMentionExpansionKeys.clear();
+    }
+
+    pruneMentions(): void {
+        while (this.seenMentionExpansionKeys.size > MAX_SEEN_MENTION_KEYS) {
+            const oldest = this.seenMentionExpansionKeys.values().next();
+            if (oldest.done === true) break;
+            this.seenMentionExpansionKeys.delete(oldest.value);
+        }
+    }
+
+    forSession(ctx: SkillExtensionContext): {
+        record(input: SkillUsageRecordInput): Promise<void>;
+        recordMentions(
+            source: SkillUsageMention["source"],
+            texts: readonly string[],
+        ): Promise<void>;
+    } {
+        const current = this.generation;
+        const isCurrent = () => this.active && current === this.generation;
+        const record = async (input: SkillUsageRecordInput): Promise<void> => {
+            if (!isCurrent()) return;
+            const entry = makeSkillUsageRecord({ ...input, ctx });
+            try {
+                await this.store.record(entry);
+            } catch (cause: unknown) {
+                if (!isCurrent()) return;
+                reportExtensionDiagnostic(
+                    `[${packageName}] Failed to persist skill usage: ${formatSafeErrorSummary(cause)}`,
+                    "warning",
+                    ctx,
+                );
+            }
+        };
+        const recordMentions = async (
+            source: SkillUsageMention["source"],
+            texts: readonly string[],
+        ): Promise<void> => {
+            let commandIndex: SkillCommandIndex | undefined;
+            for (const text of texts) {
+                if (!isCurrent()) return;
+                const blocks = extractMentionSkillBlocks(text);
+                if (blocks.length === 0) {
+                    continue;
+                }
+
+                const fingerprint = hashSkillUsageSource(text);
+                commandIndex ??= indexSkillCommands(this.getCommands());
+                for (const block of blocks) {
+                    if (!isCurrent()) return;
+                    for (const target of findMentionSkillTargets(commandIndex, block)) {
+                        if (!isCurrent()) return;
+                        const key = `${ctx.sessionManager.getSessionId()}:${fingerprint}:${target.skillPath}`;
+                        if (this.seenMentionExpansionKeys.has(key)) {
+                            continue;
+                        }
+
+                        this.seenMentionExpansionKeys.add(key);
+                        await record({
+                            event: "mention_expansion",
+                            mention: { source },
+                            target,
+                        });
+                    }
+                }
+            }
+        };
+        return { record, recordMentions };
+    }
 }
 
-function makeSkillUsageRecord(input: {
-    readonly ctx: SkillExtensionContext;
+interface SkillUsageRecordInput {
     readonly event: SkillUsageRecord["event"];
     readonly target: SkillFileTarget;
     readonly read?: SkillUsageRead;
     readonly invocation?: SkillUsageInvocation;
     readonly mention?: SkillUsageMention;
-}): SkillUsageRecord {
+}
+
+function makeSkillUsageRecord(
+    input: SkillUsageRecordInput & { readonly ctx: SkillExtensionContext },
+): SkillUsageRecord {
     return {
         schemaVersion: SKILL_USAGE_SCHEMA_VERSION,
         timestamp: new Date().toISOString(),
@@ -631,44 +677,6 @@ function makeSkillUsageRecord(input: {
         ...(input.invocation === undefined ? {} : { invocation: input.invocation }),
         ...(input.mention === undefined ? {} : { mention: input.mention }),
     };
-}
-
-async function recordMentionSkillUsageFromTexts(
-    store: SkillUsageStore,
-    input: {
-        readonly getCommands: () => readonly SlashCommandInfo[];
-        readonly ctx: SkillExtensionContext;
-        readonly seenMentionExpansionKeys: Set<string>;
-        readonly source: SkillUsageMention["source"];
-        readonly texts: readonly string[];
-    },
-): Promise<void> {
-    let commandIndex: SkillCommandIndex | undefined;
-    for (const text of input.texts) {
-        const blocks = extractMentionSkillBlocks(text);
-        if (blocks.length === 0) {
-            continue;
-        }
-
-        const fingerprint = hashSkillUsageSource(text);
-        commandIndex ??= indexSkillCommands(input.getCommands());
-        for (const block of blocks) {
-            for (const target of findMentionSkillTargets(commandIndex, block)) {
-                const key = `${input.ctx.sessionManager.getSessionId()}:${fingerprint}:${target.skillPath}`;
-                if (input.seenMentionExpansionKeys.has(key)) {
-                    continue;
-                }
-
-                input.seenMentionExpansionKeys.add(key);
-                await recordSkillUsage(store, {
-                    ctx: input.ctx,
-                    event: "mention_expansion",
-                    mention: { source: input.source },
-                    target,
-                });
-            }
-        }
-    }
 }
 
 function collectContextSkillBlockTexts(messages: ContextEvent["messages"]): string[] {
@@ -864,28 +872,92 @@ function resolveReadInputPath(path: string, cwd: string): string {
     return resolve(cwd, normalizedPath);
 }
 
-function resolveSkillTargetIndex(
-    commands: readonly SlashCommandInfo[],
-    previous: SkillTargetIndex | undefined,
-): SkillTargetIndex {
-    const cwd = process.cwd();
-    const skillCommands = commands.filter((command) => command.source === "skill");
-    if (
-        previous !== undefined &&
-        previous.cwd === cwd &&
-        haveSameSkillSources(previous.skillCommands, skillCommands)
-    ) {
-        return previous;
+class SkillTargetResolver {
+    private index: SkillTargetIndex | undefined;
+    private readonly referencedSkillFiles: ReferencedSkillFileCache = new Map();
+
+    async findTarget(
+        commands: readonly SlashCommandInfo[],
+        filePath: string,
+    ): Promise<SkillFileTarget | undefined> {
+        const cwd = process.cwd();
+        const skillCommands = commands.filter((command) => command.source === "skill");
+        if (
+            this.index === undefined ||
+            this.index.cwd !== cwd ||
+            !haveSameSkillSources(this.index.skillCommands, skillCommands)
+        ) {
+            const entries = skillCommands
+                .map((command) => ({
+                    command,
+                    skillPath: resolve(command.sourceInfo.path),
+                    skillBaseDir: resolve(
+                        command.sourceInfo.baseDir ?? dirname(command.sourceInfo.path),
+                    ),
+                }))
+                .sort((left, right) => right.skillBaseDir.length - left.skillBaseDir.length);
+            this.index = { cwd, skillCommands, entries };
+        }
+
+        for (const skill of this.index.entries) {
+            if (filePath === skill.skillPath) {
+                return makeSkillFileTarget(
+                    skill.command,
+                    skill.skillPath,
+                    skill.skillBaseDir,
+                    "main",
+                );
+            }
+
+            if (!isPathInDirectory(skill.skillBaseDir, filePath)) {
+                continue;
+            }
+
+            const referencedFiles = await this.loadReferencedSkillFilePaths(
+                skill.skillPath,
+                skill.skillBaseDir,
+            );
+            return makeSkillFileTarget(
+                skill.command,
+                skill.skillPath,
+                skill.skillBaseDir,
+                referencedFiles.has(filePath) ? "referenced" : "skill-directory-file",
+                filePath,
+            );
+        }
+
+        return undefined;
     }
 
-    const entries = skillCommands
-        .map((command) => ({
-            command,
-            skillPath: resolve(command.sourceInfo.path),
-            skillBaseDir: resolve(command.sourceInfo.baseDir ?? dirname(command.sourceInfo.path)),
-        }))
-        .sort((left, right) => right.skillBaseDir.length - left.skillBaseDir.length);
-    return { cwd, skillCommands, entries };
+    clearReferencedFiles(): void {
+        this.referencedSkillFiles.clear();
+    }
+
+    reset(): void {
+        this.index = undefined;
+        this.referencedSkillFiles.clear();
+    }
+
+    private async loadReferencedSkillFilePaths(
+        skillPath: string,
+        skillBaseDir: string,
+    ): Promise<ReadonlySet<string>> {
+        const cached = this.referencedSkillFiles.get(skillPath);
+        if (cached) {
+            return cached;
+        }
+
+        const loaded = (async () => {
+            try {
+                const content = await readFile(skillPath, "utf-8");
+                return extractReferencedSkillFilePaths(content, skillBaseDir);
+            } catch {
+                return new Set<string>();
+            }
+        })();
+        this.referencedSkillFiles.set(skillPath, loaded);
+        return loaded;
+    }
 }
 
 function haveSameSkillSources(
@@ -911,37 +983,6 @@ function haveSameSkillSources(
         }
     }
     return true;
-}
-
-async function findSkillFileTarget(
-    skills: readonly SkillTargetEntry[],
-    filePath: string,
-    referencedSkillFiles: ReferencedSkillFileCache,
-): Promise<SkillFileTarget | undefined> {
-    for (const skill of skills) {
-        if (filePath === skill.skillPath) {
-            return makeSkillFileTarget(skill.command, skill.skillPath, skill.skillBaseDir, "main");
-        }
-
-        if (!isPathInDirectory(skill.skillBaseDir, filePath)) {
-            continue;
-        }
-
-        const referencedFiles = await loadReferencedSkillFilePaths(
-            skill.skillPath,
-            skill.skillBaseDir,
-            referencedSkillFiles,
-        );
-        return makeSkillFileTarget(
-            skill.command,
-            skill.skillPath,
-            skill.skillBaseDir,
-            referencedFiles.has(filePath) ? "referenced" : "skill-directory-file",
-            filePath,
-        );
-    }
-
-    return undefined;
 }
 
 function makeSkillMainFileTarget(command: SlashCommandInfo): SkillFileTarget {
@@ -970,28 +1011,6 @@ function makeSkillFileTarget(
 
 function normalizeSkillCommandName(command: SlashCommandInfo): string {
     return command.name.startsWith("skill:") ? command.name.slice("skill:".length) : command.name;
-}
-
-async function loadReferencedSkillFilePaths(
-    skillPath: string,
-    skillBaseDir: string,
-    cache: ReferencedSkillFileCache,
-): Promise<ReadonlySet<string>> {
-    const cached = cache.get(skillPath);
-    if (cached) {
-        return cached;
-    }
-
-    const loaded = (async () => {
-        try {
-            const content = await readFile(skillPath, "utf-8");
-            return extractReferencedSkillFilePaths(content, skillBaseDir);
-        } catch {
-            return new Set<string>();
-        }
-    })();
-    cache.set(skillPath, loaded);
-    return loaded;
 }
 
 function extractReferencedSkillFilePaths(
@@ -1112,11 +1131,11 @@ function loadOpenAiAllowImplicitInvocation(skillDir: string): Promise<boolean | 
     );
 }
 
-async function loadVersionedFile<TValue>(
-    cache: VersionedFileCache<TValue>,
+async function loadVersionedFile<Value>(
+    cache: VersionedFileCache<Value>,
     filePath: string,
-    parse: (content: string) => TValue,
-): Promise<TValue | undefined> {
+    parse: (content: string) => Value,
+): Promise<Value | undefined> {
     const version = await readFileVersion(filePath);
     if (version === undefined) {
         cache.delete(filePath);
@@ -1210,7 +1229,7 @@ export async function renderSkillContent(
     }
 
     const renderInline = (text: string): Promise<string> =>
-        replaceAsync(text, INLINE_COMMAND_PATTERN, async (_match, prefix, command) => {
+        replaceMatches(text, INLINE_COMMAND_PATTERN, async (_match, prefix, command) => {
             const output = await runDynamicCommand(
                 command.trim(),
                 effectiveShell,
@@ -1230,7 +1249,7 @@ export async function renderSkillContent(
     return rendered + (await renderInline(content.slice(cursor)));
 }
 
-function createPiCommandExecutor(pi: Pick<SkillExtensionAPI, "exec">): DynamicCommandExecutor {
+function createPiCommandExecutor(pi: Pick<SkillExtensionApi, "exec">): DynamicCommandExecutor {
     return async (command, shell, cwd) => {
         const [executable, args] = makeShellCommand(shell, command);
         return pi.exec(executable, args, {
@@ -1283,7 +1302,7 @@ function truncateCommandOutput(output: string): string {
     return `${output.slice(0, MAX_COMMAND_OUTPUT_CHARS).trimEnd()}\n[skill command output truncated: ${omittedChars} characters omitted]`;
 }
 
-async function replaceAsync(
+async function replaceMatches(
     input: string,
     pattern: RegExp,
     replacement: (...args: string[]) => Promise<string>,

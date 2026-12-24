@@ -1,28 +1,19 @@
-import {
-  onRecoverySessionCompact,
-  onRecoverySuccessfulTurn,
-  onRecoveryUserInput,
-  planRecoveryForAssistantError,
-  planRecoveryForSilentContextOverflow,
-  setRecoveryPendingAttention,
-  type GoalRecoveryMachineState,
-  type RecoveryAction,
-} from "./recovery-machine.ts";
+import type { GoalRecoveryMachine, RecoveryAction } from "./recovery-machine.ts";
 import { isProviderLimitError, type AssistantErrorMessage } from "./recovery.ts";
 import type { ThreadGoal } from "./types.ts";
 
-interface RecoveryRuntimeDeps<TContext> {
+interface RecoveryRuntimeDeps<Context> {
   getGoal: () => ThreadGoal | null;
-  getRecoveryState: () => GoalRecoveryMachineState;
+  getRecoveryState: () => GoalRecoveryMachine;
   clearContinuationState: () => void;
-  pauseGoalForRecovery: (ctx: TContext, recoveryReason: string) => void;
-  refreshUi: (ctx: TContext) => void;
-  maybeContinue: (ctx: TContext) => void;
-  scheduleProviderLimitAutoResume: (goalId: string, ctx: TContext) => void;
+  pauseGoalForRecovery: (ctx: Context, recoveryReason: string) => void;
+  refreshUi: (ctx: Context) => void;
+  maybeContinue: (ctx: Context) => void;
+  scheduleProviderLimitAutoResume: (goalId: string, ctx: Context) => void;
 }
 
-export function createGoalRecoveryRuntime<TContext>(deps: RecoveryRuntimeDeps<TContext>) {
-  const pauseForRecoveryAttention = (ctx: TContext, reason: string): void => {
+export function createGoalRecoveryRuntime<Context>(deps: RecoveryRuntimeDeps<Context>) {
+  const pauseForRecoveryAttention = (ctx: Context, reason: string): void => {
     const goal = deps.getGoal();
     if (!goal || goal.status !== "active") {
       return;
@@ -31,7 +22,7 @@ export function createGoalRecoveryRuntime<TContext>(deps: RecoveryRuntimeDeps<TC
     deps.pauseGoalForRecovery(ctx, reason);
   };
 
-  const applyRecoveryAction = (action: RecoveryAction, ctx: TContext): void => {
+  const applyRecoveryAction = (action: RecoveryAction, ctx: Context): void => {
     switch (action.type) {
       case "noop":
         return;
@@ -42,7 +33,7 @@ export function createGoalRecoveryRuntime<TContext>(deps: RecoveryRuntimeDeps<TC
         }
 
         deps.clearContinuationState();
-        setRecoveryPendingAttention(deps.getRecoveryState(), action.reason);
+        deps.getRecoveryState().setPendingAttention(action.reason);
         deps.refreshUi(ctx);
 
         return;
@@ -53,14 +44,14 @@ export function createGoalRecoveryRuntime<TContext>(deps: RecoveryRuntimeDeps<TC
     }
   };
 
-  const handlePersistentAssistantError = (message: AssistantErrorMessage, ctx: TContext): void => {
+  const handlePersistentAssistantError = (message: AssistantErrorMessage, ctx: Context): void => {
     const goal = deps.getGoal();
     if (!goal || goal.status !== "active") {
       return;
     }
 
     const wasProviderLimit = isProviderLimitError(message.errorMessage);
-    const action = planRecoveryForAssistantError(deps.getRecoveryState(), message);
+    const action = deps.getRecoveryState().planForAssistantError(message);
     applyRecoveryAction(action, ctx);
 
     const currentGoal = deps.getGoal();
@@ -74,21 +65,21 @@ export function createGoalRecoveryRuntime<TContext>(deps: RecoveryRuntimeDeps<TC
     }
   };
 
-  const handleSilentContextOverflow = (ctx: TContext): void => {
+  const handleSilentContextOverflow = (ctx: Context): void => {
     const goal = deps.getGoal();
     if (!goal || goal.status !== "active") {
       return;
     }
 
-    applyRecoveryAction(planRecoveryForSilentContextOverflow(deps.getRecoveryState()), ctx);
+    applyRecoveryAction(deps.getRecoveryState().planForSilentContextOverflow(), ctx);
   };
 
   const finishSuccessfulAssistantTurn = (
     message: AssistantErrorMessage,
-    ctx: TContext,
+    ctx: Context,
     options?: { continueGoal?: boolean },
   ): void => {
-    if (onRecoverySuccessfulTurn(deps.getRecoveryState(), message)) {
+    if (deps.getRecoveryState().onSuccessfulTurn(message)) {
       deps.refreshUi(ctx);
 
       if (options?.continueGoal !== false) {
@@ -99,10 +90,10 @@ export function createGoalRecoveryRuntime<TContext>(deps: RecoveryRuntimeDeps<TC
 
   return {
     onUserInput: () => {
-      onRecoveryUserInput(deps.getRecoveryState());
+      deps.getRecoveryState().onUserInput();
     },
     onSessionCompact: () => {
-      onRecoverySessionCompact(deps.getRecoveryState());
+      deps.getRecoveryState().onSessionCompact();
     },
     handlePersistentAssistantError,
     handleSilentContextOverflow,

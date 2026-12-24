@@ -12,14 +12,13 @@ import {
 } from "../codex/auth.ts";
 import {
     CodexNativeCompactionIncompatible,
-    isAbortCause as isCodexAbortCause,
+    isAbortCause,
     safeCauseMessage,
 } from "../codex/failures.ts";
 import { codexModelRequestProfile } from "../codex/models.ts";
 import { CODEX_RESPONSES_LITE_HEADER } from "../codex/responses-compat.ts";
 import { resolveCodexRequestModel, type CodexCoreConfig } from "../config/config.ts";
 import { defaultCodexRuntime, type CodexRuntime } from "../runtime.ts";
-import { cancelAutoCompactionState, clearAutoCompactionSessionState } from "./auto-compaction.ts";
 import { NATIVE_COMPACTION_SHIM_SUMMARY, NATIVE_COMPACTION_STRATEGY } from "./messages.ts";
 import { executeRemoteCompactionV2 } from "./remote-client.ts";
 import {
@@ -31,7 +30,6 @@ import {
     buildReasoning,
     buildRemoteCompactionV2Request,
     buildRemoteCompactionV2Window,
-    createTokenEstimateCache,
     resolveCompactionTargetModel,
     shrinkRemoteCompactionRequestForContextWindow,
 } from "./request-budget.ts";
@@ -68,7 +66,7 @@ import type {
 
 const CODEX_CORE_WORLD_STATE_TAG = "codex_core_world_state";
 
-export { maybeTriggerCodexAutoCompaction, scheduleCodexAutoCompaction } from "./auto-compaction.ts";
+export { CodexAutoCompactionScheduler } from "./auto-compaction.ts";
 export {
     NATIVE_COMPACTION_MESSAGE_TYPE,
     NATIVE_COMPACTION_SHIM_SUMMARY,
@@ -245,7 +243,6 @@ export async function handleCodexNativeCompaction(
         const compactedWindow = await buildRemoteCompactionV2Window(
             shrink.promptInput,
             response.compactionOutput,
-            createTokenEstimateCache(),
             {
                 tokenizer: options.tokenizer,
                 signal: event.signal,
@@ -295,7 +292,7 @@ export async function handleCodexNativeCompaction(
         return { compaction };
     } catch (cause: unknown) {
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- SAFETY: event.signal.aborted can become true during the preceding async operation.
-        if (isCodexAbortCause(cause) || event.signal.aborted) {
+        if (isAbortCause(cause) || event.signal.aborted) {
             return { cancel: true };
         }
 
@@ -441,13 +438,11 @@ function nativeCompactionCompatibilityFailure(
     });
 }
 
-export function cancelScheduledCodexAutoCompaction(): void {
-    cancelAutoCompactionState();
+export function clearCodexReplayWindowState(): void {
     clearReplayWindowState();
 }
 
 export function clearCodexCompactionSessionState(sessionId: string): void {
-    clearAutoCompactionSessionState(sessionId);
     clearReplayWindowSessionState(sessionId);
     clearProviderRequestTemplate(sessionId);
 }

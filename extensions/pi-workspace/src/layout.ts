@@ -63,145 +63,166 @@ type ProviderState = {
 
 type Providers = typeof globalThis & { [providerKey]?: ProviderState };
 
-const providersShared: Providers = globalThis;
-const sidebarProviders: ProviderState = providersShared[providerKey] ?? {
-    entries: new Map(),
-    listeners: new Set(),
-};
-providersShared[providerKey] = sidebarProviders;
+class SidebarProviderRegistry {
+    private readonly state: ProviderState;
 
-function changeProviders(apply: () => void, restore: () => void): void {
-    apply();
+    constructor(state: ProviderState) {
+        this.state = state;
+    }
 
-    const notified: (() => void)[] = [];
+    observe(listener: () => void): () => void {
+        this.state.listeners.add(listener);
 
-    try {
-        for (const listener of sidebarProviders.listeners) {
-            notified.push(listener);
-            listener();
-        }
-    } catch (cause) {
-        restore();
+        return () => {
+            this.state.listeners.delete(listener);
+        };
+    }
 
-        const failures: unknown[] = [cause];
-        for (const listener of notified.reverse()) {
-            try {
-                listener();
-            } catch (failure) {
-                failures.push(failure);
+    register(id: string, provider: SidebarProvider): SidebarRegistration {
+        if (id.length === 0) throw new Error("Sidebar identity cannot be empty");
+
+        const entries = this.state.entries.get(id) ?? [];
+        const entry = { provider };
+
+        this.change(
+            () => {
+                entries.push(entry);
+                this.state.entries.set(id, entries);
+            },
+            () => {
+                entries.pop();
+
+                if (entries.length === 0) this.state.entries.delete(id);
+            },
+        );
+
+        let disposed = false;
+
+        return {
+            update: (next) => {
+                if (disposed) return;
+
+                const previous = entry.provider;
+
+                this.change(
+                    () => {
+                        entry.provider = next;
+                    },
+                    () => {
+                        entry.provider = previous;
+                    },
+                );
+            },
+            dispose: () => {
+                if (disposed) return;
+
+                const index = entries.indexOf(entry);
+
+                this.change(
+                    () => {
+                        entries.splice(index, 1);
+
+                        if (entries.length === 0) this.state.entries.delete(id);
+                    },
+                    () => {
+                        entries.splice(index, 0, entry);
+                        this.state.entries.set(id, entries);
+                    },
+                );
+                disposed = true;
+            },
+        };
+    }
+
+    createSidebar(summary: () => WorkspaceSummary): SidebarView {
+        const views: { component: Component; dispose(): void }[] = [];
+        const root = new VStack([new Text("Session", 0, 0), new SummaryPanel(summary)]);
+
+        try {
+            for (const entries of this.state.entries.values()) {
+                const provider = entries.at(-1)?.provider;
+                if (provider === undefined) continue;
+
+                const view = provider.create(summary);
+                views.push(view);
+                root.addChild(new Text(provider.title, 0, 0));
+                root.addChild(view.component);
             }
+        } catch (cause) {
+            for (const view of views.reverse()) view.dispose();
+
+            throw cause;
         }
 
-        if (failures.length > 1)
-            throw new AggregateError(failures, "Sidebar change and restoration failed");
+        let disposed = false;
 
-        throw cause;
+        return {
+            component: new ScrollView(root, {
+                follow: "none",
+                overscroll: "contain",
+                scrollbar: "auto",
+            }),
+            dispose: () => {
+                if (disposed) return;
+
+                disposed = true;
+
+                for (const view of views.reverse()) view.dispose();
+            },
+        };
+    }
+
+    private change(apply: () => void, restore: () => void): void {
+        apply();
+
+        const notified: (() => void)[] = [];
+
+        try {
+            for (const listener of this.state.listeners) {
+                notified.push(listener);
+                listener();
+            }
+        } catch (cause) {
+            restore();
+
+            const failures: unknown[] = [cause];
+            for (const listener of notified.reverse()) {
+                try {
+                    listener();
+                } catch (failure) {
+                    failures.push(failure);
+                }
+            }
+
+            if (failures.length > 1)
+                throw new AggregateError(failures, "Sidebar change and restoration failed");
+
+            throw cause;
+        }
     }
 }
 
-export function observeSidebarProviders(listener: () => void): () => void {
-    sidebarProviders.listeners.add(listener);
+const providersShared: Providers = globalThis;
+const providerState: ProviderState = providersShared[providerKey] ?? {
+    entries: new Map(),
+    listeners: new Set(),
+};
+providersShared[providerKey] = providerState;
+const sidebarProviders = new SidebarProviderRegistry(providerState);
 
-    return () => {
-        sidebarProviders.listeners.delete(listener);
-    };
+export function observeSidebarProviders(listener: () => void): () => void {
+    return sidebarProviders.observe(listener);
 }
 
 export function registerSidebarProvider(
     id: string,
     provider: SidebarProvider,
 ): SidebarRegistration {
-    if (id.length === 0) throw new Error("Sidebar identity cannot be empty");
-
-    const entries = sidebarProviders.entries.get(id) ?? [];
-    const entry = { provider };
-
-    changeProviders(
-        () => {
-            entries.push(entry);
-            sidebarProviders.entries.set(id, entries);
-        },
-        () => {
-            entries.pop();
-
-            if (entries.length === 0) sidebarProviders.entries.delete(id);
-        },
-    );
-
-    let disposed = false;
-
-    return {
-        update: (next) => {
-            if (disposed) return;
-
-            const previous = entry.provider;
-
-            changeProviders(
-                () => {
-                    entry.provider = next;
-                },
-                () => {
-                    entry.provider = previous;
-                },
-            );
-        },
-        dispose: () => {
-            if (disposed) return;
-
-            const index = entries.indexOf(entry);
-
-            changeProviders(
-                () => {
-                    entries.splice(index, 1);
-
-                    if (entries.length === 0) sidebarProviders.entries.delete(id);
-                },
-                () => {
-                    entries.splice(index, 0, entry);
-                    sidebarProviders.entries.set(id, entries);
-                },
-            );
-            disposed = true;
-        },
-    };
+    return sidebarProviders.register(id, provider);
 }
 
 export function createSidebar(summary: () => WorkspaceSummary): SidebarView {
-    const views: { component: Component; dispose(): void }[] = [];
-    const root = new VStack([new Text("Session", 0, 0), new SummaryPanel(summary)]);
-
-    try {
-        for (const entries of sidebarProviders.entries.values()) {
-            const provider = entries.at(-1)?.provider;
-            if (provider === undefined) continue;
-
-            const view = provider.create(summary);
-            views.push(view);
-            root.addChild(new Text(provider.title, 0, 0));
-            root.addChild(view.component);
-        }
-    } catch (cause) {
-        for (const view of views.reverse()) view.dispose();
-
-        throw cause;
-    }
-
-    let disposed = false;
-
-    return {
-        component: new ScrollView(root, {
-            follow: "none",
-            overscroll: "contain",
-            scrollbar: "auto",
-        }),
-        dispose: () => {
-            if (disposed) return;
-
-            disposed = true;
-
-            for (const view of views.reverse()) view.dispose();
-        },
-    };
+    return sidebarProviders.createSidebar(summary);
 }
 
 function sideLayout(source: WorkspaceLayoutSource): WorkspaceLayout {

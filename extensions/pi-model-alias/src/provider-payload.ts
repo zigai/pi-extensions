@@ -5,12 +5,12 @@ import {
     type ModelLike,
 } from "./model-aliasing.ts";
 
-export type ProviderPayloadObject = {
+export type ProviderPayload = {
     readonly model?: unknown;
     readonly messages?: unknown;
 };
 
-export function isProviderPayloadObject(value: unknown): value is ProviderPayloadObject {
+export function isProviderPayload(value: unknown): value is ProviderPayload {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -18,21 +18,21 @@ function isProviderModel(value: unknown): value is string {
     return typeof value === "string";
 }
 
-function payloadModel(payload: ProviderPayloadObject): string | undefined {
+function payloadModel(payload: ProviderPayload): string | undefined {
     const model: unknown = Object.getOwnPropertyDescriptor(payload, "model")?.value;
     if (isProviderModel(model)) return model;
     return undefined;
 }
 
 export function rewritePayloadModel(
-    payload: ProviderPayloadObject,
+    payload: ProviderPayload,
     targetModel: string,
-): ProviderPayloadObject {
+): ProviderPayload {
     return { ...payload, model: targetModel };
 }
 
 export function aliasForProviderRequest(
-    payload: ProviderPayloadObject,
+    payload: ProviderPayload,
     model: ModelLike | undefined,
     settings: ModelAliasSettings,
 ): AliasConfig | undefined {

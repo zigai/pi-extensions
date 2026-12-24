@@ -6,10 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createGoalPersistence } from "../src/goal-persistence.ts";
 import { isGoalCustomEntry } from "../src/state.ts";
 import { createGoalStateController } from "../src/goal-state-controller.ts";
-import {
-  createGoalRecoveryMachine,
-  recoveryPhaseNeedsUserStartTurn,
-} from "../src/recovery-machine.ts";
+import { GoalRecoveryMachine, recoveryPhaseNeedsUserStartTurn } from "../src/recovery-machine.ts";
 import type { StatusContext } from "../src/goal-runtime-status.ts";
 import type { GoalCustomEntry, ThreadGoal } from "../src/types.ts";
 
@@ -25,7 +22,7 @@ const activeGoal: ThreadGoal = {
 };
 
 function createStateControllerTestHarness(goal: ThreadGoal | null = activeGoal) {
-  const recoveryState = createGoalRecoveryMachine();
+  const recoveryState = new GoalRecoveryMachine();
   const entries: GoalCustomEntry[] = [];
   const pi = {
     appendEntry(_type, data) {

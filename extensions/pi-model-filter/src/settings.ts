@@ -1,3 +1,4 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
     getPiGlobalSettingsPath,
     getPiProjectSettingsPath,
@@ -13,7 +14,6 @@ import { normalizeRules, type FilterRuleConfig, type ModelFilterSettings } from 
 import {
     EXTENSION_ID,
     type LoadedModelFilterSettings,
-    type ModelFilterSettingsLoadState,
     extensionSettingsInput,
     filterRuleSchema,
 } from "./settings-input.ts";
@@ -65,68 +65,96 @@ function settingsMtime(path: string): number {
     }
 }
 
-export function loadModelFilterSettings(
-    state: ModelFilterSettingsLoadState,
-): LoadedModelFilterSettings {
-    const cwd = state.configCwd ?? process.cwd();
-    const globalConfigPath = getGlobalConfigPath();
-    const projectConfigPath = getProjectConfigPath(cwd);
-    const globalMtime = settingsMtime(globalConfigPath);
-    let projectMtime = -1;
-    if (state.projectTrusted === true) projectMtime = settingsMtime(projectConfigPath);
+export class ModelFilterSettingsStore {
+    private configCache: LoadedModelFilterSettings | undefined;
+    private configCacheSignature: string | undefined;
+    private configCwd: string | undefined;
+    private projectTrusted: boolean | undefined;
+    private reportedDiagnosticKey: string | undefined;
 
-    let configPath = globalConfigPath;
-    let configMtime = globalMtime;
-    let projectSignature = "untrusted";
-    if (projectMtime !== -1) {
-        configPath = projectConfigPath;
-        configMtime = projectMtime;
-        projectSignature = String(projectMtime);
+    setContext(ctx: ExtensionContext): void {
+        const projectTrusted = ctx.isProjectTrusted();
+        if (this.configCwd !== ctx.cwd || this.projectTrusted !== projectTrusted) {
+            this.configCache = undefined;
+        }
+        this.configCwd = ctx.cwd;
+        this.projectTrusted = projectTrusted;
     }
 
-    const cacheSignature = `${globalMtime}:${projectSignature}`;
-    if (state.configCache !== undefined && state.configCacheSignature === cacheSignature) {
-        return state.configCache;
-    }
-
-    const loadedLayers = loadPiExtensionSettings(
-        modelFilterSettingsDefinition,
-        { cwd, isProjectTrusted: () => state.projectTrusted === true },
-        {
-            bundledSchema: {
-                kind: "url",
-                url: new URL("../config.schema.json", import.meta.url),
-            },
-        },
-    );
-    const mtimeMs = configMtime;
-
-    try {
-        const diagnostics = loadedLayers.diagnostics.map((diagnostic) => diagnostic.message);
-        const loaded: LoadedModelFilterSettings = {
-            path: configPath,
-            mtimeMs,
-            settings: decodeModelFilterSettings(loadedLayers.settings),
-        };
-        if (diagnostics.length > 0) {
-            loaded.diagnostic = `Failed to load ${configPath}: ${diagnostics.join("; ")}`;
+    reportDiagnostic(ctx: ExtensionContext, loaded: LoadedModelFilterSettings): void {
+        if (loaded.diagnostic === undefined) {
+            this.reportedDiagnosticKey = undefined;
+            return;
         }
 
-        state.configCache = loaded;
-        state.configCacheSignature = cacheSignature;
-        return loaded;
-    } catch (cause: unknown) {
-        let message = String(cause);
-        if (cause instanceof Error) message = cause.message;
+        const diagnosticKey = `${loaded.path}:${loaded.mtimeMs}:${loaded.diagnostic}`;
+        if (this.reportedDiagnosticKey === diagnosticKey) return;
 
-        const loaded: LoadedModelFilterSettings = {
-            path: configPath,
-            mtimeMs,
-            settings: { includeRules: [], excludeRules: [] },
-            diagnostic: `Failed to load ${configPath}: ${message}`,
-        };
-        state.configCache = loaded;
-        state.configCacheSignature = cacheSignature;
-        return loaded;
+        this.reportedDiagnosticKey = diagnosticKey;
+        ctx.ui.notify(loaded.diagnostic, "error");
+    }
+
+    load(): LoadedModelFilterSettings {
+        const cwd = this.configCwd ?? process.cwd();
+        const globalConfigPath = getGlobalConfigPath();
+        const projectConfigPath = getProjectConfigPath(cwd);
+        const globalMtime = settingsMtime(globalConfigPath);
+        let projectMtime = -1;
+        if (this.projectTrusted === true) projectMtime = settingsMtime(projectConfigPath);
+
+        let configPath = globalConfigPath;
+        let configMtime = globalMtime;
+        let projectSignature = "untrusted";
+        if (projectMtime !== -1) {
+            configPath = projectConfigPath;
+            configMtime = projectMtime;
+            projectSignature = String(projectMtime);
+        }
+
+        const cacheSignature = `${globalMtime}:${projectSignature}`;
+        if (this.configCache !== undefined && this.configCacheSignature === cacheSignature) {
+            return this.configCache;
+        }
+
+        const loadedLayers = loadPiExtensionSettings(
+            modelFilterSettingsDefinition,
+            { cwd, isProjectTrusted: () => this.projectTrusted === true },
+            {
+                bundledSchema: {
+                    kind: "url",
+                    url: new URL("../config.schema.json", import.meta.url),
+                },
+            },
+        );
+        const mtimeMs = configMtime;
+
+        try {
+            const diagnostics = loadedLayers.diagnostics.map((diagnostic) => diagnostic.message);
+            const loaded: LoadedModelFilterSettings = {
+                path: configPath,
+                mtimeMs,
+                settings: decodeModelFilterSettings(loadedLayers.settings),
+            };
+            if (diagnostics.length > 0) {
+                loaded.diagnostic = `Failed to load ${configPath}: ${diagnostics.join("; ")}`;
+            }
+
+            this.configCache = loaded;
+            this.configCacheSignature = cacheSignature;
+            return loaded;
+        } catch (cause: unknown) {
+            let message = String(cause);
+            if (cause instanceof Error) message = cause.message;
+
+            const loaded: LoadedModelFilterSettings = {
+                path: configPath,
+                mtimeMs,
+                settings: { includeRules: [], excludeRules: [] },
+                diagnostic: `Failed to load ${configPath}: ${message}`,
+            };
+            this.configCache = loaded;
+            this.configCacheSignature = cacheSignature;
+            return loaded;
+        }
     }
 }

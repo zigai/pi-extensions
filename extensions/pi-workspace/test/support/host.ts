@@ -59,9 +59,9 @@ const mountsSchema = Type.Object({
     editorContainer: containerSchema,
 });
 
-type UIFactory = (this: InteractiveMode) => ExtensionUIContext;
+type UiFactory = (this: InteractiveMode) => ExtensionUIContext;
 
-function isUIFactory(value: unknown): value is UIFactory {
+function isUiFactory(value: unknown): value is UiFactory {
     return typeof value === "function";
 }
 
@@ -130,13 +130,13 @@ export async function createHost() {
     const interactive = new InteractiveMode(runtime, { terminal });
     const mounts = Compile(mountsSchema).Parse(interactive);
 
-    const createUI: unknown = Object.getOwnPropertyDescriptor(
+    const createUi: unknown = Object.getOwnPropertyDescriptor(
         InteractiveMode.prototype,
         "createExtensionUIContext",
     )?.value;
-    if (!isUIFactory(createUI)) throw new Error("Host UI factory is missing");
+    if (!isUiFactory(createUi)) throw new Error("Host UI factory is missing");
 
-    const ui = createUI.call(interactive);
+    const ui = createUi.call(interactive);
 
     const layout = new VStack([
         { component: new ScrollView(mounts.documentContainer), grow: 1, minSize: 0 },
