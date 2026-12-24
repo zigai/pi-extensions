@@ -90,7 +90,7 @@ const result = await updatePiExtensionSettings(settingsDefinition, ctx, {
   update: (current) => ({ ...current, enabled: false }),
 });
 
-if (result.status !== "updated" && result.status !== "unchanged") {
+if ("message" in result) {
   ctx.ui.notify(result.message, "error");
 }
 ```

@@ -46,7 +46,7 @@ export function defineTypedCommand<
 
             const parsed = toTypedParseResult(grammar, invocation.parsed);
 
-            // SAFETY: normalizeRegisteredCommand compiled every named TSubcommands branch from its
+            // SAFETY: normalizeRegisteredCommand compiled every named Subcommands branch from its
             // exact merged shared/local definitions; the route supplies that same canonical name.
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: validated canonical branch grammar proves the result; TypeScript cannot correlate dynamic keys with the mapped return type.
             return {

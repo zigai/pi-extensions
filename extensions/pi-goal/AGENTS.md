@@ -50,14 +50,14 @@ The inherited Crabbox and model-backed commands documented in `docs/platform-ver
 
 ## Layout
 
-| Area                | Modules                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------- |
-| Wiring              | `src/index.ts`, `goal-runtime-controller.ts`                                                   |
-| User / model API    | `commands.ts`, `tools.ts`, `prompts.ts`, `format.ts`, `clipboard.ts`, `prompts/create-goal.md` |
-| Runtime events      | `goal-runtime-event-handlers.ts`, `goal-runtime-*-handlers.ts`                                 |
-| Transitions         | `goal-transition.ts`, `goal-transition-effects.ts`, `goal-state-controller.ts`                 |
-| Stale continuations | `stale-queued-work-*.ts`                                                                       |
-| Recovery            | `recovery*.ts`                                                                                 |
-| Domain              | `state.ts`, `types.ts`, `goal-persistence.ts`                                                  |
+| Area                | Modules                                                                        |
+| ------------------- | ------------------------------------------------------------------------------ |
+| Wiring              | `src/index.ts`, `goal-runtime-controller.ts`                                   |
+| User / model API    | `commands.ts`, `tools.ts`, `prompts.ts`, `format.ts`, `prompts/create-goal.md` |
+| Runtime events      | `goal-runtime-event-handlers.ts`, `goal-runtime-*-handlers.ts`                 |
+| Transitions         | `goal-transition.ts`, `goal-transition-effects.ts`, `goal-state-controller.ts` |
+| Stale continuations | `stale-queued-work-*.ts`                                                       |
+| Recovery            | `recovery*.ts`                                                                 |
+| Domain              | `state.ts`, `types.ts`, `goal-persistence.ts`                                  |
 
-Current structural audit and remediation record: `docs/CODEBASE_AUDIT.md`.
+Historical structural audit and remediation record: `docs/CODEBASE_AUDIT.md`.

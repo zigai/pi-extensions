@@ -75,7 +75,7 @@ Serialization quotes values when needed so the parser can read them back.
 
 ## Command-level refinement
 
-Use `refine()` for cross-field validation after individual fields parse successfully. Its `args` parameter is a `ParsedArgumentDraft<TDefinitions>`, so every field is optional even if the handler later receives required/defaulted fields as present.
+Use `refine()` for cross-field validation after individual fields parse successfully. Its `args` parameter is a `ParsedArgumentDraft` of the command's arguments, so every field is optional even if the handler later receives required/defaulted fields as present.
 
 ```ts
 const range = defineTypedCommand({
@@ -200,4 +200,4 @@ Line breaks and terminal control characters in resolved text are converted to sp
 
 Set `formPresets: true` to enable project-scoped recent values and named presets in the Tab-opened form workflow. After editing, users can apply values directly or save and apply a named preset. Sensitive fields are never persisted. Trusted projects store presets under Pi's project configuration directory; other contexts use the global agent directory. Malformed preset files are reported and never overwritten.
 
-`parse()` error results also expose `partial` as `ParsedArgumentDraft<TDefinitions>`. `serialize(values)` accepts `SerializableArgumentValues<TDefinitions>`, a readonly object containing only the fields to emit.
+`parse()` error results also expose `partial` as a `ParsedArgumentDraft` of the command's arguments. `serialize(values)` accepts a matching `SerializableArgumentValues`, a readonly object containing only the fields to emit.

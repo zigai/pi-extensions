@@ -130,6 +130,7 @@ undecorated source remains visible.
 
 ## Highlighting
 
-Code within the 40 KiB source budget is tokenized off the TUI thread without a logical-line cutoff.
-Plain source remains visible while full grammar-aware colors are pending. Superseded work is cancelled;
-the existing cache budgets remain. Tokenizer CPU time is not bounded by an elapsed-time limit.
+Code is tokenized off the TUI thread without a logical-line or per-source size cutoff; the
+worker's 512 KiB byte budget bounds concurrent jobs, and an oversized source runs alone. Plain
+source remains visible while full grammar-aware colors are pending. Superseded work is cancelled;
+the existing cache budgets remain. A worker job times out after 60 seconds.

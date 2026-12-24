@@ -88,7 +88,7 @@ Rules enforced by the compiler include:
 - positions must be non-negative integers;
 - positions must be unique;
 - required positionals cannot follow optional/defaulted positionals;
-- only string and multi-enum arguments can use `rest: true`.
+- only string, multi-enum, and string-list arguments can use `rest: true`.
 
 ## Duplicate occurrence policies
 
