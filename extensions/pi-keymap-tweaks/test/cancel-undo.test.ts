@@ -177,7 +177,7 @@ describe("cancel-undo persistence", () => {
         tempDirs.push(dir);
 
         const sessionFile = join(dir, "session.jsonl");
-        const prev: FakeEntry = {
+        const previous: FakeEntry = {
             id: "a1",
             parentId: null,
             timestamp: "2026-01-01T00:01:00.000Z",
@@ -191,7 +191,7 @@ describe("cancel-undo persistence", () => {
             type: "message",
             message: { role: "user", content: "hello undo me", timestamp: 2 },
         };
-        const harness = createCancelUndoHarness([prev, user], sessionFile);
+        const harness = createCancelUndoHarness([previous, user], sessionFile);
         const beforeDisk = readFileSync(sessionFile, "utf8");
 
         try {
@@ -249,7 +249,7 @@ describe("cancel-undo persistence", () => {
         tempDirs.push(dir);
 
         const sessionFile = join(dir, "session.jsonl");
-        const prev: FakeEntry = {
+        const previous: FakeEntry = {
             id: "a1",
             parentId: null,
             timestamp: "2026-01-01T00:01:00.000Z",
@@ -263,7 +263,7 @@ describe("cancel-undo persistence", () => {
             type: "message",
             message: { role: "user", content: "hello undo me", timestamp: 2 },
         };
-        const harness = createCancelUndoHarness([prev, user], sessionFile);
+        const harness = createCancelUndoHarness([previous, user], sessionFile);
 
         try {
             await harness.triggerCancel();

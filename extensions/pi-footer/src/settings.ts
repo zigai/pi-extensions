@@ -387,12 +387,12 @@ export function resolveFooterConfig(
             const parsed = buildParsedFooterSettings(settings, source.label);
             mergedSettings = mergeFooterSettings(mergedSettings, parsed.settings);
             errors.push(...parsed.errors);
-        } catch (error: unknown) {
+        } catch (cause: unknown) {
             let message: string;
-            if (error instanceof Error) {
-                message = error.message;
+            if (cause instanceof Error) {
+                message = cause.message;
             } else {
-                message = String(error);
+                message = String(cause);
             }
 
             errors.push(message);

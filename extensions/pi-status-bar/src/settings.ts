@@ -351,9 +351,9 @@ function parseStatusBarSettings(
     let parsedConfig: ParsedStatusBarResolvedConfig;
     try {
         parsedConfig = parseStatusBarConfigFile(settings, label);
-    } catch (error: unknown) {
-        let message = String(error);
-        if (error instanceof Error) message = error.message;
+    } catch (cause: unknown) {
+        let message = String(cause);
+        if (cause instanceof Error) message = cause.message;
 
         return { settings: {}, errors: [message] };
     }

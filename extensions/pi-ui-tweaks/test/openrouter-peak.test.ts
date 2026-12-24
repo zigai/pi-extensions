@@ -287,7 +287,7 @@ describe("OpenRouter picker integration", () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-01-05T15:00:00Z"));
         let count = 0;
-        let active: AbortSignal | undefined;
+        let activeSignal: AbortSignal | undefined;
         const handle = installModelSelectorPeakPatch(
             {
                 offPeakRules: [
@@ -304,7 +304,7 @@ describe("OpenRouter picker integration", () => {
             Selector.prototype,
             async (_url, signal) => {
                 count += 1;
-                active = signal;
+                activeSignal = signal;
 
                 if (count === 1) return payload;
                 return new Promise(() => {});
@@ -318,7 +318,7 @@ describe("OpenRouter picker integration", () => {
         expect(count).toBe(2);
         expect(rendered(selector)).toBe("  DeepSeek [OpenRouter]");
         selector.dispose();
-        expect(active?.aborted).toBe(true);
+        expect(activeSignal?.aborted).toBe(true);
         handle.dispose();
     });
 });

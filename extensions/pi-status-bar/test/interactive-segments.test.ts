@@ -17,9 +17,7 @@ import { registerStatusBarSegmentShortcuts } from "../src/index.ts";
 import { installLoaderPatch, setStatusBarActiveSegmentInteraction } from "../src/loader-patch.ts";
 import { resetStatusBarStateForTests } from "../src/status-bar-api.ts";
 import {
-    getWorkedForSegmentAnchor,
-    resetWorkedForWidgetCache,
-    setWorkedForWidget,
+    WorkedForWidgetController,
     type WorkedForWidgetContext,
 } from "../src/worked-for-widget.ts";
 
@@ -78,7 +76,6 @@ function makeMouseEvent(overrides: Partial<TuiMouseEvent> = {}): TuiMouseEvent {
 afterEach(() => {
     setStatusBarActiveSegmentInteraction(false, undefined);
     resetStatusBarStateForTests();
-    resetWorkedForWidgetCache();
 });
 
 test("idle status bar widget highlights interactive segments on hover and dispatches clicks", () => {
@@ -122,9 +119,10 @@ test("idle status bar widget highlights interactive segments on hover and dispat
         },
     };
     const clicks: Array<{ id: string; anchor: PopoverAnchor }> = [];
+    const widgetController = new WorkedForWidgetController();
 
     try {
-        setWorkedForWidget(ctx, "4s", undefined, {
+        widgetController.set(ctx, "4s", undefined, {
             interactiveMouse: true,
             onSegmentClick(id, anchor) {
                 clicks.push({ id, anchor });
@@ -158,7 +156,7 @@ test("idle status bar widget highlights interactive segments on hover and dispat
         assert.equal(hoveredLine.includes("\u001b[48;2;"), true);
 
         // Anchor lookup returns exact rendered column for keyboard shortcuts
-        const anchor = getWorkedForSegmentAnchor(ctx, "demo.jobs");
+        const anchor = widgetController.getSegmentAnchor(ctx, "demo.jobs");
         assert.ok(anchor);
         assert.equal(anchor.col, jobsCol);
         assert.equal(anchor.width, "2 shells running".length);

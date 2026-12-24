@@ -134,22 +134,10 @@ const hostSchema = Type.Object({
 
 type HeadingHost = Static<typeof hostSchema>;
 
-const foldable = new WeakMap<object, Set<number>>();
-
 type InheritedHeadingRender = {
     readonly width: number;
     readonly depths: number[];
     readonly children: Set<Markdown>;
-};
-
-type HeadingGroup = {
-    children: Markdown[];
-    depths?: number[];
-    width?: number;
-    hiddenDepth?: number;
-    history: HeadingHistory;
-    folds: Map<number, Set<number>>;
-    inherited?: InheritedHeadingRender;
 };
 
 type HeadingSignature = { depth: number; text: string };
@@ -158,125 +146,6 @@ export type HeadingHistory = { signatures?: HeadingSignature[][] };
 
 export function clearHeadingFolds(folds: Map<number, Set<number>>): void {
     for (const collapsed of folds.values()) collapsed.clear();
-}
-
-const groups = new WeakMap<object, HeadingGroup>();
-
-/** A predecessor is passed only for append-only content updates of the same message. */
-export function createHeadingGroup(
-    folds: Map<number, Set<number>>,
-    history: HeadingHistory,
-    predecessor?: HeadingGroup,
-): HeadingGroup {
-    const group: HeadingGroup = { children: [], folds, history };
-    if (predecessor?.width !== undefined && predecessor.depths !== undefined) {
-        group.inherited = {
-            width: predecessor.width,
-            depths: predecessor.depths,
-            children: new Set(predecessor.children),
-        };
-    }
-
-    return group;
-}
-
-export function resetHeadingFolds(group: HeadingGroup): void {
-    group.hiddenDepth = undefined;
-}
-
-export function prepareHeadingGroup(group: HeadingGroup, width: number): void {
-    const previousWidth = group.width;
-    if (previousWidth === width) return;
-
-    group.width = width;
-
-    const inherited = group.inherited;
-    group.inherited = undefined;
-
-    let carried = new Set<Markdown>();
-    if (previousWidth === undefined && inherited?.width === width) carried = inherited.children;
-
-    try {
-        const renderedDepths = group.depths;
-        const hadFolds = [...group.folds.values()].some((collapsed) => collapsed.size > 0);
-        const depths = new Set<number>();
-        const signatures: HeadingSignature[][] = [];
-        const unsupported = new Set<Markdown>();
-        for (const markdown of group.children) {
-            // A new group can reuse SDK Markdown blocks from the preceding streamed content.
-            // Their cached heading ranks/ordinals belong to that old group. Clear them before
-            // discovery so its render can be reused instead of discovering stale markers.
-            if (previousWidth === undefined && !carried.has(markdown)) markdown.invalidate();
-            markdown.render(width);
-
-            const cache: unknown = Object.getOwnPropertyDescriptor(markdown, "cachedTokens")?.value;
-            if (!(cache instanceof WeakRef)) {
-                clearHeadingFolds(group.folds);
-                unsupported.add(markdown);
-                signatures.push([]);
-                continue;
-            }
-
-            const value: unknown = cache.deref();
-            if (!isTokenCache(value)) {
-                clearHeadingFolds(group.folds);
-                unsupported.add(markdown);
-                signatures.push([]);
-                continue;
-            }
-
-            const headings: HeadingSignature[] = [];
-            for (const token of value.tokens) {
-                if (!isHeadingToken(token)) continue;
-                depths.add(token.depth);
-                headings.push({ depth: token.depth, text: token.text });
-            }
-
-            signatures.push(headings);
-        }
-
-        const previous = group.history.signatures;
-        if (previous !== undefined && !headingsPreserved(previous, signatures)) {
-            clearHeadingFolds(group.folds);
-        }
-
-        group.history.signatures = signatures;
-
-        const nextDepths = [...depths].sort((a, b) => a - b);
-        group.depths = nextDepths;
-
-        const foldsCleared =
-            hadFolds && ![...group.folds.values()].some((collapsed) => collapsed.size > 0);
-        for (const [block, markdown] of group.children.entries()) {
-            const headings = signatures[block] ?? [];
-            let previousDepths = renderedDepths;
-            if (previousDepths === undefined && inherited !== undefined && carried.has(markdown)) {
-                previousDepths = inherited.depths;
-            }
-            previousDepths ??= [...new Set(headings.map((heading) => heading.depth))].sort(
-                (a, b) => a - b,
-            );
-
-            // The discovery render already produced the final lines when heading ranks and
-            // fold indicators are unchanged. Invalidate only if those inputs actually changed;
-            // keep normal theme/syntax/setText invalidation owned by the SDK and its callers.
-            if (
-                unsupported.has(markdown) ||
-                foldsCleared ||
-                headings.some(
-                    (heading) =>
-                        previousDepths.indexOf(heading.depth) !== nextDepths.indexOf(heading.depth),
-                )
-            )
-                markdown.invalidate();
-        }
-
-        group.width = width;
-    } catch (cause: unknown) {
-        group.width = previousWidth;
-        group.inherited = inherited;
-        throw cause;
-    }
 }
 
 function headingsPreserved(previous: HeadingSignature[][], current: HeadingSignature[][]): boolean {
@@ -293,6 +162,262 @@ function headingsPreserved(previous: HeadingSignature[][], current: HeadingSigna
             );
         }),
     );
+}
+
+const foldable = new WeakMap<object, Set<number>>();
+const groups = new WeakMap<object, HeadingGroup>();
+const markerPattern = /\u001b\]9999;pi-fold:(\d+):(\d+)\u0007/g;
+const endMarker = "\u001b]9999;pi-fold-end\u0007";
+
+type FoldFrame = {
+    readonly lines: readonly string[];
+    readonly inputHiddenDepth: number | undefined;
+    readonly collapsedKey: string;
+    readonly rows: Map<number, number>;
+    readonly output: string[];
+    readonly outputHiddenDepth: number | undefined;
+};
+
+export class HeadingGroup {
+    private readonly children: Markdown[] = [];
+    private depthsValue: number[] | undefined;
+    private width: number | undefined;
+    private hiddenDepth: number | undefined;
+    private readonly history: HeadingHistory;
+    private readonly folds: Map<number, Set<number>>;
+    private inherited: InheritedHeadingRender | undefined;
+
+    /** A predecessor is passed only for append-only content updates of the same message. */
+    constructor(
+        folds: Map<number, Set<number>>,
+        history: HeadingHistory,
+        predecessor?: HeadingGroup,
+    ) {
+        this.folds = folds;
+        this.history = history;
+        if (predecessor?.width !== undefined && predecessor.depthsValue !== undefined) {
+            this.inherited = {
+                width: predecessor.width,
+                depths: predecessor.depthsValue,
+                children: new Set(predecessor.children),
+            };
+        }
+    }
+
+    get depths(): number[] | undefined {
+        return this.depthsValue;
+    }
+
+    resetFolds(): void {
+        this.hiddenDepth = undefined;
+    }
+
+    prepare(width: number): void {
+        const previousWidth = this.width;
+        if (previousWidth === width) return;
+
+        this.width = width;
+
+        const inherited = this.inherited;
+        this.inherited = undefined;
+
+        let carried = new Set<Markdown>();
+        if (previousWidth === undefined && inherited?.width === width) carried = inherited.children;
+
+        try {
+            const renderedDepths = this.depthsValue;
+            const hadFolds = [...this.folds.values()].some((collapsed) => collapsed.size > 0);
+            const depths = new Set<number>();
+            const signatures: HeadingSignature[][] = [];
+            const unsupported = new Set<Markdown>();
+            for (const markdown of this.children) {
+                // A new group can reuse SDK Markdown blocks from the preceding streamed content.
+                // Their cached heading ranks/ordinals belong to that old group. Clear them before
+                // discovery so its render can be reused instead of discovering stale markers.
+                if (previousWidth === undefined && !carried.has(markdown)) markdown.invalidate();
+                markdown.render(width);
+
+                const cache: unknown = Object.getOwnPropertyDescriptor(
+                    markdown,
+                    "cachedTokens",
+                )?.value;
+                if (!(cache instanceof WeakRef)) {
+                    clearHeadingFolds(this.folds);
+                    unsupported.add(markdown);
+                    signatures.push([]);
+                    continue;
+                }
+
+                const value: unknown = cache.deref();
+                if (!isTokenCache(value)) {
+                    clearHeadingFolds(this.folds);
+                    unsupported.add(markdown);
+                    signatures.push([]);
+                    continue;
+                }
+
+                const headings: HeadingSignature[] = [];
+                for (const token of value.tokens) {
+                    if (!isHeadingToken(token)) continue;
+                    depths.add(token.depth);
+                    headings.push({ depth: token.depth, text: token.text });
+                }
+
+                signatures.push(headings);
+            }
+
+            const previous = this.history.signatures;
+            if (previous !== undefined && !headingsPreserved(previous, signatures)) {
+                clearHeadingFolds(this.folds);
+            }
+
+            this.history.signatures = signatures;
+
+            const nextDepths = [...depths].sort((a, b) => a - b);
+            this.depthsValue = nextDepths;
+
+            const foldsCleared =
+                hadFolds && ![...this.folds.values()].some((collapsed) => collapsed.size > 0);
+            for (const [block, markdown] of this.children.entries()) {
+                const headings = signatures[block] ?? [];
+                let previousDepths = renderedDepths;
+                if (
+                    previousDepths === undefined &&
+                    inherited !== undefined &&
+                    carried.has(markdown)
+                ) {
+                    previousDepths = inherited.depths;
+                }
+                previousDepths ??= [...new Set(headings.map((heading) => heading.depth))].sort(
+                    (a, b) => a - b,
+                );
+
+                // The discovery render already produced the final lines when heading ranks and
+                // fold indicators are unchanged. Invalidate only if those inputs actually changed;
+                // keep normal theme/syntax/setText invalidation owned by the SDK and its callers.
+                if (
+                    unsupported.has(markdown) ||
+                    foldsCleared ||
+                    headings.some(
+                        (heading) =>
+                            previousDepths.indexOf(heading.depth) !==
+                            nextDepths.indexOf(heading.depth),
+                    )
+                )
+                    markdown.invalidate();
+            }
+
+            this.width = width;
+        } catch (cause: unknown) {
+            this.width = previousWidth;
+            this.inherited = inherited;
+            throw cause;
+        }
+    }
+
+    /** Mouse rows are derived from Pi's own wrapped render, not guessed from source text. */
+    foldable(markdown: Markdown, collapsed: Set<number>): Component {
+        // Cached fold indicators belong to the collapsed set this block was rendered with.
+        if (foldable.get(markdown) !== collapsed) this.inherited?.children.delete(markdown);
+
+        foldable.set(markdown, collapsed);
+        groups.set(markdown, this);
+        this.children.push(markdown);
+
+        let rows = new Map<number, number>();
+        let frame: FoldFrame | undefined;
+
+        return {
+            render: (width: number): string[] => {
+                const lines = markdown.render(width);
+                const inputHiddenDepth = this.hiddenDepth;
+                const collapsedKey = [...collapsed].join(",");
+                if (
+                    frame?.lines === lines &&
+                    frame.inputHiddenDepth === inputHiddenDepth &&
+                    frame.collapsedKey === collapsedKey
+                ) {
+                    rows = frame.rows;
+                    this.hiddenDepth = frame.outputHiddenDepth;
+                    return frame.output;
+                }
+
+                const output: string[] = [];
+
+                rows = new Map();
+
+                let hiddenDepth = inputHiddenDepth;
+                let pendingDepth: number | undefined;
+                let headingOrdinal: number | undefined;
+
+                for (const line of lines) {
+                    let depth: number | undefined;
+                    let ordinal: number | undefined;
+                    const endsHeading = line.includes(endMarker);
+                    const clean = line
+                        .replaceAll(endMarker, "")
+                        .replace(markerPattern, (_marker, d: string, n: string) => {
+                            depth = Number(d);
+                            ordinal = Number(n);
+                            return "";
+                        });
+                    if (depth !== undefined && ordinal !== undefined) {
+                        if (hiddenDepth !== undefined && depth <= hiddenDepth)
+                            hiddenDepth = undefined;
+
+                        if (hiddenDepth !== undefined) continue;
+                        headingOrdinal = ordinal;
+                        rows.set(output.length, ordinal);
+                        output.push(clean);
+
+                        if (collapsed.has(ordinal)) pendingDepth = depth;
+                    } else if (hiddenDepth === undefined) {
+                        if (headingOrdinal !== undefined) rows.set(output.length, headingOrdinal);
+                        output.push(clean);
+                    }
+
+                    if (endsHeading) {
+                        headingOrdinal = undefined;
+
+                        if (pendingDepth !== undefined) {
+                            hiddenDepth = pendingDepth;
+                            pendingDepth = undefined;
+                        }
+                    }
+                }
+
+                this.hiddenDepth = hiddenDepth;
+                frame = {
+                    lines,
+                    inputHiddenDepth,
+                    collapsedKey,
+                    rows,
+                    output,
+                    outputHiddenDepth: hiddenDepth,
+                };
+
+                return output;
+            },
+            invalidate(): void {
+                markdown.invalidate();
+            },
+            handleMouse(event: TuiMouseEvent) {
+                if (event.button !== "left" || event.shift) return undefined;
+                if (event.type !== "press" && event.type !== "click") return undefined;
+
+                const ordinal = rows.get(event.y);
+                if (ordinal === undefined) return undefined;
+                if (event.type === "press") return { handled: true, render: false };
+
+                if (collapsed.has(ordinal)) collapsed.delete(ordinal);
+                else collapsed.add(ordinal);
+
+                markdown.invalidate();
+
+                return { handled: true };
+            },
+        };
+    }
 }
 
 type HeadingIndex = {
@@ -320,9 +445,6 @@ function indexHeadings(tokens: unknown[]): HeadingIndex {
 
     return { ordinals, depths: [...depths].sort((a, b) => a - b) };
 }
-
-const markerPattern = /\u001b\]9999;pi-fold:(\d+):(\d+)\u0007/g;
-const endMarker = "\u001b]9999;pi-fold-end\u0007";
 
 /** Pi's parser retains source heading depths in its token cache. Never alter those tokens. */
 export function installHeadingRendering(): { dispose(): void } | undefined {
@@ -458,119 +580,4 @@ export function installHeadingRendering(): { dispose(): void } | undefined {
         renderPatch.dispose();
         throw cause;
     }
-}
-
-type FoldFrame = {
-    readonly lines: readonly string[];
-    readonly inputHiddenDepth: number | undefined;
-    readonly collapsedKey: string;
-    readonly rows: Map<number, number>;
-    readonly output: string[];
-    readonly outputHiddenDepth: number | undefined;
-};
-
-/** Mouse rows are derived from Pi's own wrapped render, not guessed from source text. */
-export function foldableMarkdown(
-    markdown: Markdown,
-    collapsed: Set<number>,
-    group: HeadingGroup,
-): Component {
-    // Cached fold indicators belong to the collapsed set this block was rendered with.
-    if (foldable.get(markdown) !== collapsed) group.inherited?.children.delete(markdown);
-
-    foldable.set(markdown, collapsed);
-    groups.set(markdown, group);
-    group.children.push(markdown);
-
-    let rows = new Map<number, number>();
-    let frame: FoldFrame | undefined;
-
-    return {
-        render(width: number): string[] {
-            const lines = markdown.render(width);
-            const inputHiddenDepth = group.hiddenDepth;
-            const collapsedKey = [...collapsed].join(",");
-            if (
-                frame?.lines === lines &&
-                frame.inputHiddenDepth === inputHiddenDepth &&
-                frame.collapsedKey === collapsedKey
-            ) {
-                rows = frame.rows;
-                group.hiddenDepth = frame.outputHiddenDepth;
-                return frame.output;
-            }
-
-            const output: string[] = [];
-
-            rows = new Map();
-
-            let hiddenDepth = inputHiddenDepth;
-            let pendingDepth: number | undefined;
-            let headingOrdinal: number | undefined;
-
-            for (const line of lines) {
-                let depth: number | undefined;
-                let ordinal: number | undefined;
-                const endsHeading = line.includes(endMarker);
-                const clean = line
-                    .replaceAll(endMarker, "")
-                    .replace(markerPattern, (_marker, d: string, n: string) => {
-                        depth = Number(d);
-                        ordinal = Number(n);
-                        return "";
-                    });
-                if (depth !== undefined && ordinal !== undefined) {
-                    if (hiddenDepth !== undefined && depth <= hiddenDepth) hiddenDepth = undefined;
-                    if (hiddenDepth !== undefined) continue;
-                    headingOrdinal = ordinal;
-                    rows.set(output.length, ordinal);
-                    output.push(clean);
-
-                    if (collapsed.has(ordinal)) pendingDepth = depth;
-                } else if (hiddenDepth === undefined) {
-                    if (headingOrdinal !== undefined) rows.set(output.length, headingOrdinal);
-                    output.push(clean);
-                }
-
-                if (endsHeading) {
-                    headingOrdinal = undefined;
-
-                    if (pendingDepth !== undefined) {
-                        hiddenDepth = pendingDepth;
-                        pendingDepth = undefined;
-                    }
-                }
-            }
-
-            group.hiddenDepth = hiddenDepth;
-            frame = {
-                lines,
-                inputHiddenDepth,
-                collapsedKey,
-                rows,
-                output,
-                outputHiddenDepth: hiddenDepth,
-            };
-
-            return output;
-        },
-        invalidate(): void {
-            markdown.invalidate();
-        },
-        handleMouse(event: TuiMouseEvent) {
-            if (event.button !== "left" || event.shift) return undefined;
-            if (event.type !== "press" && event.type !== "click") return undefined;
-
-            const ordinal = rows.get(event.y);
-            if (ordinal === undefined) return undefined;
-            if (event.type === "press") return { handled: true, render: false };
-
-            if (collapsed.has(ordinal)) collapsed.delete(ordinal);
-            else collapsed.add(ordinal);
-
-            markdown.invalidate();
-
-            return { handled: true };
-        },
-    };
 }

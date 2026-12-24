@@ -1236,19 +1236,18 @@ it("retains a fold while its last heading text continues streaming", async () =>
 });
 
 it("invalidates fold state when the parsed heading sequence changes, even without an updateContent call", async () => {
-    const { createHeadingGroup, foldableMarkdown, prepareHeadingGroup } =
-        await import("../src/heading-rendering.ts");
+    const { HeadingGroup } = await import("../src/heading-rendering.ts");
     const handle = await installResponseRendering();
     try {
         const markdown = new Markdown("# First\n\n# Target\n\nbody", 0, 0, theme);
         markFencesHidden(markdown);
         const collapsed = new Set([1]);
-        const group = createHeadingGroup(new Map([[0, collapsed]]), {});
-        foldableMarkdown(markdown, collapsed, group);
-        prepareHeadingGroup(group, 80);
+        const group = new HeadingGroup(new Map([[0, collapsed]]), {});
+        group.foldable(markdown, collapsed);
+        group.prepare(80);
         expect(collapsed.has(1)).toBe(true);
         markdown.setText("# Added\n\n# First\n\n# Target\n\nbody");
-        prepareHeadingGroup(group, 81);
+        group.prepare(81);
         expect(collapsed.size).toBe(0);
     } finally {
         handle.dispose();

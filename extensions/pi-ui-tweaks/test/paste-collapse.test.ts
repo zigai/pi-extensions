@@ -3,7 +3,7 @@ import { test } from "vitest";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
-    TuiMainScreen as TUI,
+    TuiMainScreen,
     type EditorComponent,
     type EditorTheme,
     type Terminal,
@@ -135,7 +135,7 @@ function createPasteCollapseEditor(): TestEditor {
         assert.fail("expected editor factory");
     }
 
-    const tui = new TUI(new FakeTerminal());
+    const tui = new TuiMainScreen(new FakeTerminal());
     return getTestEditor(editorFactory(tui, editorTheme, new KeybindingsManager()));
 }
 
@@ -296,7 +296,7 @@ test("tool expand key falls through when no paste marker is under the cursor", (
         if (installedFactory === undefined) assert.fail("expected editor factory");
 
         const editor = installedFactory(
-            new TUI(new FakeTerminal()),
+            new TuiMainScreen(new FakeTerminal()),
             editorTheme,
             new KeybindingsManager(),
         );
@@ -363,7 +363,7 @@ test("editor wrappers remain idempotent across repeated session starts", () => {
             assert.fail("expected editor factory");
         }
 
-        const tui = new TUI(new FakeTerminal());
+        const tui = new TuiMainScreen(new FakeTerminal());
         const editor = installedFactory(tui, editorTheme, new KeybindingsManager());
         editor.handleInput(TOOL_EXPAND);
         assert.equal(shortcutChecks, 1);

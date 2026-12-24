@@ -1,4 +1,4 @@
-import { setImmediate as nextJob } from "node:timers/promises";
+import { setImmediate } from "node:timers/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { HistoryIndex } from "../src/history-index.ts";
 // Run each mode/variant in a fresh --expose-gc process. Baseline is the saved checkout, not HEAD.
 async function collect(): Promise<void> {
     for (let index = 0; index < 3; index++) {
-        await nextJob();
+        await setImmediate();
         global.gc?.();
     }
 }

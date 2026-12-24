@@ -170,12 +170,12 @@ test("rapid supersession/disposal rejects stale completions; live refresh; fresh
         snapshots.push(state);
     });
     expect(snapshots.at(-1)?.rows.some((row) => row.text === "after!")).toBe(true);
-    const pending2 = source.scan("global", (state) => {
+    const cancelledScan = source.scan("global", (state) => {
         snapshots.push(state);
     });
     source.cancel();
     const cancelledCount = snapshots.length;
-    await pending2;
+    await cancelledScan;
     expect(snapshots).toHaveLength(cancelledCount);
 });
 

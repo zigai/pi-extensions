@@ -137,8 +137,8 @@ export function collectInlineImagePaths(
 const encodedImages = new Map<string, string>();
 
 // Entry renderers rebuild on every invalidate (e.g. Ctrl+O); avoid re-reading unchanged files.
-function readEncodedImage(imgPath: string, mtimeMs: number, size: number): string {
-    const key = `${imgPath}\0${mtimeMs}\0${size}`;
+function readEncodedImage(imgPath: string, mtimeMs: number, sizeBytes: number): string {
+    const key = `${imgPath}\0${mtimeMs}\0${sizeBytes}`;
     const cached = encodedImages.get(key);
     if (cached !== undefined) {
         encodedImages.delete(key);

@@ -1,4 +1,4 @@
-import { setImmediate as nextJob } from "node:timers/promises";
+import { setImmediate } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -10,7 +10,7 @@ import { Value } from "typebox/value";
 
 async function collect(): Promise<void> {
     for (let index = 0; index < 3; index++) {
-        await nextJob();
+        await setImmediate();
         global.gc?.();
     }
 }

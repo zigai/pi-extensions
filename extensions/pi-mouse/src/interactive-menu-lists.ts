@@ -63,13 +63,13 @@ const settingsListInstanceSchema = Type.Object({
 type SelectListInstance = Static<typeof selectListInstanceSchema>;
 type SettingsListInstance = Static<typeof settingsListInstanceSchema>;
 
-function createListPrototypeSchema<TInstance extends object>() {
+function createListPrototypeSchema<Instance extends object>() {
     return Type.Object({
-        render: Type.Unsafe<PatchableListPrototype<TInstance>["render"]>(
+        render: Type.Unsafe<PatchableListPrototype<Instance>["render"]>(
             Type.Function([], Type.Unknown()),
         ),
         handleMouse: Type.Unsafe<
-            (this: TInstance, event: TuiMouseEvent) => TuiMouseEventResult | undefined
+            (this: Instance, event: TuiMouseEvent) => TuiMouseEventResult | undefined
         >(Type.Function([], Type.Unknown())),
         getVisibleRange: Type.Function([], Type.Unknown()),
     });
@@ -200,17 +200,17 @@ const settingsListAdapter: InteractiveListAdapter<SettingsListInstance> = {
     },
 };
 
-type ListPatchInput<TInstance extends object> = {
+type ListPatchInput<Instance extends object> = {
     readonly feature: string;
-    readonly prototype: PatchableListPrototype<TInstance> | null;
-    readonly adapter: InteractiveListAdapter<TInstance>;
+    readonly prototype: PatchableListPrototype<Instance> | null;
+    readonly adapter: InteractiveListAdapter<Instance>;
     readonly patchKey: symbol;
     readonly isEnabled: () => boolean;
     readonly deps: InteractiveMenuListsDeps;
 };
 
-function installListPatch<TInstance extends object>(
-    input: ListPatchInput<TInstance>,
+function installListPatch<Instance extends object>(
+    input: ListPatchInput<Instance>,
 ): InteractiveListMouseHandle | undefined {
     if (input.prototype === null) {
         warnPiInternalPatchUnavailable("pi-mouse", input.feature);

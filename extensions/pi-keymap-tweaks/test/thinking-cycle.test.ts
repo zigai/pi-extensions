@@ -4,7 +4,7 @@ import { describe, it } from "vitest";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
-    TuiMainScreen as TUI,
+    TuiMainScreen,
     type EditorComponent,
     type EditorTheme,
     type Terminal,
@@ -125,7 +125,7 @@ function createTestKeymapEditor(
         assert.fail("expected editor factory");
     }
 
-    const tui = new TUI(new FakeTerminal());
+    const tui = new TuiMainScreen(new FakeTerminal());
     return editorFactory(tui, editorTheme, options.keybindings ?? new KeybindingsManager());
 }
 
@@ -216,8 +216,8 @@ describe("editor integration with backward thinking cycle", () => {
                 currentLevel = lvl;
                 setCalls.push(lvl);
             },
-            notify: (msg) => {
-                notifications.push(msg);
+            notify: (message) => {
+                notifications.push(message);
             },
         });
 

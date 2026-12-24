@@ -35,13 +35,10 @@ import {
 } from "./status-bar-api.ts";
 import { isProviderOutputEvent, TurnTokenThroughputTracker } from "./token-throughput.ts";
 import {
-    clearWorkedForWidget,
     formatDuration,
-    getWorkedForSegmentAnchor,
     getWorkedForStateFromBranch,
-    resetWorkedForWidgetCache,
-    setWorkedForWidget,
     WORKED_FOR_STATE_ENTRY,
+    WorkedForWidgetController,
     type WorkedForState,
     type WorkedForWidgetContext,
 } from "./worked-for-widget.ts";
@@ -110,6 +107,7 @@ export function createStatusBarLifecycle(
     ) => void,
 ) {
     const deactivateLoaderPatch = installLoaderPatch();
+    const widget = new WorkedForWidgetController();
     let runStartedAt: number | undefined;
     const throughput = new TurnTokenThroughputTracker();
     let idleWidgetContext: StatusBarContext | undefined;
@@ -173,7 +171,7 @@ export function createStatusBarLifecycle(
 
         if (agentRunning) return;
 
-        setWorkedForWidget(
+        widget.set(
             idleWidgetContext,
             idleWorkedForText,
             idleTokensPerSecond,
@@ -191,9 +189,9 @@ export function createStatusBarLifecycle(
         throughput.reset();
         agentRunning = false;
         idleWidgetContext = ctx;
-        resetWorkedForWidgetCache();
+        widget.resetCache();
         restoreWorkedForState(ctx);
-        setWorkedForWidget(ctx, idleWorkedForText, idleTokensPerSecond, getWidgetInteraction(ctx));
+        widget.set(ctx, idleWorkedForText, idleTokensPerSecond, getWidgetInteraction(ctx));
     }
 
     async function session_tree(_event: Pick<ExtensionEvent, "type">, ctx: StatusBarContext) {
@@ -201,7 +199,7 @@ export function createStatusBarLifecycle(
 
         idleWidgetContext = ctx;
         restoreWorkedForState(ctx);
-        setWorkedForWidget(ctx, idleWorkedForText, idleTokensPerSecond, getWidgetInteraction(ctx));
+        widget.set(ctx, idleWorkedForText, idleTokensPerSecond, getWidgetInteraction(ctx));
     }
 
     async function agent_start(_event: Pick<ExtensionEvent, "type">, ctx: StatusBarContext) {
@@ -215,7 +213,7 @@ export function createStatusBarLifecycle(
 
         agentRunning = true;
         idleWidgetContext = ctx;
-        clearWorkedForWidget(ctx);
+        widget.clear(ctx);
     }
 
     async function message_start(event: { readonly message: StatusBarMessage }) {
@@ -248,7 +246,7 @@ export function createStatusBarLifecycle(
     async function agent_settled(_event: Pick<ExtensionEvent, "type">, ctx: StatusBarContext) {
         if (runStartedAt === undefined || !ctx.isIdle()) return;
 
-        const duration = Math.max(0, performance.now() - runStartedAt);
+        const durationMs = Math.max(0, performance.now() - runStartedAt);
         const throughputResult = throughput.result();
         let tokensPerSecond: number | undefined;
         if (throughputResult.status === "available") {
@@ -259,12 +257,12 @@ export function createStatusBarLifecycle(
         setStatusBarRunTimer(undefined);
         agentRunning = false;
         idleWidgetContext = ctx;
-        idleWorkedForText = formatDuration(duration);
+        idleWorkedForText = formatDuration(durationMs);
         idleTokensPerSecond = tokensPerSecond;
 
-        const workedForState: WorkedForState = { durationMs: duration, tokensPerSecond };
+        const workedForState: WorkedForState = { durationMs, tokensPerSecond };
         appendState(workedForState);
-        setWorkedForWidget(ctx, idleWorkedForText, idleTokensPerSecond, getWidgetInteraction(ctx));
+        widget.set(ctx, idleWorkedForText, idleTokensPerSecond, getWidgetInteraction(ctx));
     }
 
     async function session_shutdown(_event: Pick<ExtensionEvent, "type">, ctx: StatusBarContext) {
@@ -279,7 +277,7 @@ export function createStatusBarLifecycle(
         idleWorkedForText = undefined;
         idleTokensPerSecond = undefined;
         setRightMessagesConfig(DEFAULT_RIGHT_MESSAGES_CONFIG);
-        clearWorkedForWidget(ctx);
+        widget.clear(ctx);
         unsubscribeStatusBarUpdates();
         deactivateLoaderPatch();
     }
@@ -289,7 +287,7 @@ export function createStatusBarLifecycle(
         if (activeAnchor !== undefined) return activeAnchor;
 
         if (idleWidgetContext !== undefined) {
-            const idleAnchor = getWorkedForSegmentAnchor(idleWidgetContext, segmentId);
+            const idleAnchor = widget.getSegmentAnchor(idleWidgetContext, segmentId);
             if (idleAnchor !== undefined) return idleAnchor;
         }
 

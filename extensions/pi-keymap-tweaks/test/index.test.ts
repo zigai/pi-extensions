@@ -3,7 +3,7 @@ import { test } from "vitest";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
-    TuiMainScreen as TUI,
+    TuiMainScreen,
     type EditorComponent,
     type EditorTheme,
     type Terminal,
@@ -99,7 +99,7 @@ function createKeymapEditor(writeClipboard?: ClipboardWriter): TestEditor {
         assert.fail("expected editor factory");
     }
 
-    const tui = new TUI(new FakeTerminal());
+    const tui = new TuiMainScreen(new FakeTerminal());
     const editor = editorFactory(tui, editorTheme, new KeybindingsManager());
     if (!isTestEditor(editor)) {
         throw new Error("Expected CustomEditor test seam");
@@ -195,7 +195,7 @@ test("leaves third-party editors without the required navigation seam unchanged"
     if (appliedFactory === undefined) assert.fail("expected editor factory");
 
     const editor = appliedFactory(
-        new TUI(new FakeTerminal()),
+        new TuiMainScreen(new FakeTerminal()),
         editorTheme,
         new KeybindingsManager(),
     );

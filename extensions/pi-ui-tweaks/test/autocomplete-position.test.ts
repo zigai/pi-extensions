@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { setImmediate as waitForImmediate } from "node:timers/promises";
+import { setImmediate } from "node:timers/promises";
 import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { test, vi } from "vitest";
 
@@ -143,7 +143,7 @@ test("autocomplete position patch defers forced redraw after above-input autocom
         target.autocompleteList = undefined;
         prototype.render.call(target, 20);
         assert.deepEqual(requestedForces, []);
-        await waitForImmediate();
+        await setImmediate();
         assert.deepEqual(requestedForces, [true]);
     } finally {
         autocompletePosition.updateAutocompleteAboveInput(true);
@@ -194,7 +194,7 @@ test("autocomplete position patch does not force redraw after Tab completion", a
         prototype.render.call(target, 20);
         prototype.handleInput?.call(target, "\t");
         prototype.render.call(target, 20);
-        await waitForImmediate();
+        await setImmediate();
         assert.deepEqual(requestedForces, []);
     } finally {
         autocompletePosition.updateAutocompleteAboveInput(true);
@@ -225,7 +225,7 @@ test("autocomplete position patch redraws when above-input rendering is disabled
         prototype.render.call(target, 20);
         autocompletePosition.updateAutocompleteAboveInput(false);
         prototype.render.call(target, 20);
-        await waitForImmediate();
+        await setImmediate();
         assert.deepEqual(requestedForces, [true]);
     } finally {
         autocompletePosition.updateAutocompleteAboveInput(true);
@@ -277,7 +277,7 @@ test("autocomplete position patch redraws after a failed slash confirmation", as
         prototype.render.call(target, 20);
         assert.throws(() => prototype.handleInput?.call(target, "\r"), /command failed/);
         prototype.render.call(target, 20);
-        await waitForImmediate();
+        await setImmediate();
         assert.deepEqual(requestedForces, [true]);
     } finally {
         autocompletePosition.updateAutocompleteAboveInput(true);

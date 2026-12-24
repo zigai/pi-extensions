@@ -10,7 +10,6 @@ import { RenderCountingTui } from "./tui-fixture.ts";
 import { createStatusBarLifecycle } from "../src/index.ts";
 import { configureStatusBar, resetStatusBarStateForTests } from "../src/status-bar-api.ts";
 import {
-    resetWorkedForWidgetCache,
     WIDGET_KEY,
     WORKED_FOR_STATE_ENTRY,
     type WorkedForState,
@@ -315,7 +314,6 @@ test("working timer pause and reset survive indicator replacements", async () =>
 test("status extension covers completion, abort, restore, and cleanup lifecycles", async () => {
     vi.useFakeTimers();
     resetStatusBarStateForTests();
-    resetWorkedForWidgetCache();
     const harness = createHarness();
     const concurrentHarness = createHarness();
 

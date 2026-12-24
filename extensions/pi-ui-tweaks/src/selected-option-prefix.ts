@@ -25,7 +25,7 @@ type SelectListRenderTarget = {
 
     renderItem(
         item: SelectItem,
-        isSelected: boolean,
+        selected: boolean,
         width: number,
         descriptionSingleLine: string | undefined,
         primaryColumnWidth: number,
@@ -33,7 +33,7 @@ type SelectListRenderTarget = {
 
     truncatePrimary(
         item: SelectItem,
-        isSelected: boolean,
+        selected: boolean,
         maxWidth: number,
         columnWidth: number,
     ): string;
@@ -157,13 +157,13 @@ export function installSelectedOptionPrefixSelectListPatch(
             function selectedOptionPrefixRenderItem(
                 this: SelectListRenderTarget,
                 item: SelectItem,
-                isSelected: boolean,
+                selected: boolean,
                 width: number,
                 descriptionSingleLine: string | undefined,
                 primaryColumnWidth: number,
             ): string {
                 let prefix: string;
-                if (isSelected) {
+                if (selected) {
                     prefix = currentSelectedOptionConfig.selectedOptionPrefix;
                 } else {
                     prefix = getUnselectedOptionPrefix();
@@ -181,7 +181,7 @@ export function installSelectedOptionPrefixSelectListPatch(
                     );
                     const truncatedValue = this.truncatePrimary(
                         item,
-                        isSelected,
+                        selected,
                         maxPrimaryWidth,
                         effectivePrimaryColumnWidth,
                     );
@@ -197,7 +197,7 @@ export function installSelectedOptionPrefixSelectListPatch(
                             remainingWidth,
                             "",
                         );
-                        if (isSelected) {
+                        if (selected) {
                             return this.theme.selectedText(
                                 `${prefix}${truncatedValue}${spacing}${truncatedDesc}`,
                             );
@@ -209,8 +209,8 @@ export function installSelectedOptionPrefixSelectListPatch(
                 }
 
                 const maxWidth = width - prefixWidth - 2;
-                const truncatedValue = this.truncatePrimary(item, isSelected, maxWidth, maxWidth);
-                if (isSelected) {
+                const truncatedValue = this.truncatePrimary(item, selected, maxWidth, maxWidth);
+                if (selected) {
                     return this.theme.selectedText(`${prefix}${truncatedValue}`);
                 }
 

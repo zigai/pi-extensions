@@ -255,6 +255,247 @@ function validateDiscoveryResponse(response: DiscoveryResponse, limit: number): 
     return parsed;
 }
 
+type PersistenceStoreOptions = {
+    readonly path: string | undefined;
+    readonly scope: string;
+    readonly maxEntries: number;
+    readonly keyFor: (request: CachedRequest) => string;
+    readonly onError: () => void;
+    readonly onClearError: () => void;
+};
+
+class PersistenceStore {
+    private readonly path: string | undefined;
+    private readonly scope: string;
+    private readonly maxEntries: number;
+    private readonly keyFor: (request: CachedRequest) => string;
+    private readonly onError: () => void;
+    private readonly onClearError: () => void;
+    private writeChain: Promise<void> = Promise.resolve();
+
+    constructor(options: PersistenceStoreOptions) {
+        this.path = options.path;
+        this.scope = options.scope;
+        this.maxEntries = options.maxEntries;
+        this.keyFor = options.keyFor;
+        this.onError = options.onError;
+        this.onClearError = options.onClearError;
+    }
+
+    async load(target: Map<string, CacheEntry>, isCurrent: () => boolean): Promise<void> {
+        const path = this.path;
+        if (path === undefined) return;
+
+        try {
+            const text = await readPersistence(path);
+            if (!isCurrent()) return;
+
+            const value = persistedDocumentValidator().Parse(JSON.parse(text));
+            if (value.scope !== this.scope) throw new Error("invalid persistent cache scope");
+
+            for (const entry of value.entries.slice(-this.maxEntries)) {
+                if (entry.key !== this.keyFor(entry.request)) {
+                    throw new Error("invalid persistent cache scope");
+                }
+
+                target.set(entry.key, {
+                    request: entry.request,
+                    response: entry.response,
+                    expiresAt: entry.expiresAt,
+                    cachedAt: entry.cachedAt,
+                });
+            }
+
+            this.onClearError();
+        } catch (cause: unknown) {
+            if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return;
+
+            this.onError();
+        }
+    }
+
+    save(entries: ReadonlyMap<string, CacheEntry>, isCurrent: () => boolean): void {
+        const path = this.path;
+        if (path === undefined || !isCurrent()) return;
+
+        const document: PersistedDocument = {
+            version: PERSISTENCE_VERSION,
+            scope: this.scope,
+            entries: [...entries].map(([key, entry]) => ({ key, ...entry })),
+        };
+        const contents = JSON.stringify(document);
+        if (Buffer.byteLength(contents) > MAX_PERSISTENCE_BYTES) {
+            this.onError();
+            return;
+        }
+
+        const writeSnapshot = async (): Promise<void> => {
+            if (!isCurrent()) return;
+
+            await mkdir(dirname(path), { recursive: true });
+
+            const temporaryPath = `${path}.${randomUUID()}.tmp`;
+
+            try {
+                await writeFile(temporaryPath, contents, { encoding: "utf8", mode: 0o600 });
+
+                if (!isCurrent()) return;
+
+                await rename(temporaryPath, path);
+
+                if (isCurrent()) this.onClearError();
+            } finally {
+                await rm(temporaryPath, { force: true });
+            }
+        };
+
+        const previousWrite = persistenceWriters.get(path) ?? Promise.resolve();
+        this.writeChain = previousWrite.then(writeSnapshot, writeSnapshot).catch(() => {
+            if (isCurrent()) this.onError();
+        });
+        persistenceWriters.set(path, this.writeChain);
+
+        const currentWrite = this.writeChain;
+
+        void currentWrite.then(() => {
+            if (persistenceWriters.get(path) === currentWrite) persistenceWriters.delete(path);
+        });
+    }
+}
+
+class InFlightGroup<Result> {
+    private readonly lifetimeSignal: AbortSignal;
+    private readonly entries = new Map<string, SharedWork<Result>>();
+    private currentGeneration = 0;
+
+    constructor(lifetimeSignal: AbortSignal) {
+        this.lifetimeSignal = lifetimeSignal;
+    }
+
+    get size(): number {
+        return this.entries.size;
+    }
+
+    get generation(): number {
+        return this.currentGeneration;
+    }
+
+    isCurrent(expectedGeneration: number): boolean {
+        return !this.lifetimeSignal.aborted && expectedGeneration === this.currentGeneration;
+    }
+
+    start(
+        key: string,
+        run: (signal: AbortSignal, isCurrent: () => boolean) => Promise<Result>,
+        hooks: {
+            readonly onSuccess?: (result: Result, isCurrent: boolean) => void;
+            readonly onFailure?: () => void;
+        } = {},
+    ): SharedWork<Result> {
+        const current = this.entries.get(key);
+        if (current !== undefined && !current.controller.signal.aborted) return current;
+
+        const controller = new AbortController();
+        const signal = AbortSignal.any([this.lifetimeSignal, controller.signal]);
+        const expectedGeneration = this.currentGeneration;
+        const isCurrent = (): boolean => this.isCurrent(expectedGeneration);
+        const shared: SharedWork<Result> = {
+            controller,
+            waiters: 0,
+            settled: false,
+            promise: new Promise<Result>(() => {}),
+        };
+
+        shared.promise = run(signal, isCurrent)
+            .then((result) => {
+                hooks.onSuccess?.(result, isCurrent());
+                return result;
+            })
+            .catch((cause: unknown) => {
+                if (!signal.aborted && isCurrent()) hooks.onFailure?.();
+
+                throw cause;
+            })
+            .finally(() => {
+                shared.settled = true;
+                if (this.entries.get(key) === shared) this.entries.delete(key);
+            });
+        this.entries.set(key, shared);
+
+        return shared;
+    }
+
+    async join(shared: SharedWork<Result>, signal?: AbortSignal): Promise<Result> {
+        if (signal?.aborted === true) return Promise.reject(abortCause(signal));
+
+        shared.waiters += 1;
+
+        let finished = false;
+        const finish = (): void => {
+            if (finished) return;
+
+            finished = true;
+            shared.waiters -= 1;
+            if (shared.waiters === 0 && !shared.settled) shared.controller.abort();
+        };
+
+        return new Promise((resolve, reject) => {
+            const abort = (): void => {
+                signal?.removeEventListener("abort", abort);
+                finish();
+
+                if (signal !== undefined) reject(abortCause(signal));
+            };
+
+            signal?.addEventListener("abort", abort, { once: true });
+            shared.promise.then(
+                (response) => {
+                    signal?.removeEventListener("abort", abort);
+
+                    if (finished) return;
+
+                    finish();
+                    resolve(response);
+                },
+                (cause: unknown) => {
+                    signal?.removeEventListener("abort", abort);
+
+                    if (finished) return;
+
+                    finish();
+
+                    if (cause instanceof Error) reject(cause);
+                    else reject(new Error("Mention source operation failed.", { cause }));
+                },
+            );
+        });
+    }
+
+    retain(shared: SharedWork<Result>): void {
+        shared.waiters += 1;
+        shared.promise.then(
+            () => {
+                shared.waiters -= 1;
+            },
+            () => {
+                shared.waiters -= 1;
+            },
+        );
+    }
+
+    abortIfUnshared(key: string): void {
+        const previous = this.entries.get(key);
+        if (previous !== undefined && previous.waiters <= 1) previous.controller.abort();
+    }
+
+    reset(): void {
+        this.currentGeneration += 1;
+
+        for (const shared of this.entries.values()) shared.controller.abort();
+        this.entries.clear();
+    }
+}
+
 class ConcurrencyLimiter {
     readonly #limit: number;
     readonly #queue: QueueItem[] = [];
@@ -367,18 +608,15 @@ export function createSourceController<const Options extends SourceControllerOpt
     const limiter = new ConcurrencyLimiter(maxConcurrent);
     const cache = new Map<string, CacheEntry>();
     const failures = new Map<string, number>();
-    const inFlight = new Map<string, SharedRequest>();
+    const discoveryWork = new InFlightGroup<DiscoveryResponse>(lifetime.signal);
     const latestRequestByScope = new Map<string, LatestRequest>();
     const resolutionCache = new Map<string, ResolutionCacheEntry>();
-    const resolutionInFlight = new Map<string, SharedResolution>();
+    const resolutionWork = new InFlightGroup<Resolution>(lifetime.signal);
     const watchers: FSWatcher[] = [];
-    let generation = 0;
-    let resolutionGeneration = 0;
     const isDisposed = (): boolean => lifetime.signal.aborted;
     const errorCodes = new Set<SourceControllerErrorCode>();
     const reportedErrorCodes = new Set<SourceControllerErrorCode>();
     let watchTimer: ReturnType<typeof setTimeout> | undefined;
-    let persistenceWrite: Promise<void> = Promise.resolve();
     let disposal: Promise<void> | undefined;
 
     const scope = JSON.stringify([
@@ -522,98 +760,32 @@ export function createSourceController<const Options extends SourceControllerOpt
         }
     };
 
-    const persistedDocument = (): PersistedDocument => ({
-        version: PERSISTENCE_VERSION,
+    let persistencePath: string | undefined;
+    if (cacheEnabled) persistencePath = options.persistentCachePath;
+
+    const persistence = new PersistenceStore({
+        path: persistencePath,
         scope,
-        entries: [...cache].map(([key, entry]) => ({ key, ...entry })),
+        maxEntries,
+        keyFor,
+        onError: () => reportError("persistence-failed"),
+        onClearError: () => clearError("persistence-failed"),
     });
 
     const savePersistence = (): void => {
-        const path = options.persistentCachePath;
-        if (!cacheEnabled || path === undefined || isDisposed()) return;
-
-        const expectedGeneration = generation;
-        const contents = JSON.stringify(persistedDocument());
-        if (Buffer.byteLength(contents) > MAX_PERSISTENCE_BYTES) {
-            reportError("persistence-failed");
-            return;
-        }
-
-        const writeSnapshot = async (): Promise<void> => {
-            if (isDisposed() || expectedGeneration !== generation) return;
-
-            await mkdir(dirname(path), { recursive: true });
-
-            const temporaryPath = `${path}.${randomUUID()}.tmp`;
-
-            try {
-                await writeFile(temporaryPath, contents, { encoding: "utf8", mode: 0o600 });
-
-                if (isDisposed() || expectedGeneration !== generation) return;
-
-                await rename(temporaryPath, path);
-
-                if (!isDisposed() && expectedGeneration === generation)
-                    clearError("persistence-failed");
-            } finally {
-                await rm(temporaryPath, { force: true });
-            }
-        };
-
-        const previousWrite = persistenceWriters.get(path) ?? Promise.resolve();
-
-        persistenceWrite = previousWrite.then(writeSnapshot, writeSnapshot).catch(() => {
-            if (!isDisposed() && expectedGeneration === generation)
-                reportError("persistence-failed");
-        });
-        persistenceWriters.set(path, persistenceWrite);
-
-        const currentWrite = persistenceWrite;
-
-        void currentWrite.then(() => {
-            if (persistenceWriters.get(path) === currentWrite) persistenceWriters.delete(path);
-        });
+        const expectedGeneration = discoveryWork.generation;
+        persistence.save(cache, () => discoveryWork.isCurrent(expectedGeneration));
     };
 
-    const loadPersistence = async (): Promise<void> => {
-        const path = options.persistentCachePath;
-        if (!cacheEnabled || path === undefined) return;
-
-        const expectedGeneration = generation;
-
-        try {
-            const text = await readPersistence(path);
-
-            if (isDisposed() || expectedGeneration !== generation) return;
-
-            const value = persistedDocumentValidator().Parse(JSON.parse(text));
-            if (value.scope !== scope) throw new Error("invalid persistent cache scope");
-
-            for (const entry of value.entries.slice(-maxEntries)) {
-                if (entry.key !== keyFor(entry.request))
-                    throw new Error("invalid persistent cache scope");
-
-                cache.set(entry.key, {
-                    request: entry.request,
-                    response: entry.response,
-                    expiresAt: entry.expiresAt,
-                    cachedAt: entry.cachedAt,
-                });
-            }
-
-            clearError("persistence-failed");
-        } catch (cause: unknown) {
-            if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return;
-
-            reportError("persistence-failed");
-        }
-    };
-    const persistenceReady = loadPersistence();
+    const initialGeneration = discoveryWork.generation;
+    const persistenceReady = persistence.load(cache, () =>
+        discoveryWork.isCurrent(initialGeneration),
+    );
 
     const runDiscovery = async (
         request: CachedRequest,
         signal: AbortSignal,
-        expectedGeneration: number,
+        isCurrent: () => boolean,
     ): Promise<DiscoveryResponse> => {
         await waitForDelay(debounceMs, signal);
 
@@ -643,7 +815,8 @@ export function createSourceController<const Options extends SourceControllerOpt
 
         const response = await limiter.run(signal, async () => provider.discover(discoveryRequest));
         signal.throwIfAborted();
-        if (isDisposed() || expectedGeneration !== generation) throw abortCause(lifetime.signal);
+
+        if (!isCurrent()) throw abortCause(lifetime.signal);
 
         const parsed = validateDiscoveryResponse(response, discoveryLimit);
 
@@ -652,63 +825,36 @@ export function createSourceController<const Options extends SourceControllerOpt
         return parsed;
     };
 
-    const startShared = (key: string, request: CachedRequest): SharedRequest => {
-        const current = inFlight.get(key);
-        if (current !== undefined && !current.controller.signal.aborted) return current;
-
-        const controller = new AbortController();
-        const signal = AbortSignal.any([lifetime.signal, controller.signal]);
-        const expectedGeneration = generation;
-        const shared: SharedRequest = {
-            controller,
-            waiters: 0,
-            settled: false,
-            promise: Promise.resolve({ items: [] }),
-        };
-
-        shared.promise = runDiscovery(request, signal, expectedGeneration)
-            .then((response) => {
-                if (cacheEnabled && !isDisposed() && expectedGeneration === generation) {
+    const startShared = (key: string, request: CachedRequest): SharedRequest =>
+        discoveryWork.start(key, (signal, isCurrent) => runDiscovery(request, signal, isCurrent), {
+            onSuccess(response, current) {
+                if (cacheEnabled && current) {
                     const cachedAt = now();
                     let expiresAt = Number.MAX_SAFE_INTEGER;
                     if (options.cacheTtlMs !== undefined) expiresAt = cachedAt + options.cacheTtlMs;
 
-                    const entry: CacheEntry = {
+                    touch(key, {
                         request,
                         response,
                         expiresAt,
                         cachedAt,
-                    };
-                    touch(key, entry);
+                    });
                     trimCache();
                     savePersistence();
                 }
 
                 failures.delete(key);
-
-                return response;
-            })
-            .catch((cause: unknown) => {
-                if (!signal.aborted && !isDisposed() && expectedGeneration === generation) {
-                    rememberFailure(key);
-                    reportError("discovery-failed");
-                }
-
-                throw cause;
-            })
-            .finally(() => {
-                shared.settled = true;
-                if (inFlight.get(key) === shared) inFlight.delete(key);
-            });
-        inFlight.set(key, shared);
-
-        return shared;
-    };
+            },
+            onFailure() {
+                rememberFailure(key);
+                reportError("discovery-failed");
+            },
+        });
 
     const runResolution = async (
         segments: readonly string[],
         signal: AbortSignal,
-        expectedResolutionGeneration: number,
+        isCurrent: () => boolean,
     ): Promise<Resolution> => {
         const resolution = await limiter.run(signal, async () =>
             provider.resolve({
@@ -722,8 +868,7 @@ export function createSourceController<const Options extends SourceControllerOpt
 
         signal.throwIfAborted();
 
-        if (isDisposed() || expectedResolutionGeneration !== resolutionGeneration)
-            throw abortCause(lifetime.signal);
+        if (!isCurrent()) throw abortCause(lifetime.signal);
 
         const parsed = checkProviderResolution(resolution);
 
@@ -732,117 +877,30 @@ export function createSourceController<const Options extends SourceControllerOpt
         return parsed;
     };
 
-    const startSharedResolution = (key: string, segments: readonly string[]): SharedResolution => {
-        const current = resolutionInFlight.get(key);
-        if (current !== undefined && !current.controller.signal.aborted) return current;
+    const startSharedResolution = (key: string, segments: readonly string[]): SharedResolution =>
+        resolutionWork.start(
+            key,
+            (signal, isCurrent) => runResolution(segments, signal, isCurrent),
+            {
+                onSuccess(resolution, current) {
+                    if (cacheEnabled && resolution.status === "resolved" && current) {
+                        const cachedAt = now();
+                        let expiresAt = Number.MAX_SAFE_INTEGER;
+                        if (options.cacheTtlMs !== undefined)
+                            expiresAt = cachedAt + options.cacheTtlMs;
 
-        const controller = new AbortController();
-        const signal = AbortSignal.any([lifetime.signal, controller.signal]);
-        const expectedResolutionGeneration = resolutionGeneration;
-        const shared: SharedResolution = {
-            controller,
-            waiters: 0,
-            settled: false,
-            promise: Promise.resolve({ status: "unresolved", reason: "" }),
-        };
-
-        shared.promise = runResolution(segments, signal, expectedResolutionGeneration)
-            .then((resolution) => {
-                if (
-                    cacheEnabled &&
-                    resolution.status === "resolved" &&
-                    !isDisposed() &&
-                    expectedResolutionGeneration === resolutionGeneration
-                ) {
-                    const cachedAt = now();
-                    let expiresAt = Number.MAX_SAFE_INTEGER;
-                    if (options.cacheTtlMs !== undefined) expiresAt = cachedAt + options.cacheTtlMs;
-                    touchResolution(key, { resolution, expiresAt, cachedAt });
-                    trimResolutionCache();
-                }
-
-                return resolution;
-            })
-            .catch((cause: unknown) => {
-                if (
-                    !signal.aborted &&
-                    !isDisposed() &&
-                    expectedResolutionGeneration === resolutionGeneration
-                ) {
+                        touchResolution(key, { resolution, expiresAt, cachedAt });
+                        trimResolutionCache();
+                    }
+                },
+                onFailure() {
                     reportError("resolution-failed");
-                }
-
-                throw cause;
-            })
-            .finally(() => {
-                shared.settled = true;
-                if (resolutionInFlight.get(key) === shared) resolutionInFlight.delete(key);
-            });
-        resolutionInFlight.set(key, shared);
-
-        return shared;
-    };
-
-    const awaitShared = async <Result>(
-        shared: SharedWork<Result>,
-        signal?: AbortSignal,
-    ): Promise<Result> => {
-        if (signal?.aborted === true) return Promise.reject(abortCause(signal));
-
-        shared.waiters += 1;
-
-        let finished = false;
-        const finish = (): void => {
-            if (finished) return;
-
-            finished = true;
-            shared.waiters -= 1;
-            if (shared.waiters === 0 && !shared.settled) shared.controller.abort();
-        };
-
-        return new Promise((resolve, reject) => {
-            const abort = (): void => {
-                signal?.removeEventListener("abort", abort);
-                finish();
-
-                if (signal !== undefined) reject(abortCause(signal));
-            };
-
-            signal?.addEventListener("abort", abort, { once: true });
-            shared.promise.then(
-                (response) => {
-                    signal?.removeEventListener("abort", abort);
-
-                    if (finished) return;
-
-                    finish();
-                    resolve(response);
                 },
-                (cause: unknown) => {
-                    signal?.removeEventListener("abort", abort);
-
-                    if (finished) return;
-
-                    finish();
-
-                    if (cause instanceof Error) reject(cause);
-                    else reject(new Error("Mention source operation failed.", { cause }));
-                },
-            );
-        });
-    };
-
-    const backgroundRefresh = (key: string, request: CachedRequest): void => {
-        const shared = startShared(key, request);
-        shared.waiters += 1;
-        shared.promise.then(
-            () => {
-                shared.waiters -= 1;
-            },
-            () => {
-                shared.waiters -= 1;
             },
         );
+
+    const backgroundRefresh = (key: string, request: CachedRequest): void => {
+        discoveryWork.retain(startShared(key, request));
     };
 
     const discover = async (request: SourceControllerDiscovery): Promise<DiscoveryResponse> => {
@@ -866,8 +924,7 @@ export function createSourceController<const Options extends SourceControllerOpt
         const currentTime = now();
         const previousKey = latestRequestFor(requestScope, currentTime);
         if (previousKey !== undefined && previousKey !== key) {
-            const previous = inFlight.get(previousKey);
-            if (previous !== undefined && previous.waiters <= 1) previous.controller.abort();
+            discoveryWork.abortIfUnshared(previousKey);
         }
 
         rememberLatestRequest(requestScope, key);
@@ -892,14 +949,16 @@ export function createSourceController<const Options extends SourceControllerOpt
             throw new Error("mention source discovery is temporarily unavailable");
         }
 
-        return awaitShared(startShared(key, cachedRequest), request.signal);
+        return discoveryWork.join(startShared(key, cachedRequest), request.signal);
     };
 
     const refreshRequests = async (requests: readonly CachedRequest[]): Promise<void> => {
         const unique = new Map<string, CachedRequest>();
         for (const request of requests) unique.set(keyFor(request), request);
         const settled = await Promise.allSettled(
-            [...unique].map(async ([key, request]) => awaitShared(startShared(key, request))),
+            [...unique].map(async ([key, request]) =>
+                discoveryWork.join(startShared(key, request)),
+            ),
         );
         for (const result of settled) {
             if (result.status === "rejected" && isDisposed()) return;
@@ -914,9 +973,7 @@ export function createSourceController<const Options extends SourceControllerOpt
         const requests = [...cache.values()].map((entry) => entry.request);
         if (requests.length === 0) requests.push({ query: "", path: [] });
 
-        for (const shared of resolutionInFlight.values()) shared.controller.abort();
-        resolutionInFlight.clear();
-        resolutionGeneration += 1;
+        resolutionWork.reset();
         resolutionCache.clear();
         await refreshRequests(requests);
     };
@@ -924,14 +981,8 @@ export function createSourceController<const Options extends SourceControllerOpt
     const invalidate = (): void => {
         if (isDisposed()) return;
 
-        generation += 1;
-        resolutionGeneration += 1;
-
-        for (const shared of inFlight.values()) shared.controller.abort();
-        inFlight.clear();
-
-        for (const shared of resolutionInFlight.values()) shared.controller.abort();
-        resolutionInFlight.clear();
+        discoveryWork.reset();
+        resolutionWork.reset();
         cache.clear();
         resolutionCache.clear();
         failures.clear();
@@ -999,7 +1050,7 @@ export function createSourceController<const Options extends SourceControllerOpt
                 }
             }
 
-            return awaitShared(startSharedResolution(key, stableSegments), signal);
+            return resolutionWork.join(startSharedResolution(key, stableSegments), signal);
         },
         async warm() {
             await persistenceReady;
@@ -1030,7 +1081,7 @@ export function createSourceController<const Options extends SourceControllerOpt
             return {
                 cachedEntries: cache.size,
                 cachedCandidates,
-                inFlightRequests: inFlight.size + resolutionInFlight.size,
+                inFlightRequests: discoveryWork.size + resolutionWork.size,
                 queuedRequests: limiter.queued,
                 failedRequestKeys: failures.size,
                 latestRequestScopes: latestRequestByScope.size,
@@ -1041,15 +1092,9 @@ export function createSourceController<const Options extends SourceControllerOpt
         async dispose() {
             if (disposal !== undefined) return disposal;
 
-            generation += 1;
-            resolutionGeneration += 1;
+            discoveryWork.reset();
+            resolutionWork.reset();
             lifetime.abort();
-
-            for (const shared of inFlight.values()) shared.controller.abort();
-            inFlight.clear();
-
-            for (const shared of resolutionInFlight.values()) shared.controller.abort();
-            resolutionInFlight.clear();
             resolutionCache.clear();
             failures.clear();
             clearInterval(interval);

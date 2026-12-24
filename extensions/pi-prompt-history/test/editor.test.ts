@@ -93,7 +93,7 @@ function createEditorTestContext(branch: SessionEntry[] = [], hasUI = true): Edi
 
         return editor;
     };
-    const ctx = {
+    const context = {
         hasUI,
         sessionManager: {
             getBranch() {
@@ -111,7 +111,7 @@ function createEditorTestContext(branch: SessionEntry[] = [], hasUI = true): Edi
     };
 
     return {
-        ctx,
+        ctx: context,
         addedPrompts,
         installedFactories,
     };

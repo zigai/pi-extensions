@@ -86,9 +86,9 @@ export type FooterPickerApi = {
     setModel(model: FooterAvailableModel): Promise<boolean>;
 };
 
-export type FooterPopoverOpener = <TValue>(
-    options: AnchoredPopoverOptions<TValue>,
-) => Promise<TValue | undefined>;
+export type FooterPopoverOpener = <Value>(
+    options: AnchoredPopoverOptions<Value>,
+) => Promise<Value | undefined>;
 
 export type FooterPickerController = {
     openSlotPicker(
@@ -294,9 +294,9 @@ export const defaultFooterGitRunner: FooterGitRunner = {
         try {
             await execCommand("git", cwd, ["switch", "--", branch], GIT_SWITCH_TIMEOUT_MS);
             return { ok: true };
-        } catch (error: unknown) {
-            let message = String(error);
-            if (error instanceof Error) message = error.message;
+        } catch (cause: unknown) {
+            let message = String(cause);
+            if (cause instanceof Error) message = cause.message;
 
             return { ok: false, error: message };
         }
@@ -499,9 +499,9 @@ function compareVersionsDesc(left: readonly number[], right: readonly number[]):
     return 0;
 }
 
-export function sortPickerModels<TModel extends FooterAvailableModel>(
-    models: readonly TModel[],
-): TModel[] {
+export function sortPickerModels<Model extends FooterAvailableModel>(
+    models: readonly Model[],
+): Model[] {
     const keyed = models.map((model) => ({ model, key: buildModelSortKey(model) }));
 
     keyed.sort((left, right) => {
@@ -729,9 +729,9 @@ export function createFooterPickerController(
             } else {
                 await systemRunner.openFolder(ctx.cwd);
             }
-        } catch (error: unknown) {
-            let message = String(error);
-            if (error instanceof Error) message = error.message;
+        } catch (cause: unknown) {
+            let message = String(cause);
+            if (cause instanceof Error) message = cause.message;
 
             ctx.ui.notify(`Path action failed: ${message}`, "error");
         }
@@ -748,9 +748,9 @@ export function createFooterPickerController(
                 gitRunner.listBranches(ctx.cwd),
                 gitRunner.listWorktrees(ctx.cwd),
             ]);
-        } catch (error: unknown) {
-            let message = String(error);
-            if (error instanceof Error) message = error.message;
+        } catch (cause: unknown) {
+            let message = String(cause);
+            if (cause instanceof Error) message = cause.message;
 
             ctx.ui.notify(`Could not list git branches: ${message}`, "error");
 
@@ -837,9 +837,9 @@ export function createFooterPickerController(
                     await systemRunner.copyText(selected.worktreePath);
                     ctx.ui.notify(`Copied worktree path: ${selected.worktreePath}`, "info");
                 }
-            } catch (error: unknown) {
-                let message = String(error);
-                if (error instanceof Error) message = error.message;
+            } catch (cause: unknown) {
+                let message = String(cause);
+                if (cause instanceof Error) message = cause.message;
 
                 ctx.ui.notify(`Could not open worktree: ${message}`, "error");
             }

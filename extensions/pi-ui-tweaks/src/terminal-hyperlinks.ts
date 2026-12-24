@@ -108,9 +108,9 @@ export function installTerminalHyperlinkRefresh(ctx: TerminalHyperlinkContext, e
                 refreshCapabilities();
             }
 
-            let nextDelay = TMUX_POLL_INTERVAL_MS;
-            if (!ok) nextDelay = TMUX_ERROR_BACKOFF_MS;
-            scheduleNext(nextDelay, poll);
+            let nextDelayMs = TMUX_POLL_INTERVAL_MS;
+            if (!ok) nextDelayMs = TMUX_ERROR_BACKOFF_MS;
+            scheduleNext(nextDelayMs, poll);
         });
     }
 

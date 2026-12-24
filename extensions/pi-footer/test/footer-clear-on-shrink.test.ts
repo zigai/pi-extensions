@@ -22,7 +22,7 @@ type CapturedFooterFactory = (
 test("live footer leaves native clear-on-shrink disabled", () => {
     let capturedFactory: CapturedFooterFactory | undefined;
 
-    const ctx = {
+    const context = {
         cwd: "/tmp/project",
         model: {
             provider: "test-provider",
@@ -39,7 +39,7 @@ test("live footer leaves native clear-on-shrink disabled", () => {
         },
     };
 
-    installLiveFooter(ctx, () => "medium", DEFAULT_FOOTER_CONFIG);
+    installLiveFooter(context, () => "medium", DEFAULT_FOOTER_CONFIG);
 
     if (capturedFactory === undefined) {
         assert.fail("expected footer factory to be registered");

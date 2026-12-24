@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 
-import { calculatePreviewLayout, getPreviewText, padToWidth } from "../src/preview.ts";
+import { previewLayout, getPreviewText, padToWidth } from "../src/preview.ts";
 import { cycleMode, formatEntryTimestamp } from "../src/timestamps.ts";
 import type { TreeNode } from "../src/tree-node.ts";
 
@@ -154,10 +154,10 @@ test("getPreviewText uses meaningful fallbacks for non-text entries", () => {
     );
 });
 
-test("calculatePreviewLayout only enables preview when both panes fit", () => {
-    assert.equal(calculatePreviewLayout(79), null);
-    assert.deepEqual(calculatePreviewLayout(80), { leftWidth: 33, rightWidth: 44 });
-    assert.deepEqual(calculatePreviewLayout(120), { leftWidth: 50, rightWidth: 67 });
+test("previewLayout only enables preview when both panes fit", () => {
+    assert.equal(previewLayout(79), null);
+    assert.deepEqual(previewLayout(80), { leftWidth: 33, rightWidth: 44 });
+    assert.deepEqual(previewLayout(120), { leftWidth: 50, rightWidth: 67 });
 });
 
 test("padToWidth truncates long text to the requested display width", () => {

@@ -108,23 +108,23 @@ export function sumSessionCost(entries: readonly SessionEntry[]): number {
     return total;
 }
 
-export function isApiKeyBilled<TModel extends { provider: string }>(
-    ctx: {
-        model: TModel | undefined;
+export function isApiKeyBilled<Model extends { provider: string }>(
+    context: {
+        model: Model | undefined;
 
         modelRegistry: {
-            find(provider: string, id: string): TModel | undefined;
-            isUsingOAuth(model: TModel): boolean;
+            find(provider: string, id: string): Model | undefined;
+            isUsingOAuth(model: Model): boolean;
         };
     },
     route: FooterRoute | undefined,
 ): boolean {
-    let model = ctx.model;
-    if (route !== undefined) model = ctx.modelRegistry.find(route.provider, route.id) ?? model;
+    let model = context.model;
+    if (route !== undefined) model = context.modelRegistry.find(route.provider, route.id) ?? model;
     if (model === undefined) return false;
     if (SUBSCRIPTION_API_KEY_PROVIDERS.has(model.provider)) return false;
 
-    return !ctx.modelRegistry.isUsingOAuth(model);
+    return !context.modelRegistry.isUsingOAuth(model);
 }
 
 // Every session append moves the leaf, so session and leaf identify the entry set.

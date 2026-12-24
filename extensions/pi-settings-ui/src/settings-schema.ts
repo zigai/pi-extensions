@@ -260,227 +260,14 @@ function schemaArray(schema: SchemaObject, key: string): readonly JsonValue[] | 
     return isJsonArray(value) ? value : undefined;
 }
 
-function resolveJsonPointer(root: SchemaObject, reference: string): JsonValue | undefined {
-    if (!reference.startsWith("#/")) return undefined;
-
-    let current: JsonValue = root;
-
-    for (const encodedSegment of reference.slice(2).split("/")) {
-        const segment = encodedSegment.replaceAll("~1", "/").replaceAll("~0", "~");
-        const object = parseSchemaObject(current);
-        const next = object?.[segment];
-        if (next === undefined) return undefined;
-
-        current = next;
-    }
-
-    return current;
+function compactExtensionTitle(title: string): string {
+    return title.replace(/^pi[\s_-]+/i, "").trim() || title;
 }
 
-function findSchemaById(value: JsonValue, id: string, depth = 0): JsonValue | undefined {
-    if (depth > 64) return undefined;
-
-    if (isJsonArray(value)) {
-        for (const child of value) {
-            const match = findSchemaById(child, id, depth + 1);
-            if (match !== undefined) return match;
-        }
-
-        return undefined;
-    }
-
-    const object = parseSchemaObject(value);
-    if (object === undefined) return undefined;
-    if (object.$id === id) return object;
-
-    for (const child of Object.values(object)) {
-        const match = findSchemaById(child, id, depth + 1);
-        if (match !== undefined) return match;
-    }
-
-    return undefined;
-}
-
-function resolveSchemaReference(root: SchemaObject, reference: string): JsonValue | undefined {
-    return reference.startsWith("#/")
-        ? resolveJsonPointer(root, reference)
-        : findSchemaById(root, reference);
-}
-
-function resolveSchemaNode(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-    references: ReadonlySet<string> = new Set(),
-): JsonValue | undefined {
-    const schema = parseSchemaObject(value);
-    if (schema === undefined) return isJsonBoolean(value) ? value : undefined;
-    if (!isJsonString(schema.$ref)) return schema;
-    if (references.has(schema.$ref)) return undefined;
-
-    const target = resolveSchemaReference(root, schema.$ref);
-    if (target === undefined) return undefined;
-    return resolveSchemaNode(root, target, new Set([...references, schema.$ref]));
-}
-
-function choiceValues(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-): readonly JsonPrimitive[] | undefined {
-    const resolved = resolveSchemaNode(root, value);
-    const schema = parseSchemaObject(resolved);
-    if (schema === undefined) return undefined;
-    if (isJsonPrimitive(schema.const)) return [schema.const];
-
-    const enumeration = schemaArray(schema, "enum");
-    if (enumeration !== undefined && enumeration.every(isJsonPrimitive)) {
-        return enumeration;
-    }
-
-    const branches = schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf");
-    if (branches === undefined || branches.length === 0) return undefined;
-
-    const choices: JsonPrimitive[] = [];
-    for (const branch of branches) {
-        const branchChoices = choiceValues(root, branch);
-        if (branchChoices === undefined) return undefined;
-
-        for (const choice of branchChoices) {
-            if (!choices.some((candidate) => Object.is(candidate, choice))) choices.push(choice);
-        }
-    }
-
-    return choices;
-}
-
-function constraintSummary(schema: SchemaObject): string {
-    const constraints: string[] = [];
-
-    const labels: ReadonlyArray<readonly [string, string]> = [
-        ["minimum", "min"],
-        ["exclusiveMinimum", ">"],
-        ["maximum", "max"],
-        ["exclusiveMaximum", "<"],
-        ["multipleOf", "step"],
-        ["minLength", "min length"],
-        ["maxLength", "max length"],
-        ["minItems", "min items"],
-        ["maxItems", "max items"],
-        ["format", "format"],
-    ];
-    for (const [key, label] of labels) {
-        const value = schema[key];
-        if (isJsonNumber(value) || isJsonString(value)) {
-            constraints.push(`${label}: ${String(value)}`);
-        }
-    }
-
-    if (isJsonString(schema.pattern)) constraints.push(`pattern: ${schema.pattern}`);
-    if (schema.uniqueItems === true) constraints.push("unique items");
-    return constraints.join(" • ");
-}
-
-function resolvedSchemaObject(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-): SchemaObject | undefined {
-    return parseSchemaObject(resolveSchemaNode(root, value));
-}
-
-function isStringValueSchema(root: SchemaObject, value: JsonValue | undefined): boolean {
-    if (resolvedSchemaObject(root, value)?.type === "string") return true;
-
-    const choices = choiceValues(root, value);
-    return choices !== undefined && choices.length > 0 && choices.every(isJsonString);
-}
-
-function isStringArraySchema(root: SchemaObject, value: JsonValue | undefined): boolean {
-    const schema = resolvedSchemaObject(root, value);
-    return schema?.type === "array" && isStringValueSchema(root, schema.items);
-}
-
-function fixedObjectProperties(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-): SchemaObject | undefined {
-    const resolved = resolveSchemaNode(root, value);
-    const schema = parseSchemaObject(resolved);
-    if (schema === undefined || schema.type !== "object") return undefined;
-    if (parseSchemaObject(schema.patternProperties) !== undefined) return undefined;
-
-    const properties = parseSchemaObject(schema.properties);
-    return properties;
-}
-
-function conditionalChoiceDefaults(
-    root: SchemaObject,
-    parentSchema: SchemaObject,
-    propertyKey: string,
-): SettingsField["choiceDefaults"] {
-    const defaults = new Map<JsonPrimitive, Record<string, JsonValue>>();
-    for (const rawBranch of schemaArray(parentSchema, "allOf") ?? []) {
-        const branch = resolvedSchemaObject(root, rawBranch);
-        const condition = resolvedSchemaObject(root, branch?.if);
-        const conditionProperties = parseSchemaObject(condition?.properties);
-        const conditionProperty = resolvedSchemaObject(root, conditionProperties?.[propertyKey]);
-        if (conditionProperty === undefined || !isJsonPrimitive(conditionProperty.const)) continue;
-
-        const consequence = resolvedSchemaObject(root, branch?.then);
-        const consequenceProperties = parseSchemaObject(consequence?.properties);
-        if (consequenceProperties === undefined) continue;
-
-        const siblingValues = defaults.get(conditionProperty.const) ?? {};
-        for (const [key, rawProperty] of Object.entries(consequenceProperties)) {
-            if (key === propertyKey) continue;
-
-            const property = resolvedSchemaObject(root, rawProperty);
-            if (property !== undefined && isJsonValue(property.default)) {
-                siblingValues[key] = structuredClone(property.default);
-            }
-        }
-
-        if (Object.keys(siblingValues).length > 0) {
-            defaults.set(conditionProperty.const, siblingValues);
-        }
-    }
-
-    return [...defaults].map(([choice, siblingValues]) => ({ choice, siblingValues }));
-}
-
-function listPresentation(
-    root: SchemaObject,
-    schema: SchemaObject,
-): Extract<SettingsControl, { readonly _tag: "ListControl" }>["presentation"] {
-    const itemSchema = resolvedSchemaObject(root, schema.items);
-    if (itemSchema !== undefined && isStringValueSchema(root, itemSchema)) {
-        return { _tag: "StringListPresentation" };
-    }
-
-    if (itemSchema?.type !== "object") return { _tag: "GenericListPresentation" };
-
-    const properties = fixedObjectProperties(root, itemSchema);
-    if (properties === undefined || Object.keys(properties).length !== 2) {
-        return { _tag: "GenericListPresentation" };
-    }
-
-    const groupKeys = Object.entries(properties)
-        .filter(([, property]) => resolvedSchemaObject(root, property)?.type === "string")
-        .map(([key]) => key);
-    const valuesKeys = Object.entries(properties)
-        .filter(([, property]) => isStringArraySchema(root, property))
-        .map(([key]) => key);
-    const groupKey = groupKeys[0];
-    const valuesKey = valuesKeys[0];
-
-    if (
-        groupKeys.length !== 1 ||
-        valuesKeys.length !== 1 ||
-        groupKey === undefined ||
-        valuesKey === undefined
-    ) {
-        return { _tag: "GenericListPresentation" };
-    }
-
-    return { _tag: "GroupedStringListPresentation", groupKey, valuesKey };
+function contextualSettingLabel(label: string, extensionName: string): string {
+    const prefix = compactExtensionTitle(extensionName);
+    if (!label.toLocaleLowerCase().startsWith(`${prefix.toLocaleLowerCase()} `)) return label;
+    return formatSettingLabel(label.slice(prefix.length + 1));
 }
 
 function schemaHasType(schema: SchemaObject, type: string): boolean {
@@ -532,375 +319,662 @@ function textSuggestions(schema: SchemaObject): readonly string[] {
     return suggestions;
 }
 
-function settingsValueNode(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-    key: string,
-    required: boolean,
-    references: ReadonlySet<string>,
-): SettingsValueNode {
-    const schema = resolvedSchemaObject(root, value) ?? parseSchemaObject(value) ?? {};
-    const fallbackDescription = "No description was provided by the extension.";
+function findSchemaById(value: JsonValue, id: string, depth = 0): JsonValue | undefined {
+    if (depth > 64) return undefined;
 
-    // oxlint-disable-next-line no-use-before-define -- Node and control normalization recurse.
-    const nodeDefault = defaultForSchema(root, value);
+    if (isJsonArray(value)) {
+        for (const child of value) {
+            const match = findSchemaById(child, id, depth + 1);
+            if (match !== undefined) return match;
+        }
 
-    return {
-        label: schemaTitle(schema, key),
-        description: schemaDescription(schema, fallbackDescription),
-        constraints: constraintSummary(schema),
-        required,
-        defaultValue: nodeDefault === NO_DEFAULT ? undefined : nodeDefault,
-        // oxlint-disable-next-line no-use-before-define -- Node and control normalization recurse.
-        control: controlForSchema(root, value, references),
-    };
-}
-
-function objectVariantLabel(root: SchemaObject, value: JsonValue | undefined): string | undefined {
-    const properties = fixedObjectProperties(root, value);
-    if (properties === undefined) return undefined;
-
-    for (const property of Object.values(properties)) {
-        const choices = choiceValues(root, property);
-        if (choices?.length !== 1) continue;
-
-        const choice = choices[0];
-        if (isJsonString(choice)) return formatSettingLabel(choice);
-        if (choice !== undefined) return String(choice);
+        return undefined;
     }
 
-    const schema = resolvedSchemaObject(root, value);
-    const required = (schemaArray(schema ?? {}, "required") ?? []).filter(isJsonString);
-    const semanticKeys = required.filter((key) => key !== "args" && key !== "fact");
-    const semanticKey = semanticKeys.length === 1 ? semanticKeys[0] : undefined;
-    if (semanticKey !== undefined) return formatSettingLabel(semanticKey);
+    const object = parseSchemaObject(value);
+    if (object === undefined) return undefined;
+    if (object.$id === id) return object;
 
-    const onlyKey = required.length === 1 ? required[0] : undefined;
-    if (onlyKey !== undefined) return formatSettingLabel(onlyKey);
+    for (const child of Object.values(object)) {
+        const match = findSchemaById(child, id, depth + 1);
+        if (match !== undefined) return match;
+    }
+
     return undefined;
 }
 
-function unionVariantLabel(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-    index: number,
-): string {
-    const schema = resolvedSchemaObject(root, value) ?? parseSchemaObject(value);
-    if (isJsonString(schema?.title) && schema.title.trim() !== "") {
-        return schema.title.trim();
+function constraintSummary(schema: SchemaObject): string {
+    const constraints: string[] = [];
+
+    const labels: ReadonlyArray<readonly [string, string]> = [
+        ["minimum", "min"],
+        ["exclusiveMinimum", ">"],
+        ["maximum", "max"],
+        ["exclusiveMaximum", "<"],
+        ["multipleOf", "step"],
+        ["minLength", "min length"],
+        ["maxLength", "max length"],
+        ["minItems", "min items"],
+        ["maxItems", "max items"],
+        ["format", "format"],
+    ];
+    for (const [key, label] of labels) {
+        const value = schema[key];
+        if (isJsonNumber(value) || isJsonString(value)) {
+            constraints.push(`${label}: ${String(value)}`);
+        }
     }
 
-    const objectLabel = objectVariantLabel(root, value);
-    if (objectLabel !== undefined) return objectLabel;
-
-    const choices = choiceValues(root, value);
-    if (choices?.length === 1) {
-        const choice = choices[0];
-        if (choice === null) return "None";
-        return isJsonString(choice) ? formatSettingLabel(choice) : String(choice);
-    }
-
-    if (schema !== undefined) {
-        if (schemaHasType(schema, "null")) return "None";
-        if (schemaHasType(schema, "array")) return "List";
-        if (schemaHasType(schema, "object")) return "Object";
-        if (schemaHasType(schema, "boolean")) return "Boolean";
-        if (schemaHasType(schema, "integer")) return "Integer";
-        if (schemaHasType(schema, "number")) return "Number";
-        if (schemaHasType(schema, "string")) return "Text";
-    }
-
-    return `Option ${index + 1}`;
+    if (isJsonString(schema.pattern)) constraints.push(`pattern: ${schema.pattern}`);
+    if (schema.uniqueItems === true) constraints.push("unique items");
+    return constraints.join(" • ");
 }
 
-function mapControlForSchema(
-    root: SchemaObject,
-    schema: SchemaObject,
-    references: ReadonlySet<string>,
-): Extract<SettingsControl, { readonly _tag: "MapControl" }> | undefined {
-    const properties = parseSchemaObject(schema.properties);
-    if (properties !== undefined && Object.keys(properties).length > 0) return undefined;
+class SchemaNormalizer {
+    private readonly root: SchemaDocument;
 
-    const patterns = parseSchemaObject(schema.patternProperties);
-    if (patterns !== undefined) {
-        const entries = Object.entries(patterns);
-        const entry = entries[0];
-        if (entries.length !== 1 || entry === undefined) return undefined;
-
-        return {
-            _tag: "MapControl",
-            value: settingsValueNode(root, entry[1], "Value", false, references),
-            keyPattern: entry[0],
-        };
+    constructor(root: SchemaDocument) {
+        this.root = root;
     }
 
-    const additionalProperties = parseSchemaObject(schema.additionalProperties);
-    if (additionalProperties === undefined) return undefined;
+    defaultDocument(): JsonObject {
+        const defaults: Record<string, JsonValue> = {};
+        for (const [key, childSchema] of Object.entries(this.root.properties)) {
+            const childDefault = this.defaultForSchema(childSchema);
+            if (childDefault !== NO_DEFAULT) defaults[key] = childDefault;
+        }
 
-    return {
-        _tag: "MapControl",
-        value: settingsValueNode(root, additionalProperties, "Value", false, references),
-        keyPattern: undefined,
-    };
-}
+        return defaults;
+    }
 
-function stringOnlySchema(root: SchemaObject, value: JsonValue | undefined, depth = 0): boolean {
-    if (depth > 64) return false;
+    fields(extensionName: string): readonly SettingsField[] {
+        const fields: SettingsField[] = [];
+        const rootRequired = new Set(
+            (schemaArray(this.root, "required") ?? []).filter(isJsonString),
+        );
+        this.visitProperties(
+            this.root.properties,
+            [],
+            rootRequired,
+            this.root,
+            extensionName,
+            fields,
+        );
 
-    const schema = resolvedSchemaObject(root, value);
-    if (schema === undefined) return false;
-    if (schemaHasType(schema, "string")) return true;
+        return fields;
+    }
 
-    const choices = choiceValues(root, schema);
-    if (choices !== undefined) return choices.every(isJsonString);
+    private visitProperties(
+        properties: SchemaObject,
+        prefix: readonly string[],
+        requiredNames: ReadonlySet<string>,
+        parentSchema: SchemaObject,
+        extensionName: string,
+        fields: SettingsField[],
+    ): void {
+        for (const [key, rawSchema] of Object.entries(properties)) {
+            if (prefix.length === 0 && key === "$schema") continue;
 
-    const branches = schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf");
-    return (
-        branches !== undefined &&
-        branches.length > 0 &&
-        branches.every((branch) => stringOnlySchema(root, branch, depth + 1))
-    );
-}
+            const resolved = this.resolveSchemaNode(rawSchema);
+            const schema = parseSchemaObject(resolved) ?? parseSchemaObject(rawSchema);
+            const path = [...prefix, key];
+            const nestedProperties = this.fixedObjectProperties(rawSchema);
+            if (
+                nestedProperties !== undefined &&
+                settingsControlHint(schema ?? {}) !== "json-editor"
+            ) {
+                const nestedRequired = new Set(
+                    (schemaArray(schema ?? {}, "required") ?? []).filter(isJsonString),
+                );
+                this.visitProperties(
+                    nestedProperties,
+                    path,
+                    nestedRequired,
+                    schema ?? {},
+                    extensionName,
+                    fields,
+                );
+                continue;
+            }
 
-function stringSuggestionsForSchema(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-): readonly string[] {
-    const suggestions: string[] = [];
+            const fallbackDescription = "No description was provided by the extension.";
+            const label = schema === undefined ? schemaTitle({}, key) : schemaTitle(schema, key);
 
-    function visit(candidate: JsonValue | undefined, depth: number): void {
-        if (depth > 64) return;
+            fields.push({
+                path,
+                label: contextualSettingLabel(label, extensionName),
+                description:
+                    schema === undefined
+                        ? fallbackDescription
+                        : schemaDescription(schema, fallbackDescription),
+                constraints: schema === undefined ? "" : constraintSummary(schema),
+                required: requiredNames.has(key),
+                control: this.controlForSchema(rawSchema),
+                choiceDefaults: this.conditionalChoiceDefaults(parentSchema, key),
+            });
+        }
+    }
 
-        const schema = resolvedSchemaObject(root, candidate);
-        if (schema === undefined) return;
+    private resolveJsonPointer(reference: string): JsonValue | undefined {
+        if (!reference.startsWith("#/")) return undefined;
 
-        for (const example of schemaArray(schema, "examples") ?? []) {
-            if (isJsonString(example) && !suggestions.includes(example)) {
-                suggestions.push(example);
+        let current: JsonValue = this.root;
+
+        for (const encodedSegment of reference.slice(2).split("/")) {
+            const segment = encodedSegment.replaceAll("~1", "/").replaceAll("~0", "~");
+            const object = parseSchemaObject(current);
+            const next = object?.[segment];
+            if (next === undefined) return undefined;
+
+            current = next;
+        }
+
+        return current;
+    }
+
+    private resolveSchemaReference(reference: string): JsonValue | undefined {
+        return reference.startsWith("#/")
+            ? this.resolveJsonPointer(reference)
+            : findSchemaById(this.root, reference);
+    }
+
+    private resolveSchemaNode(
+        value: JsonValue | undefined,
+        references: ReadonlySet<string> = new Set(),
+    ): JsonValue | undefined {
+        const schema = parseSchemaObject(value);
+        if (schema === undefined) return isJsonBoolean(value) ? value : undefined;
+        if (!isJsonString(schema.$ref)) return schema;
+        if (references.has(schema.$ref)) return undefined;
+
+        const target = this.resolveSchemaReference(schema.$ref);
+        if (target === undefined) return undefined;
+        return this.resolveSchemaNode(target, new Set([...references, schema.$ref]));
+    }
+
+    private resolvedSchemaObject(value: JsonValue | undefined): SchemaObject | undefined {
+        return parseSchemaObject(this.resolveSchemaNode(value));
+    }
+
+    private choiceValues(value: JsonValue | undefined): readonly JsonPrimitive[] | undefined {
+        const resolved = this.resolveSchemaNode(value);
+        const schema = parseSchemaObject(resolved);
+        if (schema === undefined) return undefined;
+        if (isJsonPrimitive(schema.const)) return [schema.const];
+
+        const enumeration = schemaArray(schema, "enum");
+        if (enumeration !== undefined && enumeration.every(isJsonPrimitive)) {
+            return enumeration;
+        }
+
+        const branches = schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf");
+        if (branches === undefined || branches.length === 0) return undefined;
+
+        const choices: JsonPrimitive[] = [];
+        for (const branch of branches) {
+            const branchChoices = this.choiceValues(branch);
+            if (branchChoices === undefined) return undefined;
+
+            for (const choice of branchChoices) {
+                if (!choices.some((candidate) => Object.is(candidate, choice)))
+                    choices.push(choice);
             }
         }
 
-        const choices = choiceValues(root, schema);
-        if (choices !== undefined) {
-            for (const choice of choices) {
-                if (isJsonString(choice) && !suggestions.includes(choice)) {
-                    suggestions.push(choice);
+        return choices;
+    }
+
+    private isStringValueSchema(value: JsonValue | undefined): boolean {
+        if (this.resolvedSchemaObject(value)?.type === "string") return true;
+
+        const choices = this.choiceValues(value);
+        return choices !== undefined && choices.length > 0 && choices.every(isJsonString);
+    }
+
+    private isStringArraySchema(value: JsonValue | undefined): boolean {
+        const schema = this.resolvedSchemaObject(value);
+        return schema?.type === "array" && this.isStringValueSchema(schema.items);
+    }
+
+    private fixedObjectProperties(value: JsonValue | undefined): SchemaObject | undefined {
+        const resolved = this.resolveSchemaNode(value);
+        const schema = parseSchemaObject(resolved);
+        if (schema === undefined || schema.type !== "object") return undefined;
+        if (parseSchemaObject(schema.patternProperties) !== undefined) return undefined;
+
+        return parseSchemaObject(schema.properties);
+    }
+
+    private conditionalChoiceDefaults(
+        parentSchema: SchemaObject,
+        propertyKey: string,
+    ): SettingsField["choiceDefaults"] {
+        const defaults = new Map<JsonPrimitive, Record<string, JsonValue>>();
+        for (const rawBranch of schemaArray(parentSchema, "allOf") ?? []) {
+            const branch = this.resolvedSchemaObject(rawBranch);
+            const condition = this.resolvedSchemaObject(branch?.if);
+            const conditionProperties = parseSchemaObject(condition?.properties);
+            const conditionProperty = this.resolvedSchemaObject(conditionProperties?.[propertyKey]);
+            if (conditionProperty === undefined || !isJsonPrimitive(conditionProperty.const)) {
+                continue;
+            }
+
+            const consequence = this.resolvedSchemaObject(branch?.then);
+            const consequenceProperties = parseSchemaObject(consequence?.properties);
+            if (consequenceProperties === undefined) continue;
+
+            const siblingValues = defaults.get(conditionProperty.const) ?? {};
+            for (const [key, rawProperty] of Object.entries(consequenceProperties)) {
+                if (key === propertyKey) continue;
+
+                const property = this.resolvedSchemaObject(rawProperty);
+                if (property !== undefined && isJsonValue(property.default)) {
+                    siblingValues[key] = structuredClone(property.default);
                 }
             }
 
-            return;
+            if (Object.keys(siblingValues).length > 0) {
+                defaults.set(conditionProperty.const, siblingValues);
+            }
         }
 
-        for (const branch of schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf") ?? []) {
-            visit(branch, depth + 1);
-        }
+        return [...defaults].map(([choice, siblingValues]) => ({ choice, siblingValues }));
     }
 
-    visit(value, 0);
+    private listPresentation(
+        schema: SchemaObject,
+    ): Extract<SettingsControl, { readonly _tag: "ListControl" }>["presentation"] {
+        const itemSchema = this.resolvedSchemaObject(schema.items);
+        if (itemSchema !== undefined && this.isStringValueSchema(itemSchema)) {
+            return { _tag: "StringListPresentation" };
+        }
 
-    return suggestions;
-}
+        if (itemSchema?.type !== "object") return { _tag: "GenericListPresentation" };
 
-function controlForSchema(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-    references: ReadonlySet<string> = new Set(),
-): SettingsControl {
-    if (value === false) {
+        const properties = this.fixedObjectProperties(itemSchema);
+        if (properties === undefined || Object.keys(properties).length !== 2) {
+            return { _tag: "GenericListPresentation" };
+        }
+
+        const groupKeys = Object.entries(properties)
+            .filter(([, property]) => this.resolvedSchemaObject(property)?.type === "string")
+            .map(([key]) => key);
+        const valuesKeys = Object.entries(properties)
+            .filter(([, property]) => this.isStringArraySchema(property))
+            .map(([key]) => key);
+        const groupKey = groupKeys[0];
+        const valuesKey = valuesKeys[0];
+
+        if (
+            groupKeys.length !== 1 ||
+            valuesKeys.length !== 1 ||
+            groupKey === undefined ||
+            valuesKey === undefined
+        ) {
+            return { _tag: "GenericListPresentation" };
+        }
+
+        return { _tag: "GroupedStringListPresentation", groupKey, valuesKey };
+    }
+
+    private settingsValueNode(
+        value: JsonValue | undefined,
+        key: string,
+        required: boolean,
+        references: ReadonlySet<string>,
+    ): SettingsValueNode {
+        const schema = this.resolvedSchemaObject(value) ?? parseSchemaObject(value) ?? {};
+        const fallbackDescription = "No description was provided by the extension.";
+        const nodeDefault = this.defaultForSchema(value);
+
         return {
-            _tag: "ReadOnlyControl",
-            reason: "This schema does not accept a value.",
-            fixedValue: undefined,
+            label: schemaTitle(schema, key),
+            description: schemaDescription(schema, fallbackDescription),
+            constraints: constraintSummary(schema),
+            required,
+            defaultValue: nodeDefault === NO_DEFAULT ? undefined : nodeDefault,
+            control: this.controlForSchema(value, references),
         };
     }
 
-    if (value === true) return { _tag: "JsonControl", expected: "JSON value" };
+    private objectVariantLabel(value: JsonValue | undefined): string | undefined {
+        const properties = this.fixedObjectProperties(value);
+        if (properties === undefined) return undefined;
 
-    const incoming = parseSchemaObject(value);
-    if (isJsonString(incoming?.$ref)) {
-        if (references.has(incoming.$ref)) {
-            return { _tag: "JsonControl", expected: "recursive JSON value" };
+        for (const property of Object.values(properties)) {
+            const choices = this.choiceValues(property);
+            if (choices?.length !== 1) continue;
+
+            const choice = choices[0];
+            if (isJsonString(choice)) return formatSettingLabel(choice);
+            if (choice !== undefined) return String(choice);
         }
 
-        const target = resolveSchemaReference(root, incoming.$ref);
-        if (target === undefined) {
-            return { _tag: "JsonControl", expected: "JSON value for an unresolved schema" };
+        const schema = this.resolvedSchemaObject(value);
+        const required = (schemaArray(schema ?? {}, "required") ?? []).filter(isJsonString);
+        const semanticKeys = required.filter((key) => key !== "args" && key !== "fact");
+        const semanticKey = semanticKeys.length === 1 ? semanticKeys[0] : undefined;
+        if (semanticKey !== undefined) return formatSettingLabel(semanticKey);
+
+        const onlyKey = required.length === 1 ? required[0] : undefined;
+        if (onlyKey !== undefined) return formatSettingLabel(onlyKey);
+        return undefined;
+    }
+
+    private unionVariantLabel(value: JsonValue | undefined, index: number): string {
+        const schema = this.resolvedSchemaObject(value) ?? parseSchemaObject(value);
+        if (isJsonString(schema?.title) && schema.title.trim() !== "") {
+            return schema.title.trim();
         }
 
-        return controlForSchema(root, target, new Set([...references, incoming.$ref]));
+        const objectLabel = this.objectVariantLabel(value);
+        if (objectLabel !== undefined) return objectLabel;
+
+        const choices = this.choiceValues(value);
+        if (choices?.length === 1) {
+            const choice = choices[0];
+            if (choice === null) return "None";
+            return isJsonString(choice) ? formatSettingLabel(choice) : String(choice);
+        }
+
+        if (schema !== undefined) {
+            if (schemaHasType(schema, "null")) return "None";
+            if (schemaHasType(schema, "array")) return "List";
+            if (schemaHasType(schema, "object")) return "Object";
+            if (schemaHasType(schema, "boolean")) return "Boolean";
+            if (schemaHasType(schema, "integer")) return "Integer";
+            if (schemaHasType(schema, "number")) return "Number";
+            if (schemaHasType(schema, "string")) return "Text";
+        }
+
+        return `Option ${index + 1}`;
     }
 
-    const resolved = resolveSchemaNode(root, value);
-    const schema = parseSchemaObject(resolved);
-    if (schema === undefined) {
-        return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
-    }
+    private mapControlForSchema(
+        schema: SchemaObject,
+        references: ReadonlySet<string>,
+    ): Extract<SettingsControl, { readonly _tag: "MapControl" }> | undefined {
+        const properties = parseSchemaObject(schema.properties);
+        if (properties !== undefined && Object.keys(properties).length > 0) return undefined;
 
-    if (schema.readOnly === true) {
+        const patterns = parseSchemaObject(schema.patternProperties);
+        if (patterns !== undefined) {
+            const entries = Object.entries(patterns);
+            const entry = entries[0];
+            if (entries.length !== 1 || entry === undefined) return undefined;
+
+            return {
+                _tag: "MapControl",
+                value: this.settingsValueNode(entry[1], "Value", false, references),
+                keyPattern: entry[0],
+            };
+        }
+
+        const additionalProperties = parseSchemaObject(schema.additionalProperties);
+        if (additionalProperties === undefined) return undefined;
+
         return {
-            _tag: "ReadOnlyControl",
-            reason: "The extension marks this setting read-only.",
-            fixedValue: undefined,
+            _tag: "MapControl",
+            value: this.settingsValueNode(additionalProperties, "Value", false, references),
+            keyPattern: undefined,
         };
     }
 
-    if (settingsControlHint(schema) === "json-editor") {
-        return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
+    private stringOnlySchema(value: JsonValue | undefined, depth = 0): boolean {
+        if (depth > 64) return false;
+
+        const schema = this.resolvedSchemaObject(value);
+        if (schema === undefined) return false;
+        if (schemaHasType(schema, "string")) return true;
+
+        const choices = this.choiceValues(schema);
+        if (choices !== undefined) return choices.every(isJsonString);
+
+        const branches = schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf");
+        return (
+            branches !== undefined &&
+            branches.length > 0 &&
+            branches.every((branch) => this.stringOnlySchema(branch, depth + 1))
+        );
     }
 
-    const choices = choiceValues(root, resolved);
-    if (choices !== undefined) {
-        if (choices.length === 1) {
+    private stringSuggestionsForSchema(value: JsonValue | undefined): readonly string[] {
+        const suggestions: string[] = [];
+
+        const visit = (candidate: JsonValue | undefined, depth: number): void => {
+            if (depth > 64) return;
+
+            const schema = this.resolvedSchemaObject(candidate);
+            if (schema === undefined) return;
+
+            for (const example of schemaArray(schema, "examples") ?? []) {
+                if (isJsonString(example) && !suggestions.includes(example)) {
+                    suggestions.push(example);
+                }
+            }
+
+            const choices = this.choiceValues(schema);
+            if (choices !== undefined) {
+                for (const choice of choices) {
+                    if (isJsonString(choice) && !suggestions.includes(choice)) {
+                        suggestions.push(choice);
+                    }
+                }
+
+                return;
+            }
+
+            for (const branch of schemaArray(schema, "anyOf") ??
+                schemaArray(schema, "oneOf") ??
+                []) {
+                visit(branch, depth + 1);
+            }
+        };
+
+        visit(value, 0);
+
+        return suggestions;
+    }
+
+    private controlForSchema(
+        value: JsonValue | undefined,
+        references: ReadonlySet<string> = new Set(),
+    ): SettingsControl {
+        if (value === false) {
             return {
                 _tag: "ReadOnlyControl",
-                reason: "This setting has one fixed value.",
-                fixedValue: choices[0],
+                reason: "This schema does not accept a value.",
+                fixedValue: undefined,
             };
         }
 
-        const hint = settingsControlHint(schema);
-        let presentation: "combobox" | "segmented" | "select";
-        if (hint === "combobox" || hint === "segmented" || hint === "select") {
-            presentation = hint;
-        } else {
-            presentation = choices.length <= 6 ? "segmented" : "select";
+        if (value === true) return { _tag: "JsonControl", expected: "JSON value" };
+
+        const incoming = parseSchemaObject(value);
+        if (isJsonString(incoming?.$ref)) {
+            if (references.has(incoming.$ref)) {
+                return { _tag: "JsonControl", expected: "recursive JSON value" };
+            }
+
+            const target = this.resolveSchemaReference(incoming.$ref);
+            if (target === undefined) {
+                return { _tag: "JsonControl", expected: "JSON value for an unresolved schema" };
+            }
+
+            return this.controlForSchema(target, new Set([...references, incoming.$ref]));
         }
 
-        return { _tag: "ChoiceControl", choices, presentation };
-    }
+        const resolved = this.resolveSchemaNode(value);
+        const schema = parseSchemaObject(resolved);
+        if (schema === undefined) {
+            return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
+        }
 
-    const branches = schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf");
-    if (
-        branches !== undefined &&
-        branches.length > 0 &&
-        settingsControlHint(schema) === "combobox" &&
-        stringOnlySchema(root, resolved)
-    ) {
-        return {
-            _tag: "TextControl",
-            editor: "inline",
-            presentation: "combobox",
-            suggestions: stringSuggestionsForSchema(root, resolved),
-            minLength: 0,
-        };
-    }
+        if (schema.readOnly === true) {
+            return {
+                _tag: "ReadOnlyControl",
+                reason: "The extension marks this setting read-only.",
+                fixedValue: undefined,
+            };
+        }
 
-    if (branches !== undefined && branches.length > 0) {
-        return {
-            _tag: "UnionControl",
-            variants: branches.map((branch, index) => {
-                const label = unionVariantLabel(root, branch, index);
+        if (settingsControlHint(schema) === "json-editor") {
+            return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
+        }
+
+        const choices = this.choiceValues(resolved);
+        if (choices !== undefined) {
+            if (choices.length === 1) {
                 return {
-                    label,
-                    node: settingsValueNode(root, branch, label, true, references),
+                    _tag: "ReadOnlyControl",
+                    reason: "This setting has one fixed value.",
+                    fixedValue: choices[0],
                 };
-            }),
-        };
-    }
+            }
 
-    if (schemaHasType(schema, "boolean")) return { _tag: "BooleanControl" };
+            const hint = settingsControlHint(schema);
+            let presentation: "combobox" | "segmented" | "select";
+            if (hint === "combobox" || hint === "segmented" || hint === "select") {
+                presentation = hint;
+            } else {
+                presentation = choices.length <= 6 ? "segmented" : "select";
+            }
 
-    if (schemaHasType(schema, "string")) {
-        const presentation = textPresentationForSchema(schema);
-        return {
-            _tag: "TextControl",
-            editor: presentation === "textarea" ? "multiline" : "inline",
-            presentation,
-            suggestions: textSuggestions(schema),
-            minLength: numericSchemaValue(schema, "minLength") ?? 0,
-        };
-    }
-
-    if (schemaHasType(schema, "integer") || schemaHasType(schema, "number")) {
-        const minimum = numericSchemaValue(schema, "minimum");
-        const exclusiveMinimum = numericSchemaValue(schema, "exclusiveMinimum");
-        const maximum = numericSchemaValue(schema, "maximum");
-        const exclusiveMaximum = numericSchemaValue(schema, "exclusiveMaximum");
-        const hint = settingsControlHint(schema);
-        let presentation: "numeric" | "slider";
-
-        if (hint === "numeric" || hint === "slider") presentation = hint;
-        else {
-            const hasMinimum = minimum !== undefined || exclusiveMinimum !== undefined;
-            const hasMaximum = maximum !== undefined || exclusiveMaximum !== undefined;
-            presentation = hasMinimum && hasMaximum ? "slider" : "numeric";
+            return { _tag: "ChoiceControl", choices, presentation };
         }
 
-        return {
-            _tag: "NumberControl",
-            presentation,
-            integer: schemaHasType(schema, "integer"),
-            minimum,
-            exclusiveMinimum,
-            maximum,
-            exclusiveMaximum,
-            multipleOf: numericSchemaValue(schema, "multipleOf"),
-        };
-    }
+        const branches = schemaArray(schema, "anyOf") ?? schemaArray(schema, "oneOf");
+        if (
+            branches !== undefined &&
+            branches.length > 0 &&
+            settingsControlHint(schema) === "combobox" &&
+            this.stringOnlySchema(resolved)
+        ) {
+            return {
+                _tag: "TextControl",
+                editor: "inline",
+                presentation: "combobox",
+                suggestions: this.stringSuggestionsForSchema(resolved),
+                minLength: 0,
+            };
+        }
 
-    if (schemaHasType(schema, "array")) {
-        const itemSchema = schema.items;
+        if (branches !== undefined && branches.length > 0) {
+            return {
+                _tag: "UnionControl",
+                variants: branches.map((branch, index) => {
+                    const label = this.unionVariantLabel(branch, index);
+                    return {
+                        label,
+                        node: this.settingsValueNode(branch, label, true, references),
+                    };
+                }),
+            };
+        }
 
-        return {
-            _tag: "ListControl",
-            expected: "JSON array",
-            presentation: listPresentation(root, schema),
-            item: settingsValueNode(root, itemSchema, "Entry", true, references),
-            minItems: Math.max(0, numericSchemaValue(schema, "minItems") ?? 0),
-            maxItems: numericSchemaValue(schema, "maxItems"),
-        };
-    }
+        if (schemaHasType(schema, "boolean")) return { _tag: "BooleanControl" };
 
-    if (schemaHasType(schema, "null")) return { _tag: "NullControl" };
+        if (schemaHasType(schema, "string")) {
+            const presentation = textPresentationForSchema(schema);
+            return {
+                _tag: "TextControl",
+                editor: presentation === "textarea" ? "multiline" : "inline",
+                presentation,
+                suggestions: textSuggestions(schema),
+                minLength: numericSchemaValue(schema, "minLength") ?? 0,
+            };
+        }
 
-    if (schemaHasType(schema, "object") || parseSchemaObject(schema.properties) !== undefined) {
-        const mapControl = mapControlForSchema(root, schema, references);
-        if (mapControl !== undefined) return mapControl;
+        if (schemaHasType(schema, "integer") || schemaHasType(schema, "number")) {
+            const minimum = numericSchemaValue(schema, "minimum");
+            const exclusiveMinimum = numericSchemaValue(schema, "exclusiveMinimum");
+            const maximum = numericSchemaValue(schema, "maximum");
+            const exclusiveMaximum = numericSchemaValue(schema, "exclusiveMaximum");
+            const hint = settingsControlHint(schema);
+            let presentation: "numeric" | "slider";
 
-        const properties = parseSchemaObject(schema.properties);
-        if (properties !== undefined) {
-            const required = new Set((schemaArray(schema, "required") ?? []).filter(isJsonString));
+            if (hint === "numeric" || hint === "slider") presentation = hint;
+            else {
+                const hasMinimum = minimum !== undefined || exclusiveMinimum !== undefined;
+                const hasMaximum = maximum !== undefined || exclusiveMaximum !== undefined;
+                presentation = hasMinimum && hasMaximum ? "slider" : "numeric";
+            }
 
             return {
-                _tag: "ObjectControl",
-                properties: Object.entries(properties).map(([key, property]) => ({
-                    key,
-                    node: settingsValueNode(root, property, key, required.has(key), references),
-                })),
+                _tag: "NumberControl",
+                presentation,
+                integer: schemaHasType(schema, "integer"),
+                minimum,
+                exclusiveMinimum,
+                maximum,
+                exclusiveMaximum,
+                multipleOf: numericSchemaValue(schema, "multipleOf"),
             };
         }
 
-        return { _tag: "JsonControl", expected: "JSON object" };
+        if (schemaHasType(schema, "array")) {
+            const itemSchema = schema.items;
+
+            return {
+                _tag: "ListControl",
+                expected: "JSON array",
+                presentation: this.listPresentation(schema),
+                item: this.settingsValueNode(itemSchema, "Entry", true, references),
+                minItems: Math.max(0, numericSchemaValue(schema, "minItems") ?? 0),
+                maxItems: numericSchemaValue(schema, "maxItems"),
+            };
+        }
+
+        if (schemaHasType(schema, "null")) return { _tag: "NullControl" };
+
+        if (schemaHasType(schema, "object") || parseSchemaObject(schema.properties) !== undefined) {
+            const mapControl = this.mapControlForSchema(schema, references);
+            if (mapControl !== undefined) return mapControl;
+
+            const properties = parseSchemaObject(schema.properties);
+            if (properties !== undefined) {
+                const required = new Set(
+                    (schemaArray(schema, "required") ?? []).filter(isJsonString),
+                );
+
+                return {
+                    _tag: "ObjectControl",
+                    properties: Object.entries(properties).map(([key, property]) => ({
+                        key,
+                        node: this.settingsValueNode(property, key, required.has(key), references),
+                    })),
+                };
+            }
+
+            return { _tag: "JsonControl", expected: "JSON object" };
+        }
+
+        return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
     }
 
-    return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
-}
+    private defaultForSchema(value: JsonValue | undefined): JsonValue | typeof NO_DEFAULT {
+        const resolved = this.resolveSchemaNode(value);
+        const schema = parseSchemaObject(resolved);
+        if (schema === undefined || !("default" in schema) || !isJsonValue(schema.default)) {
+            return NO_DEFAULT;
+        }
 
-function defaultForSchema(
-    root: SchemaObject,
-    value: JsonValue | undefined,
-): JsonValue | typeof NO_DEFAULT {
-    const resolved = resolveSchemaNode(root, value);
-    const schema = parseSchemaObject(resolved);
-    if (schema === undefined || !("default" in schema) || !isJsonValue(schema.default)) {
-        return NO_DEFAULT;
+        const rawDefault = structuredClone(schema.default);
+        if (!isJsonObject(rawDefault)) return rawDefault;
+
+        const properties = this.fixedObjectProperties(resolved);
+        if (properties === undefined) return rawDefault;
+
+        const defaults = { ...rawDefault };
+        for (const [key, childSchema] of Object.entries(properties)) {
+            if (key in defaults) continue;
+
+            const childDefault = this.defaultForSchema(childSchema);
+            if (childDefault !== NO_DEFAULT) defaults[key] = childDefault;
+        }
+
+        return defaults;
     }
-
-    const rawDefault = structuredClone(schema.default);
-    if (!isJsonObject(rawDefault)) return rawDefault;
-
-    const properties = fixedObjectProperties(root, resolved);
-    if (properties === undefined) return rawDefault;
-
-    const defaults = { ...rawDefault };
-    for (const [key, childSchema] of Object.entries(properties)) {
-        if (key in defaults) continue;
-
-        const childDefault = defaultForSchema(root, childSchema);
-        if (childDefault !== NO_DEFAULT) defaults[key] = childDefault;
-    }
-
-    return defaults;
 }
 
 export function materializeSettingsValue(node: SettingsValueNode): JsonValue | undefined {
@@ -966,77 +1040,6 @@ export function materializeSettingsValue(node: SettingsValueNode): JsonValue | u
     }
 }
 
-function buildDefaultDocument(root: SchemaDocument) {
-    const defaults: Record<string, JsonValue> = {};
-    for (const [key, childSchema] of Object.entries(root.properties)) {
-        const childDefault = defaultForSchema(root, childSchema);
-        if (childDefault !== NO_DEFAULT) defaults[key] = childDefault;
-    }
-
-    return defaults;
-}
-
-function compactExtensionTitle(title: string): string {
-    return title.replace(/^pi[\s_-]+/i, "").trim() || title;
-}
-
-function contextualSettingLabel(label: string, extensionName: string): string {
-    const prefix = compactExtensionTitle(extensionName);
-    if (!label.toLocaleLowerCase().startsWith(`${prefix.toLocaleLowerCase()} `)) return label;
-    return formatSettingLabel(label.slice(prefix.length + 1));
-}
-
-function buildFields(root: SchemaDocument, extensionName: string): readonly SettingsField[] {
-    const fields: SettingsField[] = [];
-
-    function visit(
-        properties: SchemaObject,
-        prefix: readonly string[],
-        requiredNames: ReadonlySet<string>,
-        parentSchema: SchemaObject,
-    ): void {
-        for (const [key, rawSchema] of Object.entries(properties)) {
-            if (prefix.length === 0 && key === "$schema") continue;
-
-            const resolved = resolveSchemaNode(root, rawSchema);
-            const schema = parseSchemaObject(resolved) ?? parseSchemaObject(rawSchema);
-            const path = [...prefix, key];
-            const nestedProperties = fixedObjectProperties(root, rawSchema);
-            if (
-                nestedProperties !== undefined &&
-                settingsControlHint(schema ?? {}) !== "json-editor"
-            ) {
-                const nestedRequired = new Set(
-                    (schemaArray(schema ?? {}, "required") ?? []).filter(isJsonString),
-                );
-                visit(nestedProperties, path, nestedRequired, schema ?? {});
-                continue;
-            }
-
-            const fallbackDescription = "No description was provided by the extension.";
-            const label = schema === undefined ? schemaTitle({}, key) : schemaTitle(schema, key);
-
-            fields.push({
-                path,
-                label: contextualSettingLabel(label, extensionName),
-                description:
-                    schema === undefined
-                        ? fallbackDescription
-                        : schemaDescription(schema, fallbackDescription),
-                constraints: schema === undefined ? "" : constraintSummary(schema),
-                required: requiredNames.has(key),
-                control: controlForSchema(root, rawSchema),
-                choiceDefaults: conditionalChoiceDefaults(root, parentSchema, key),
-            });
-        }
-    }
-
-    const rootRequired = new Set((schemaArray(root, "required") ?? []).filter(isJsonString));
-    visit(root.properties, [], rootRequired, root);
-
-    return fields;
-}
-
 function extensionTitle(schemaTitleValue: string): string {
     const title = schemaTitleValue.replace(/ settings$/i, "").trim();
     return title === "" ? schemaTitleValue : title;
@@ -1082,7 +1085,8 @@ export function parseExtensionSettingsSchema(
 
     try {
         const title = extensionTitle(document.title);
-        const defaultDocument = buildDefaultDocument(document);
+        const normalizer = new SchemaNormalizer(document);
+        const defaultDocument = normalizer.defaultDocument();
         if (!Value.Check(document, defaultDocument)) {
             return { _tag: "InvalidSchema", message: "The schema defaults are invalid." };
         }
@@ -1098,7 +1102,7 @@ export function parseExtensionSettingsSchema(
                 schemaReference,
                 schema: document,
                 defaultDocument,
-                fields: buildFields(document, title),
+                fields: normalizer.fields(title),
             },
         };
     } catch {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate } from "node:timers/promises";
 
 import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteProvider } from "@earendil-works/pi-tui";
@@ -111,7 +111,7 @@ test("session shutdown awaits asynchronous provider cleanup exactly once", async
     const shutdown = app.emit("session_shutdown", { type: "session_shutdown" }).then(() => {
         finished = true;
     });
-    await nextTurn();
+    await setImmediate();
     assert.equal(calls, 1);
     assert.equal(finished, false);
     release();
@@ -375,7 +375,7 @@ test("failed editor or autocomplete installation rolls back its render patch and
         });
         const original = UserMessageComponent.prototype.render;
         await assert.rejects(app.emit("session_start", {}), new RegExp(`${failure} failure`));
-        await nextTurn();
+        await setImmediate();
         assert.equal(UserMessageComponent.prototype.render, original);
         assert.equal(editorFactory, undefined);
         assert.equal(disposed, 1);

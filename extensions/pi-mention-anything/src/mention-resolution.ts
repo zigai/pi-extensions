@@ -32,87 +32,174 @@ export type MentionSelections = {
     clear(): void;
 };
 
-/** Snapshots belong to exact editor occurrences. Edits overlapping one discard it. */
-export function createMentionSelections(): MentionSelections {
-    let previousText = "";
-    let snapshots: MentionSnapshot[] = [];
-    const reconcile = (text: string): void => {
-        if (text === previousText) return;
+export type MentionOccurrencePolicy = {
+    readonly maxEntries?: number;
+    readonly requireTrailingPunctuation: boolean;
+    readonly adjacentEditMode: "drop-matching-text" | "drop-adjacent-entry";
+};
+
+function occurrenceKey(sourceId: string, start: number): string {
+    return `${sourceId}\0${start}`;
+}
+
+export class MentionOccurrenceTracker {
+    private readonly policy: MentionOccurrencePolicy;
+    private previousText = "";
+    private entries = new Map<string, MentionSnapshot>();
+
+    constructor(policy: MentionOccurrencePolicy) {
+        this.policy = policy;
+    }
+
+    reconcile(text: string): boolean {
+        if (text === this.previousText) return false;
 
         let prefix = 0;
         while (
             prefix < text.length &&
-            prefix < previousText.length &&
-            text[prefix] === previousText[prefix]
+            prefix < this.previousText.length &&
+            text[prefix] === this.previousText[prefix]
         )
             prefix += 1;
 
         let suffix = 0;
         while (
             suffix < text.length - prefix &&
-            suffix < previousText.length - prefix &&
-            text[text.length - 1 - suffix] === previousText[previousText.length - 1 - suffix]
+            suffix < this.previousText.length - prefix &&
+            text[text.length - 1 - suffix] ===
+                this.previousText[this.previousText.length - 1 - suffix]
         )
             suffix += 1;
 
-        const oldEnd = previousText.length - suffix;
-        const delta = text.length - previousText.length;
-        let changedText = text.slice(prefix, text.length - suffix);
-        if (delta < 0) changedText = previousText.slice(prefix, oldEnd);
+        const oldEnd = this.previousText.length - suffix;
+        const delta = text.length - this.previousText.length;
+        const removed = this.previousText.slice(prefix, oldEnd);
+        const inserted = text.slice(prefix, text.length - suffix);
+        let changedText = inserted;
+        if (delta < 0) changedText = removed;
 
-        const ambiguous = new Set(
-            snapshots
-                .filter(
-                    (snapshot) =>
-                        delta !== 0 &&
-                        snapshot.end === prefix &&
-                        changedText.includes(snapshot.text),
+        const currentEntries = [...this.entries.values()];
+        let ambiguous: Set<string> | undefined;
+        if (this.policy.adjacentEditMode === "drop-matching-text") {
+            ambiguous = new Set(
+                currentEntries
+                    .filter(
+                        (entry) =>
+                            delta !== 0 && entry.end === prefix && changedText.includes(entry.text),
+                    )
+                    .map((entry) => entry.text),
+            );
+        }
+
+        const retained = new Map<string, MentionSnapshot>();
+        for (const entry of currentEntries) {
+            let updated = entry;
+
+            if (ambiguous !== undefined) {
+                if (ambiguous.has(entry.text)) continue;
+
+                if (entry.end <= prefix) {
+                    updated = entry;
+                } else if (entry.start >= oldEnd) {
+                    updated = { ...entry, start: entry.start + delta, end: entry.end + delta };
+                } else {
+                    continue;
+                }
+            } else if (entry.end <= prefix) {
+                if (
+                    entry.end === prefix &&
+                    (removed.includes(entry.text) || inserted.includes(entry.text))
                 )
-                .map((snapshot) => snapshot.text),
-        );
+                    continue;
+            } else if (entry.start >= oldEnd) {
+                updated = { ...entry, start: entry.start + delta, end: entry.end + delta };
+            } else {
+                continue;
+            }
 
-        snapshots = snapshots
-            .flatMap((snapshot) => {
-                if (ambiguous.has(snapshot.text)) return [];
-                if (snapshot.end <= prefix) return [snapshot];
+            if (text.slice(updated.start, updated.end) !== updated.text) continue;
+            if (!isTriggerBoundary(text, updated.start)) continue;
 
-                if (snapshot.start >= oldEnd)
-                    return [
-                        { ...snapshot, start: snapshot.start + delta, end: snapshot.end + delta },
-                    ];
+            if (this.policy.requireTrailingPunctuation) {
+                const adjacent = /^\S*/.exec(text.slice(updated.end))?.[0] ?? "";
+                if (!/^[.,;!?)}\]]*$/.test(adjacent)) continue;
+            }
 
-                return [];
-            })
-            .filter((snapshot) => {
-                if (text.slice(snapshot.start, snapshot.end) !== snapshot.text) return false;
-                if (!isTriggerBoundary(text, snapshot.start)) return false;
+            retained.set(occurrenceKey(updated.sourceId, updated.start), updated);
+        }
 
-                const adjacent = /^\S*/.exec(text.slice(snapshot.end))?.[0] ?? "";
-                return /^[.,;!?)}\]]*$/.test(adjacent);
-            });
-        previousText = text;
-    };
+        this.entries = retained;
+        this.previousText = text;
+        return true;
+    }
+
+    get(sourceId: string, start: number): MentionSnapshot | undefined {
+        return this.entries.get(occurrenceKey(sourceId, start));
+    }
+
+    delete(sourceId: string, start: number): void {
+        this.entries.delete(occurrenceKey(sourceId, start));
+    }
+
+    set(entry: MentionSnapshot): void {
+        this.entries.set(occurrenceKey(entry.sourceId, entry.start), {
+            ...entry,
+            path: structuredClone(entry.path),
+        });
+
+        const maxEntries = this.policy.maxEntries;
+        if (maxEntries !== undefined && this.entries.size > maxEntries) {
+            const oldest = this.entries.keys().next().value;
+            if (oldest !== undefined) this.entries.delete(oldest);
+        }
+    }
+
+    record(snapshot: MentionSnapshot, editorText: string): void {
+        this.reconcile(editorText);
+
+        for (const [key, existing] of this.entries) {
+            if (!(existing.end <= snapshot.start || existing.start >= snapshot.end)) {
+                this.entries.delete(key);
+            }
+        }
+
+        this.set(snapshot);
+    }
+
+    snapshot(text: string): readonly MentionSnapshot[] {
+        this.reconcile(text);
+
+        return [...this.entries.values()].map((entry) => ({
+            ...entry,
+            path: structuredClone(entry.path),
+        }));
+    }
+
+    clear(): void {
+        this.previousText = "";
+        this.entries.clear();
+    }
+}
+
+/** Snapshots belong to exact editor occurrences. Edits overlapping one discard it. */
+export function createMentionSelections(): MentionSelections {
+    const tracker = new MentionOccurrenceTracker({
+        requireTrailingPunctuation: true,
+        adjacentEditMode: "drop-matching-text",
+    });
 
     return {
-        reconcile,
+        reconcile(text: string): void {
+            tracker.reconcile(text);
+        },
         record(snapshot: MentionSnapshot, editorText: string): void {
-            reconcile(editorText);
-            snapshots = snapshots.filter(
-                (existing) => existing.end <= snapshot.start || existing.start >= snapshot.end,
-            );
-            snapshots.push({ ...snapshot, path: structuredClone(snapshot.path) });
+            tracker.record(snapshot, editorText);
         },
         snapshot(text: string): readonly MentionSnapshot[] {
-            reconcile(text);
-
-            return snapshots.map((snapshot) => ({
-                ...snapshot,
-                path: structuredClone(snapshot.path),
-            }));
+            return tracker.snapshot(text);
         },
         clear(): void {
-            previousText = "";
-            snapshots = [];
+            tracker.clear();
         },
     };
 }

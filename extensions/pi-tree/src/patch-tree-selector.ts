@@ -2,7 +2,7 @@ import { TreeSelectorComponent, type SessionTreeNode } from "@earendil-works/pi-
 import { getKeybindings, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import { patchTreeHeaderText, type TreeHeaderPatchTarget } from "./patch-tree-header.ts";
-import { calculatePreviewLayout, getPreviewText, padToWidth } from "./preview.ts";
+import { previewLayout, getPreviewText, padToWidth } from "./preview.ts";
 import {
     getPersistedMaxVisibleLines,
     getPersistedMode,
@@ -411,7 +411,7 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
             this: TreeListInstance,
             width: number,
         ): string[] {
-            const layout = calculatePreviewLayout(width);
+            const layout = previewLayout(width);
 
             applyConfiguredMaxVisibleLinesFromState(this, patchState);
             this[TREE_PREVIEW_LEFT_WIDTH_KEY] = undefined;
@@ -462,9 +462,9 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
 
                 if (flatNode !== undefined) {
                     const entry = flatNode.node.entry;
-                    const isSelected = index === selectedIndex;
+                    const selected = index === selectedIndex;
                     let cursor = "  ";
-                    if (isSelected) {
+                    if (selected) {
                         cursor = theme.fg("accent", "› ");
                     }
 
@@ -560,7 +560,7 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
                         );
                     }
 
-                    const content = this.getEntryDisplayText?.(flatNode.node, isSelected) ?? "";
+                    const content = this.getEntryDisplayText?.(flatNode.node, selected) ?? "";
                     leftLine =
                         cursor +
                         theme.fg("dim", prefix) +
@@ -570,7 +570,7 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
                         labelTimestamp +
                         content;
                     leftLine = padToWidth(leftLine, layout.leftWidth);
-                    if (isSelected) {
+                    if (selected) {
                         leftLine = theme.bg("selectedBg", leftLine);
                     }
                 } else {
@@ -595,9 +595,9 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
         treeListPrototype.getEntryDisplayText = function patchedGetEntryDisplayText(
             this: TreeListInstance,
             node: TreeNode,
-            isSelected: boolean,
+            selected: boolean,
         ): string {
-            const content = originalGetEntryDisplayText.call(this, node, isSelected);
+            const content = originalGetEntryDisplayText.call(this, node, selected);
             const currentMode = getTreeTimestampModeFromState(this, patchState);
             if (currentMode === "off") return content;
 
@@ -610,7 +610,7 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
             const theme = candidateTheme;
             const prefix = theme.fg("muted", `${formatted} `);
             let renderedPrefix = prefix;
-            if (isSelected) {
+            if (selected) {
                 renderedPrefix = theme.bold(prefix);
             }
 

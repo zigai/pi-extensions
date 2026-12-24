@@ -5,13 +5,7 @@ import { Markdown, stripTerminalSequences, type MarkdownTheme } from "@earendil-
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { test } from "vitest";
-import {
-    createHeadingGroup,
-    foldableMarkdown,
-    installHeadingRendering,
-    prepareHeadingGroup,
-    resetHeadingFolds,
-} from "../src/heading-rendering.ts";
+import { HeadingGroup, installHeadingRendering } from "../src/heading-rendering.ts";
 import { markFencesHidden } from "../src/markdown-rendering.ts";
 
 const identity = (text: string): string => text;
@@ -367,20 +361,20 @@ test("reuses heading preparation output when ranks and fold indicators do not ch
         };
         const markdown = new Markdown("### Top\n\n#### Child\n\n##### Deep", 0, 0, mutableTheme);
         markFencesHidden(markdown);
-        const group = createHeadingGroup(new Map(), {});
-        const child = foldableMarkdown(markdown, new Set(), group);
+        const group = new HeadingGroup(new Map(), {});
+        const child = group.foldable(markdown, new Set());
         for (const width of [80, 40, 90]) {
-            prepareHeadingGroup(group, width);
+            group.prepare(width);
             const prepared = styled;
             assert.ok(prepared > 0);
-            resetHeadingFolds(group);
+            group.resetFolds();
             assert.ok(child.render(width).join("\n").includes("Top"));
             assert.equal(styled, prepared, "presentation must reuse the prepared SDK lines");
         }
 
         tag = "changed";
         child.invalidate();
-        resetHeadingFolds(group);
+        group.resetFolds();
         assert.ok(child.render(90).join("\n").includes("<changed>"));
     } finally {
         handle.dispose();
@@ -391,7 +385,7 @@ test("invalidates only children whose global heading ranks change during discove
     const handle = installHeadingRendering();
     assert.ok(handle);
     try {
-        const group = createHeadingGroup(new Map(), {});
+        const group = new HeadingGroup(new Map(), {});
         const first = new Markdown("#### Deep", 0, 0, {
             ...theme,
             bold: (text) => `<b>${text}</b>`,
@@ -401,9 +395,9 @@ test("invalidates only children whose global heading ranks change during discove
             bold: (text) => `<b>${text}</b>`,
         });
         for (const markdown of [first, second]) markFencesHidden(markdown);
-        const a = foldableMarkdown(first, new Set(), group);
-        const b = foldableMarkdown(second, new Set(), group);
-        prepareHeadingGroup(group, 80);
+        const a = group.foldable(first, new Set());
+        const b = group.foldable(second, new Set());
+        group.prepare(80);
         assert.ok(!a.render(80).join("\n").includes("<b>Deep</b>"));
         assert.ok(b.render(80).join("\n").includes("<b>Shallow</b>"));
     } finally {
@@ -424,11 +418,11 @@ test("retries preparation after a child render throws", () => {
             },
         });
         markFencesHidden(markdown);
-        const group = createHeadingGroup(new Map(), {});
-        const child = foldableMarkdown(markdown, new Set(), group);
-        assert.throws(() => prepareHeadingGroup(group, 80), /preparation failed/);
+        const group = new HeadingGroup(new Map(), {});
+        const child = group.foldable(markdown, new Set());
+        assert.throws(() => group.prepare(80), /preparation failed/);
         fail = false;
-        prepareHeadingGroup(group, 80);
+        group.prepare(80);
         assert.ok(child.render(80).join("\n").includes("Top"));
     } finally {
         handle.dispose();
@@ -440,8 +434,8 @@ test("keeps the same-width preparation guard during foreign render reentrancy", 
     assert.ok(handle);
     const markdown = new Markdown("### Top\n\n#### Child", 0, 0, theme);
     markFencesHidden(markdown);
-    const group = createHeadingGroup(new Map(), {});
-    const child = foldableMarkdown(markdown, new Set(), group);
+    const group = new HeadingGroup(new Map(), {});
+    const child = group.foldable(markdown, new Set());
     let attempts = 0;
     const foreign = installLinkedMethodPatch(
         markdown,
@@ -451,13 +445,13 @@ test("keeps the same-width preparation guard during foreign render reentrancy", 
                 attempts++;
                 if (attempts > 5) throw new Error("preparation reentered");
 
-                prepareHeadingGroup(group, width);
+                group.prepare(width);
 
                 return render.call(this, width);
             },
     );
     try {
-        prepareHeadingGroup(group, 80);
+        group.prepare(80);
         assert.ok(child.render(80).join("\n").includes("Top"));
         assert.equal(attempts, 2);
     } finally {
@@ -477,9 +471,9 @@ test("ignores empty streaming heading prefixes when ranking and preserving folds
         const collapsed = new Set<number>([1]);
 
         const history = {};
-        const group = createHeadingGroup(new Map([[0, collapsed]]), history);
-        let child = foldableMarkdown(markdown, collapsed, group);
-        prepareHeadingGroup(group, 80);
+        const group = new HeadingGroup(new Map([[0, collapsed]]), history);
+        let child = group.foldable(markdown, collapsed);
+        group.prepare(80);
 
         const render = () =>
             child
@@ -494,9 +488,9 @@ test("ignores empty streaming heading prefixes when ranking and preserving folds
         for (const prefix of ["#", "##", "###", "### "]) {
             markdown.setText(base + prefix);
 
-            const next = createHeadingGroup(new Map([[0, collapsed]]), history, group);
-            child = foldableMarkdown(markdown, collapsed, next);
-            prepareHeadingGroup(next, 80);
+            const next = new HeadingGroup(new Map([[0, collapsed]]), history, group);
+            child = next.foldable(markdown, collapsed);
+            next.prepare(80);
 
             const lines = render();
             assert.ok(lines.includes("<bold>Summary</bold>"), `Summary shifted for ${prefix}`);

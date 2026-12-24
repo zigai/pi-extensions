@@ -696,9 +696,9 @@ export class PiSettingsTab implements PiSettingsPane {
 
         try {
             globalChange();
-        } catch (error) {
+        } catch (cause) {
             this.options.ui.notify(
-                `Pi settings could not be updated: ${error instanceof Error ? error.message : String(error)}`,
+                `Pi settings could not be updated: ${cause instanceof Error ? cause.message : String(cause)}`,
                 "error",
             );
 
@@ -726,9 +726,9 @@ export class PiSettingsTab implements PiSettingsPane {
 
             try {
                 await this.options.projectSettings.reload();
-            } catch (error) {
+            } catch (cause) {
                 this.options.ui.notify(
-                    `Project Pi settings could not be reloaded: ${error instanceof Error ? error.message : String(error)}`,
+                    `Project Pi settings could not be reloaded: ${cause instanceof Error ? cause.message : String(cause)}`,
                     "error",
                 );
             }
@@ -738,9 +738,9 @@ export class PiSettingsTab implements PiSettingsPane {
     private async flushGlobalSettings(): Promise<void> {
         try {
             await this.options.globalSettings.flush();
-        } catch (error) {
+        } catch (cause) {
             this.options.ui.notify(
-                `Pi settings could not be saved: ${error instanceof Error ? error.message : String(error)}`,
+                `Pi settings could not be saved: ${cause instanceof Error ? cause.message : String(cause)}`,
                 "error",
             );
         }

@@ -5,7 +5,7 @@ import {
     Container,
     ScrollView,
     TuiAltScreen,
-    TuiMainScreen as TUI,
+    TuiMainScreen,
     VStack,
     type Component,
     type Terminal,
@@ -138,7 +138,7 @@ test("anchor input to bottom pads short screens above focused bottom chrome", ()
     installAnchorInputToBottomPatch({ anchorInputToBottom: true });
 
     const terminal = new FakeTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const editor = new TestEditor();
     const editorContainer = new InheritedChildrenContainer(editor);
     tui.addChild(new FixedLines(["message"]));
@@ -168,7 +168,7 @@ test("anchor input to bottom leaves short screens unchanged when disabled", () =
     installAnchorInputToBottomPatch({ anchorInputToBottom: false });
 
     const terminal = new FakeTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const editor = new TestEditor();
 
     tui.addChild(new FixedLines(["message"]));
@@ -181,7 +181,7 @@ test("anchor input range recording preserves inherited child render methods", ()
     installAnchorInputToBottomPatch({ anchorInputToBottom: false });
 
     const terminal = new FakeTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const child = new FixedLines(["message"]);
     tui.addChild(child);
     assert.equal(Object.hasOwn(child, "render"), false);
@@ -193,7 +193,7 @@ test("anchor input to bottom leaves full-height screens unchanged", () => {
     installAnchorInputToBottomPatch({ anchorInputToBottom: true });
 
     const terminal = new FakeTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const editor = new TestEditor();
 
     tui.addChild(new FixedLines(Array.from({ length: 8 }, (_value, index) => `line ${index}`)));
@@ -221,7 +221,7 @@ test("anchor input to bottom compacts full-height working loader spacing", () =>
     installAnchorInputToBottomPatch({ anchorInputToBottom: true });
 
     const terminal = new FakeTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const editorContainer = new Container();
     const editor = new TestEditor();
 

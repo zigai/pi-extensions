@@ -290,7 +290,7 @@ export function installModelSelectorPeakPatch(
                     }
                 }
 
-                const delay = 60_000 - (Date.now() % 60_000);
+                const delayMs = 60_000 - (Date.now() % 60_000);
                 const timer = setTimeout(() => {
                     timers.delete(this);
 
@@ -298,7 +298,7 @@ export function installModelSelectorPeakPatch(
 
                     this.updateList();
                     this.tui?.requestRender();
-                }, delay);
+                }, delayMs);
 
                 timer.unref();
                 timers.set(this, timer);

@@ -385,3 +385,84 @@ test("assistant message updates render through the patch and shutdown restores i
         true,
     );
 });
+
+test("installResponseRendering accepts and exposes the pre-round shared patch record", async ({
+    onTestFinished,
+}) => {
+    const patchKey = Symbol.for("zigai.pi-ui-tweaks.markdown-fences-patched");
+
+    type SharedPatchHandle = { dispose(): void };
+
+    type SharedPatchRecord = {
+        owners: Set<symbol>;
+        markdownRenderPatch?: SharedPatchHandle;
+        markdownInvalidatePatch?: SharedPatchHandle;
+        markdownSetTextPatch?: SharedPatchHandle;
+        foreignMarkdownHandles: WeakMap<object, SharedPatchHandle>;
+        foreignMarkdownRefs: Set<WeakRef<object>>;
+        foreignMarkdownRegistry: FinalizationRegistry<WeakRef<object>>;
+        assistantRenderPatch?: SharedPatchHandle;
+        assistantUpdatePatch?: SharedPatchHandle;
+    };
+
+    const globalState: typeof globalThis & { [patchKey]?: SharedPatchRecord } = globalThis;
+    const readSlot = (): SharedPatchRecord | undefined => globalState[patchKey];
+    const previous = readSlot();
+    onTestFinished(() => {
+        if (previous === undefined) delete globalState[patchKey];
+        else globalState[patchKey] = previous;
+    });
+
+    const olderOwner = Symbol("older-owner");
+    let disposedCount = 0;
+    const makeHandle = (): SharedPatchHandle => ({
+        dispose() {
+            disposedCount += 1;
+        },
+    });
+    const olderRecord: SharedPatchRecord = {
+        owners: new Set<symbol>([olderOwner]),
+        markdownRenderPatch: makeHandle(),
+        markdownInvalidatePatch: makeHandle(),
+        markdownSetTextPatch: makeHandle(),
+        foreignMarkdownHandles: new WeakMap(),
+        foreignMarkdownRefs: new Set(),
+        foreignMarkdownRegistry: new FinalizationRegistry(() => {}),
+        assistantRenderPatch: makeHandle(),
+        assistantUpdatePatch: makeHandle(),
+    };
+
+    globalState[patchKey] = olderRecord;
+
+    const sharedHandle = await installResponseRendering();
+    assert.equal(olderRecord.owners.size, 2);
+    sharedHandle.dispose();
+    assert.equal(olderRecord.owners.size, 1);
+    assert.equal(disposedCount, 0);
+    assert.equal(readSlot(), olderRecord);
+    olderRecord.owners.clear();
+    const lastHandle = await installResponseRendering();
+    lastHandle.dispose();
+    assert.equal(disposedCount, 5);
+    assert.equal(readSlot(), undefined);
+    const freshHandle = await installResponseRendering();
+    const stored = readSlot();
+    if (stored === undefined) assert.fail("expected shared patch record on globalThis");
+
+    for (const key of [
+        "owners",
+        "markdownRenderPatch",
+        "markdownInvalidatePatch",
+        "markdownSetTextPatch",
+        "foreignMarkdownHandles",
+        "foreignMarkdownRefs",
+        "foreignMarkdownRegistry",
+        "assistantRenderPatch",
+        "assistantUpdatePatch",
+    ] as const) {
+        assert.ok(key in stored, `missing shared patch field ${key}`);
+    }
+
+    freshHandle.dispose();
+    assert.equal(readSlot(), undefined);
+});

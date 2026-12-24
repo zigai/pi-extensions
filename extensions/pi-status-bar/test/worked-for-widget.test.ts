@@ -10,21 +10,20 @@ import {
     resetStatusBarStateForTests,
 } from "../src/status-bar-api.ts";
 import {
-    clearWorkedForWidget,
     formatDuration,
     getWorkedForStateFromBranch,
-    resetWorkedForWidgetCache,
-    setWorkedForWidget,
     WIDGET_KEY,
     WORKED_FOR_STATE_ENTRY,
+    WorkedForWidgetController,
     type WorkedForWidgetContext,
 } from "../src/worked-for-widget.ts";
 
 const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+let widgetController = new WorkedForWidgetController();
 
 beforeEach(() => {
     resetStatusBarStateForTests();
-    resetWorkedForWidgetCache();
+    widgetController = new WorkedForWidgetController();
 });
 
 function stripAnsi(value: string): string {
@@ -53,7 +52,7 @@ function customEntry(id: string, data: CustomEntryData): SessionEntry {
 function widgetContext(): WidgetHarness {
     let widget: StoredWidget;
     let updates = 0;
-    const ctx = {
+    const context = {
         hasUI: true,
         ui: {
             setWidget(
@@ -68,7 +67,7 @@ function widgetContext(): WidgetHarness {
     } satisfies WorkedForWidgetContext;
 
     return {
-        ctx,
+        ctx: context,
         currentWidget() {
             return widget;
         },
@@ -91,13 +90,13 @@ test("getWorkedForStateFromBranch restores the latest valid persisted run", () =
         customEntry("second", { durationMs: 65_000 }),
     ];
 
-    const ctx = {
+    const context = {
         sessionManager: {
             getBranch: () => entries,
         },
     } satisfies Parameters<typeof getWorkedForStateFromBranch>[0];
 
-    assert.deepEqual(getWorkedForStateFromBranch(ctx), { durationMs: 65_000 });
+    assert.deepEqual(getWorkedForStateFromBranch(context), { durationMs: 65_000 });
 });
 
 test("getWorkedForStateFromBranch ignores malformed persisted data", () => {
@@ -106,13 +105,13 @@ test("getWorkedForStateFromBranch ignores malformed persisted data", () => {
         customEntry("invalid", { durationMs: -1 }),
     ];
 
-    const ctx = {
+    const context = {
         sessionManager: {
             getBranch: () => entries,
         },
     } satisfies Parameters<typeof getWorkedForStateFromBranch>[0];
 
-    assert.deepEqual(getWorkedForStateFromBranch(ctx), {
+    assert.deepEqual(getWorkedForStateFromBranch(context), {
         durationMs: 1_400,
         tokensPerSecond: 12,
     });
@@ -121,17 +120,17 @@ test("getWorkedForStateFromBranch ignores malformed persisted data", () => {
 test("setWorkedForWidget skips unchanged widget updates", () => {
     const { ctx, updateCount } = widgetContext();
 
-    setWorkedForWidget(ctx, undefined);
+    widgetController.set(ctx, undefined);
     assert.equal(updateCount(), 0);
-    setWorkedForWidget(ctx, "10s", 2);
+    widgetController.set(ctx, "10s", 2);
     assert.equal(updateCount(), 1);
-    setWorkedForWidget(ctx, "10s", 2);
+    widgetController.set(ctx, "10s", 2);
     assert.equal(updateCount(), 1);
-    setWorkedForWidget(ctx, "11s", 2);
+    widgetController.set(ctx, "11s", 2);
     assert.equal(updateCount(), 2);
-    setWorkedForWidget(ctx, undefined);
+    widgetController.set(ctx, undefined);
     assert.equal(updateCount(), 3);
-    setWorkedForWidget(ctx, undefined);
+    widgetController.set(ctx, undefined);
     assert.equal(updateCount(), 3);
 });
 
@@ -139,15 +138,15 @@ test("setWorkedForWidget tracks separate Pi UI contexts independently", () => {
     const first = widgetContext();
     const second = widgetContext();
 
-    setWorkedForWidget(first.ctx, "10s", 2);
-    setWorkedForWidget(second.ctx, "10s", 2);
+    widgetController.set(first.ctx, "10s", 2);
+    widgetController.set(second.ctx, "10s", 2);
     assert.equal(first.updateCount(), 1);
     assert.equal(second.updateCount(), 1);
 });
 
 test("setWorkedForWidget renders duration and token rate within the provided width", () => {
     const { ctx, currentWidget } = widgetContext();
-    setWorkedForWidget(ctx, "1m 05s", 42.25);
+    widgetController.set(ctx, "1m 05s", 42.25);
 
     const widget = currentWidget();
     if (widget === undefined) throw new Error("Expected widget factory");
@@ -169,7 +168,7 @@ test("setWorkedForWidget renders idle status bar overrides with the last-run sum
     });
     const { ctx, currentWidget } = widgetContext();
 
-    setWorkedForWidget(ctx, "9s", 3);
+    widgetController.set(ctx, "9s", 3);
 
     const widget = currentWidget();
     if (widget === undefined) throw new Error("Expected widget factory");
@@ -188,7 +187,7 @@ test("setWorkedForWidget can hide token throughput without hiding duration", () 
     });
     const { ctx, currentWidget } = widgetContext();
 
-    setWorkedForWidget(ctx, "9s", 3);
+    widgetController.set(ctx, "9s", 3);
 
     const widget = currentWidget();
     if (widget === undefined) throw new Error("Expected widget factory");
@@ -207,10 +206,10 @@ test("clearWorkedForWidget removes configured idle status during active runs", (
     });
     const { ctx, currentWidget, updateCount } = widgetContext();
 
-    setWorkedForWidget(ctx, undefined);
+    widgetController.set(ctx, undefined);
     assert.notEqual(currentWidget(), undefined);
     assert.equal(updateCount(), 1);
-    clearWorkedForWidget(ctx);
+    widgetController.clear(ctx);
     assert.equal(currentWidget(), undefined);
     assert.equal(updateCount(), 2);
 });
@@ -221,7 +220,7 @@ test("right-side idle segments align to the right with or without a run summary"
     const theme = { fg: (_role: string, text: string) => text };
 
     for (const summary of [undefined, "9s"]) {
-        setWorkedForWidget(ctx, summary);
+        widgetController.set(ctx, summary);
         const widget = currentWidget();
         if (widget === undefined) throw new Error("Expected widget factory");
 
@@ -243,10 +242,10 @@ test("right-side idle segments align to the right with or without a run summary"
 test("clearing the last idle segment removes an otherwise empty status line", () => {
     const segment = registerStatusBarSegment({ id: "background.shells", text: "1 shell running" });
     const { ctx, currentWidget } = widgetContext();
-    setWorkedForWidget(ctx);
+    widgetController.set(ctx);
     assert.notEqual(currentWidget(), undefined);
     segment.clear();
-    setWorkedForWidget(ctx);
+    widgetController.set(ctx);
     assert.equal(currentWidget(), undefined);
     segment.dispose();
 });

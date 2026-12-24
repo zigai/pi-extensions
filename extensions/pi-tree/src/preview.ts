@@ -124,9 +124,7 @@ export function getPreviewText(node: TreeNode | undefined): string {
     }
 }
 
-export function calculatePreviewLayout(
-    width: number,
-): { leftWidth: number; rightWidth: number } | null {
+export function previewLayout(width: number): { leftWidth: number; rightWidth: number } | null {
     if (width < MIN_PREVIEW_TOTAL_WIDTH) {
         return null;
     }

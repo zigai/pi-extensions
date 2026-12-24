@@ -282,7 +282,7 @@ type HeadingLineTextsCache = {
     readonly value: ReadonlySet<string>;
 };
 
-const EMPTY_HEADING_LINE_TEXTS: ReadonlySet<string> = new Set();
+const emptyHeadingLineTexts: ReadonlySet<string> = new Set();
 const headingLineTextsByMarkdown = new WeakMap<object, HeadingLineTextsCache>();
 
 function getStylePrefix(styleFn: (text: string) => string): string {
@@ -396,12 +396,12 @@ export function resolveHeadingLineTexts(
     const markdownInstance = getStyledMarkdownInstance(instance);
     const text = markdownInstance.text;
     if (text === undefined) {
-        return EMPTY_HEADING_LINE_TEXTS;
+        return emptyHeadingLineTexts;
     }
 
     const theme = markdownInstance.theme;
     if (theme === undefined) {
-        return EMPTY_HEADING_LINE_TEXTS;
+        return emptyHeadingLineTexts;
     }
 
     const paddingX = markdownPaddingX(markdownInstance);
@@ -422,7 +422,7 @@ export function resolveHeadingLineTexts(
             width,
             paddingX,
             theme,
-            EMPTY_HEADING_LINE_TEXTS,
+            emptyHeadingLineTexts,
         );
     }
 

@@ -185,9 +185,9 @@ async function startDiagnosticProcess(): Promise<DiagnosticProcess> {
                 }
             },
         };
-    } catch (error) {
+    } catch (cause) {
         await rm(directory, { recursive: true, force: true });
-        throw error;
+        throw cause;
     }
 }
 

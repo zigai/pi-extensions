@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import {
-    Container,
-    TuiMainScreen as TUI,
-    type Component,
-    type Terminal,
-} from "@earendil-works/pi-tui";
+import { Container, TuiMainScreen, type Component, type Terminal } from "@earendil-works/pi-tui";
 import { installAnchorInputToBottomPatch } from "../../pi-ui-tweaks/src/anchor-input-to-bottom.ts";
 import { markFooterComponent } from "../src/footer-component.ts";
 import { installFooterShrinkPaddingPatch } from "../src/tui-footer-shrink-padding.ts";
@@ -41,7 +36,7 @@ function isTuiInternals(value: unknown): value is TuiInternals {
     );
 }
 
-function getTuiInternals(tui: TUI): TuiInternals {
+function getTuiInternals(tui: TuiMainScreen): TuiInternals {
     if (!isTuiInternals(tui)) {
         throw new Error("Expected TUI render internals.");
     }
@@ -216,7 +211,7 @@ test("footer and anchor patches record child line ranges during one render frame
     installFooterShrinkPaddingPatch();
 
     const terminal = new FakeTerminal();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const message = new CountingLines(["message"]);
     const status = new CountingLines(["", "⠴ Working... (4s)"]);
     const spacer = new CountingLines([""]);
@@ -261,7 +256,7 @@ test("footer shrink padding keeps the final chat row attached when anchor compac
     const spacer = new FixedLines([""]);
     const editorContainer = new Container();
     const editor = new VariableEditor(5);
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const tuiInternals = getTuiInternals(tui);
 
     try {
@@ -293,7 +288,7 @@ test("footer shrink padding preserves visible tail without native clear", () => 
 
     const terminal = new FakeTerminal();
     const lines = new VariableLines(24);
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     tui.setClearOnShrink(true);
     const tuiInternals = getTuiInternals(tui);
     tui.addChild(lines);
@@ -324,7 +319,7 @@ test("footer shrink padding recognizes Pi's top-level footer container", () => {
     const terminal = new FakeTerminal();
     const lines = new VariableLines(60);
     const footerContainer = new Container();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     const tuiInternals = getTuiInternals(tui);
 
     footerContainer.addChild(markFooterComponent(new TestFooter(), "live"));
@@ -350,7 +345,7 @@ test("footer shrink padding yields to full redraw for distant content rebuilds",
     const lines = new MutableLines(
         Array.from({ length: 40 }, (_value, index) => `old ${index.toString().padStart(2, "0")}`),
     );
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     tui.setClearOnShrink(true);
     const tuiInternals = getTuiInternals(tui);
     tui.addChild(lines);
@@ -378,7 +373,7 @@ test("footer shrink padding keeps small-shrink blanks below numbered content", (
 
     const terminal = new FakeTerminal();
     const lines = new VariableLines(24);
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     tui.setClearOnShrink(true);
     const tuiInternals = getTuiInternals(tui);
     tui.addChild(lines);
@@ -411,7 +406,7 @@ test("footer shrink padding keeps focused editor attached to footer", () => {
     const editor = new TestEditor();
     const editorContainer = new InheritedChildrenContainer(editor);
     const belowWidgetContainer = new Container();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     tui.setClearOnShrink(true);
     const tuiInternals = getTuiInternals(tui);
 
@@ -452,7 +447,7 @@ test("footer shrink padding keeps working loader attached to editor", () => {
     const editorContainer = new Container();
     const editor = new TestEditor();
     const belowWidgetContainer = new Container();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     tui.setClearOnShrink(true);
     const tuiInternals = getTuiInternals(tui);
 
@@ -500,7 +495,7 @@ test("footer shrink padding keeps worked-for widget attached to editor", () => {
     const editorContainer = new Container();
     const editor = new TestEditor();
     const belowWidgetContainer = new Container();
-    const tui = new TUI(terminal);
+    const tui = new TuiMainScreen(terminal);
     tui.setClearOnShrink(true);
     const tuiInternals = getTuiInternals(tui);
 

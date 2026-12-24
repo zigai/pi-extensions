@@ -28,7 +28,7 @@ export type TreeListInstance = {
     getStatusLabels?: () => string;
     handleInput?: (keyData: string) => void;
     isFoldable?: (entryId: string) => boolean;
-    getEntryDisplayText?: (node: TreeNode, isSelected: boolean) => string;
+    getEntryDisplayText?: (node: TreeNode, selected: boolean) => string;
 };
 
 export function setTreeTimestampMode(treeList: TreeListInstance, mode: TreeTimestampMode): void {

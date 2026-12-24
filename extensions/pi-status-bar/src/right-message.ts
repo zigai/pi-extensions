@@ -38,140 +38,148 @@ export function setRightMessagesConfig(config: RightMessagesConfig): void {
     rightMessageState[RIGHT_MESSAGES_CONFIG_KEY] = config;
 }
 
-function getSafeRightMessageIntervalMs(config: RightMessagesConfig): number {
-    if (Number.isFinite(config.intervalMs) && config.intervalMs > 0) return config.intervalMs;
-    return DEFAULT_RIGHT_MESSAGES_CONFIG.intervalMs;
-}
-
-function getSafeScrollColumnIntervalMs(config: RightMessagesConfig): number {
-    if (Number.isFinite(config.scrollColumnIntervalMs) && config.scrollColumnIntervalMs > 0) {
-        return config.scrollColumnIntervalMs;
-    }
-
-    return DEFAULT_RIGHT_MESSAGES_CONFIG.scrollColumnIntervalMs;
-}
-
-function getSafeMinScrollCycles(config: RightMessagesConfig): number {
-    if (Number.isFinite(config.minScrollCycles) && config.minScrollCycles > 0) {
-        return config.minScrollCycles;
-    }
-
-    return DEFAULT_RIGHT_MESSAGES_CONFIG.minScrollCycles;
-}
-
-export function getRightMessageMinGap(): number {
-    const config = getRightMessagesConfig();
-    if (Number.isFinite(config.minGap) && config.minGap >= 0) return config.minGap;
-    return DEFAULT_RIGHT_MESSAGES_CONFIG.minGap;
-}
-
-function getLongMessageCycleDurationMs(
-    messageWidth: number,
-    viewportWidth: number,
-    config: RightMessagesConfig,
-): number {
-    return (Math.max(0, messageWidth - viewportWidth) + 1) * getSafeScrollColumnIntervalMs(config);
-}
-
-function getMessageDurationMs(
-    message: string,
-    viewportWidth: number,
-    config: RightMessagesConfig,
-): number {
-    const intervalMs = getSafeRightMessageIntervalMs(config);
-    const messageWidth = visibleWidth(message);
-    if (messageWidth <= viewportWidth) return intervalMs;
-
-    const cycleDurationMs = getLongMessageCycleDurationMs(messageWidth, viewportWidth, config);
-    return (
-        cycleDurationMs *
-        Math.max(getSafeMinScrollCycles(config), Math.ceil(intervalMs / cycleDurationMs))
-    );
-}
-
 type RightMessageRotation = {
     readonly durations: readonly number[];
     readonly totalDurationMs: number;
 };
 
-const rightMessageRotations = new WeakMap<RightMessagesConfig, Map<number, RightMessageRotation>>();
+class RightMessageRotator {
+    readonly minGap: number;
+    private readonly enabled: boolean;
+    private readonly intervalMs: number;
+    private readonly minScrollCycles: number;
+    private readonly scrollColumnIntervalMs: number;
+    private readonly dimmed: boolean;
+    private readonly italic: boolean;
+    private readonly messages: readonly string[];
+    private readonly rotations = new Map<number, RightMessageRotation>();
 
-function getRightMessageRotation(
-    config: RightMessagesConfig,
-    viewportWidth: number,
-): RightMessageRotation {
-    let byViewportWidth = rightMessageRotations.get(config);
-    if (byViewportWidth === undefined) {
-        byViewportWidth = new Map();
-        rightMessageRotations.set(config, byViewportWidth);
+    constructor(config: RightMessagesConfig) {
+        this.enabled = config.enabled;
+        this.messages = config.messages;
+        this.dimmed = config.dimmed;
+        this.italic = config.italic;
+        this.intervalMs = DEFAULT_RIGHT_MESSAGES_CONFIG.intervalMs;
+        if (Number.isFinite(config.intervalMs) && config.intervalMs > 0) {
+            this.intervalMs = config.intervalMs;
+        }
+
+        this.scrollColumnIntervalMs = DEFAULT_RIGHT_MESSAGES_CONFIG.scrollColumnIntervalMs;
+        if (Number.isFinite(config.scrollColumnIntervalMs) && config.scrollColumnIntervalMs > 0) {
+            this.scrollColumnIntervalMs = config.scrollColumnIntervalMs;
+        }
+
+        this.minScrollCycles = DEFAULT_RIGHT_MESSAGES_CONFIG.minScrollCycles;
+        if (Number.isFinite(config.minScrollCycles) && config.minScrollCycles > 0) {
+            this.minScrollCycles = config.minScrollCycles;
+        }
+
+        this.minGap = DEFAULT_RIGHT_MESSAGES_CONFIG.minGap;
+        if (Number.isFinite(config.minGap) && config.minGap >= 0) {
+            this.minGap = config.minGap;
+        }
     }
 
-    const cached = byViewportWidth.get(viewportWidth);
-    if (cached !== undefined) return cached;
+    render(elapsedMs: number, viewportWidth: number): string | undefined {
+        const selected = this.select(elapsedMs, viewportWidth);
+        if (selected === undefined) return undefined;
 
-    const durations = config.messages.map((message) =>
-        getMessageDurationMs(message, viewportWidth, config),
-    );
-    const rotation = {
-        durations,
-        totalDurationMs: durations.reduce((total, duration) => total + duration, 0),
-    };
-    byViewportWidth.set(viewportWidth, rotation);
+        const segment = this.sliceSegment(selected, viewportWidth);
+        if (visibleWidth(segment) === 0) return undefined;
 
-    return rotation;
-}
-
-function selectRightMessage(
-    config: RightMessagesConfig,
-    elapsedMs: number,
-    viewportWidth: number,
-): SelectedRightMessage | undefined {
-    if (!config.enabled || config.messages.length === 0 || viewportWidth <= 0) {
-        return undefined;
+        return this.applyStyle(segment);
     }
 
-    const { durations, totalDurationMs } = getRightMessageRotation(config, viewportWidth);
-    if (totalDurationMs <= 0) return undefined;
-
-    let elapsedInRotation = elapsedMs % totalDurationMs;
-    for (let index = 0; index < config.messages.length; index += 1) {
-        const duration = durations[index] ?? 0;
-        const message = config.messages.at(index);
-        if (message === undefined) continue;
-        if (elapsedInRotation < duration) return { elapsedMs: elapsedInRotation, message };
-
-        elapsedInRotation -= duration;
+    private cycleDurationMs(messageWidth: number, viewportWidth: number): number {
+        return (Math.max(0, messageWidth - viewportWidth) + 1) * this.scrollColumnIntervalMs;
     }
 
-    const message = config.messages.at(0);
-    if (message === undefined) return undefined;
+    private messageDurationMs(message: string, viewportWidth: number): number {
+        const messageWidth = visibleWidth(message);
+        if (messageWidth <= viewportWidth) return this.intervalMs;
 
-    return { elapsedMs: 0, message };
+        const cycleDurationMs = this.cycleDurationMs(messageWidth, viewportWidth);
+        return (
+            cycleDurationMs *
+            Math.max(this.minScrollCycles, Math.ceil(this.intervalMs / cycleDurationMs))
+        );
+    }
+
+    private getRotation(viewportWidth: number): RightMessageRotation {
+        const cached = this.rotations.get(viewportWidth);
+        if (cached !== undefined) return cached;
+
+        const durations = this.messages.map((message) =>
+            this.messageDurationMs(message, viewportWidth),
+        );
+        const rotation = {
+            durations,
+            totalDurationMs: durations.reduce((total, durationMs) => total + durationMs, 0),
+        };
+        this.rotations.set(viewportWidth, rotation);
+
+        return rotation;
+    }
+
+    private select(elapsedMs: number, viewportWidth: number): SelectedRightMessage | undefined {
+        if (!this.enabled || this.messages.length === 0 || viewportWidth <= 0) {
+            return undefined;
+        }
+
+        const { durations, totalDurationMs } = this.getRotation(viewportWidth);
+        if (totalDurationMs <= 0) return undefined;
+
+        let elapsedInRotation = elapsedMs % totalDurationMs;
+        for (let index = 0; index < this.messages.length; index += 1) {
+            const durationMs = durations[index] ?? 0;
+            const message = this.messages.at(index);
+            if (message === undefined) continue;
+            if (elapsedInRotation < durationMs) return { elapsedMs: elapsedInRotation, message };
+
+            elapsedInRotation -= durationMs;
+        }
+
+        const message = this.messages.at(0);
+        if (message === undefined) return undefined;
+
+        return { elapsedMs: 0, message };
+    }
+
+    private sliceSegment(selected: SelectedRightMessage, viewportWidth: number): string {
+        const messageWidth = visibleWidth(selected.message);
+        if (messageWidth <= viewportWidth) return selected.message;
+
+        const cycleDurationMs = this.cycleDurationMs(messageWidth, viewportWidth);
+        const elapsedInCycle = selected.elapsedMs % cycleDurationMs;
+        const offset = Math.min(
+            Math.max(0, messageWidth - viewportWidth),
+            Math.floor(elapsedInCycle / this.scrollColumnIntervalMs),
+        );
+        return sliceByColumn(selected.message, offset, viewportWidth);
+    }
+
+    private applyStyle(message: string): string {
+        let styled = message;
+        if (this.dimmed) styled = `\x1b[2m${styled}\x1b[22m`;
+        if (this.italic) styled = `\x1b[3m${styled}\x1b[23m`;
+
+        return styled;
+    }
 }
 
-function applyRightMessageStyle(message: string, config: RightMessagesConfig): string {
-    let styled = message;
-    if (config.dimmed) styled = `\x1b[2m${styled}\x1b[22m`;
-    if (config.italic) styled = `\x1b[3m${styled}\x1b[23m`;
+let cachedRotator: { config: RightMessagesConfig; rotator: RightMessageRotator } | undefined;
 
-    return styled;
+function getRightMessageRotator(): RightMessageRotator {
+    const config = getRightMessagesConfig();
+    if (cachedRotator?.config !== config) {
+        cachedRotator = { config, rotator: new RightMessageRotator(config) };
+    }
+
+    return cachedRotator.rotator;
 }
 
-function renderRightMessageSegment(
-    selected: SelectedRightMessage,
-    viewportWidth: number,
-    config: RightMessagesConfig,
-): string {
-    const messageWidth = visibleWidth(selected.message);
-    if (messageWidth <= viewportWidth) return selected.message;
-
-    const cycleDurationMs = getLongMessageCycleDurationMs(messageWidth, viewportWidth, config);
-    const elapsedInCycle = selected.elapsedMs % cycleDurationMs;
-    const offset = Math.min(
-        Math.max(0, messageWidth - viewportWidth),
-        Math.floor(elapsedInCycle / getSafeScrollColumnIntervalMs(config)),
-    );
-    return sliceByColumn(selected.message, offset, viewportWidth);
+export function getRightMessageMinGap(): number {
+    return getRightMessageRotator().minGap;
 }
 
 function applySegmentStyle(segment: StatusBarSegmentSnapshot): string {
@@ -250,13 +258,8 @@ export function renderRightMessage(
         };
     }
 
-    const config = getRightMessagesConfig();
-    const selected = selectRightMessage(config, elapsedMs, viewportWidth);
-    if (selected === undefined) return undefined;
+    const rendered = getRightMessageRotator().render(elapsedMs, viewportWidth);
+    if (rendered === undefined) return undefined;
 
-    const segment = renderRightMessageSegment(selected, viewportWidth, config);
-    const width = visibleWidth(segment);
-    if (width === 0) return undefined;
-
-    return { text: color(applyRightMessageStyle(segment, config)), width };
+    return { text: color(rendered), width: visibleWidth(rendered) };
 }

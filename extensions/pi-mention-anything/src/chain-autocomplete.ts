@@ -4,12 +4,8 @@ import {
     fuzzyFilter,
 } from "@earendil-works/pi-tui";
 
-import {
-    activeChainSegment,
-    formatChain,
-    isTriggerBoundary,
-    type ActiveChainSegment,
-} from "./chain-syntax.ts";
+import { activeChainSegment, formatChain, type ActiveChainSegment } from "./chain-syntax.ts";
+import { MentionOccurrenceTracker } from "./mention-resolution.ts";
 import type { Candidate, Resolution } from "./source-contract.ts";
 
 export type ChainCompletionSource = {
@@ -58,14 +54,6 @@ const MAX_CONTINUATION_PATHS = 64;
 export type ChainAutocompleteProvider = AutocompleteProvider & {
     reconcile(text: string): void;
     dispose(): void;
-};
-
-type ContinuationPath = {
-    readonly sourceId: string;
-    readonly start: number;
-    readonly end: number;
-    readonly text: string;
-    readonly path: readonly Candidate[];
 };
 
 const MAX_PAGE_SCOPES = 32;
@@ -135,10 +123,6 @@ function itemFor(candidate: Candidate): AutocompleteItem {
     if (candidate.description !== undefined) item.description = candidate.description;
 
     return item;
-}
-
-function occurrenceKey(sourceId: string, start: number): string {
-    return `${sourceId}\u0000${start}`;
 }
 
 function pathMatchesSegments(path: readonly Candidate[], segments: readonly string[]): boolean {
@@ -221,64 +205,17 @@ export function createChainAutocompleteProvider(
     let requestGeneration = 0;
     let pendingPage: { readonly key: string; readonly cursor: string } | undefined;
     const pageStates = new Map<string, PageState>();
-    const continuationPaths = new Map<string, ContinuationPath>();
+    const continuationPaths = new MentionOccurrenceTracker({
+        maxEntries: MAX_CONTINUATION_PATHS,
+        requireTrailingPunctuation: false,
+        adjacentEditMode: "drop-adjacent-entry",
+    });
     let composedTriggerCharacters: string[] = [];
-    let previousText = "";
     const reconcile = (text: string): void => {
-        if (text === previousText) return;
+        if (!continuationPaths.reconcile(text)) return;
 
         activeRequest?.abort();
         requestGeneration += 1;
-
-        let prefix = 0;
-        while (
-            prefix < text.length &&
-            prefix < previousText.length &&
-            text[prefix] === previousText[prefix]
-        )
-            prefix += 1;
-
-        let suffix = 0;
-        while (
-            suffix < text.length - prefix &&
-            suffix < previousText.length - prefix &&
-            text[text.length - 1 - suffix] === previousText[previousText.length - 1 - suffix]
-        )
-            suffix += 1;
-
-        const oldEnd = previousText.length - suffix;
-        const delta = text.length - previousText.length;
-        const retained: ContinuationPath[] = [];
-        for (const entry of continuationPaths.values()) {
-            let updated = entry;
-
-            if (entry.end <= prefix) {
-                const removed = previousText.slice(prefix, oldEnd);
-                const inserted = text.slice(prefix, text.length - suffix);
-                if (
-                    entry.end === prefix &&
-                    (removed.includes(entry.text) || inserted.includes(entry.text))
-                )
-                    continue;
-            } else if (entry.start >= oldEnd)
-                updated = { ...entry, start: entry.start + delta, end: entry.end + delta };
-            else continue;
-
-            if (
-                !isTriggerBoundary(text, updated.start) ||
-                text.slice(updated.start, updated.end) !== updated.text
-            )
-                continue;
-
-            retained.push(updated);
-        }
-
-        continuationPaths.clear();
-
-        for (const entry of retained)
-            continuationPaths.set(occurrenceKey(entry.sourceId, entry.start), entry);
-
-        previousText = text;
     };
 
     const provider: ChainAutocompleteProvider = {
@@ -335,15 +272,14 @@ export function createChainAutocompleteProvider(
             try {
                 let path: readonly Candidate[] = [];
                 if (active.path.length > 0) {
-                    const occurrence = occurrenceKey(source.id, active.chain.start);
-                    const continued = continuationPaths.get(occurrence);
+                    const continued = continuationPaths.get(source.id, active.chain.start);
                     if (
                         continued !== undefined &&
                         pathMatchesSegments(continued.path, active.path)
                     ) {
                         path = continued.path;
                     } else {
-                        continuationPaths.delete(occurrence);
+                        continuationPaths.delete(source.id, active.chain.start);
 
                         const selected = options.resolveSelected?.(
                             source.id,
@@ -529,18 +465,13 @@ export function createChainAutocompleteProvider(
                 const continuedPath = [...action.path, action.candidate];
 
                 reconcile(result.editorText);
-                continuationPaths.set(occurrenceKey(action.source.id, result.start), {
+                continuationPaths.set({
                     sourceId: action.source.id,
                     start: result.start,
                     end: result.end,
                     text: result.text,
-                    path: structuredClone(continuedPath),
+                    path: continuedPath,
                 });
-
-                if (continuationPaths.size > MAX_CONTINUATION_PATHS) {
-                    const oldest = continuationPaths.keys().next().value;
-                    if (oldest !== undefined) continuationPaths.delete(oldest);
-                }
 
                 options.onContinue?.();
 
@@ -563,7 +494,7 @@ export function createChainAutocompleteProvider(
             );
             const replacement = `${mention}${suffix.text}`;
             const result = replaceOwnedSuffix(lines, action, replacement, suffix.consume);
-            continuationPaths.delete(occurrenceKey(action.source.id, result.start));
+            continuationPaths.delete(action.source.id, result.start);
             options.onSelection?.({
                 sourceId: action.source.id,
                 start: result.start,

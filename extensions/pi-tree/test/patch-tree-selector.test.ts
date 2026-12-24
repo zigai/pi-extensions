@@ -14,7 +14,7 @@ import { test } from "vitest";
 
 import treeTimestampsExtension from "../src/index.ts";
 import { PATCH_KEY, patchTreeSelector } from "../src/patch-tree-selector.ts";
-import { calculatePreviewLayout } from "../src/preview.ts";
+import { previewLayout } from "../src/preview.ts";
 import type { FlatTreeNode, TreeNode } from "../src/tree-node.ts";
 import { TREE_PREVIEW_LEFT_WIDTH_KEY, type TreeListInstance } from "../src/tree-state.ts";
 
@@ -164,7 +164,7 @@ function fakeTheme() {
 
 type RuntimeTreeList = {
     readonly maxVisibleLines?: number;
-    getEntryDisplayText(node: TreeNode, isSelected: boolean): string;
+    getEntryDisplayText(node: TreeNode, selected: boolean): string;
     getStatusLabels(): string;
     handleInput(keyData: string): void;
     render(width: number): string[];
@@ -480,10 +480,7 @@ test("tree selector patch composes input, status, timestamps, preview, and narro
         assert.equal(tree.getStatusLabels(), "  Filter: Default | Time: Relative | Preview: On");
         assert.match(tree.render(100).join("\n"), /entry.* │ Selected response preview/);
         const previewState: TreeListInstance = tree;
-        assert.equal(
-            previewState[TREE_PREVIEW_LEFT_WIDTH_KEY],
-            calculatePreviewLayout(100)?.leftWidth,
-        );
+        assert.equal(previewState[TREE_PREVIEW_LEFT_WIDTH_KEY], previewLayout(100)?.leftWidth);
         activeTheme = {
             ...fakeTheme(),
             fg(_role: string, text: string): string {

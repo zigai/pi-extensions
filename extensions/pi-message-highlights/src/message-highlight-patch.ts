@@ -259,6 +259,36 @@ class WeakRenderPatches {
     }
 }
 
+class ObservedRenderPatches<Target extends RenderableInstance> {
+    private readonly patches = new WeakRenderPatches();
+    private readonly visibleMethods = new WeakMap<Target, WeakRef<Target["render"]>>();
+
+    isCurrent(target: Target): boolean {
+        return this.visibleMethods.get(target)?.deref() === target.render;
+    }
+
+    ensureInstalled(target: Target, create: () => DisposablePatch): void {
+        const observed = this.visibleMethods.get(target);
+        const changed = observed?.deref() !== target.render;
+        if (changed) this.patches.remove(target);
+
+        this.patches.install(target, create);
+
+        if (changed) {
+            // oxlint-disable-next-line typescript/unbound-method -- Store weak method identity only, never invoke it unbound.
+            this.visibleMethods.set(target, new WeakRef(target.render));
+        }
+    }
+
+    retain(targets: readonly Target[]): void {
+        this.patches.retain(targets);
+    }
+
+    dispose(): void {
+        this.patches.dispose();
+    }
+}
+
 // A child's container may be collected while another extension retains the
 // child. Session disposal must still find that child's live handle. This second
 // ephemeron registry is independent of container lifetime, and supports multiple
@@ -360,8 +390,7 @@ function patchAssistantContainer(
     childDisposals: WeakChildPatchDisposals,
 ): DisposablePatch {
     let active = true;
-    const children = new WeakRenderPatches();
-    const visibleMethods = new WeakMap<RenderableInstance, WeakRef<RenderableInstance["render"]>>();
+    const children = new ObservedRenderPatches<RenderableInstance>();
     let snapshot: Array<WeakRef<RenderableInstance>> = [];
     const synchronize = (): void => {
         if (!active) return;
@@ -370,10 +399,7 @@ function patchAssistantContainer(
             snapshot.length === container.children.length &&
             snapshot.every((reference, index) => {
                 const child = container.children[index];
-                return (
-                    reference.deref() === child &&
-                    visibleMethods.get(child)?.deref() === child.render
-                );
+                return reference.deref() === child && children.isCurrent(child);
             })
         )
             return;
@@ -381,15 +407,9 @@ function patchAssistantContainer(
         children.retain(container.children);
 
         for (const child of container.children) {
-            const observed = visibleMethods.get(child);
-            if (observed !== undefined && observed.deref() !== child.render) children.remove(child);
-
-            children.install(child, () =>
+            children.ensureInstalled(child, () =>
                 childDisposals.track(child, patchAssistantChild(child, gate, thinking, cache)),
             );
-
-            // oxlint-disable-next-line typescript/unbound-method -- Store weak method identity only, never invoke it unbound.
-            visibleMethods.set(child, new WeakRef(child.render));
         }
 
         snapshot = container.children.map((child) => new WeakRef(child));
@@ -468,8 +488,7 @@ function patchAssistantPrototype(
     webCache: HighlightRenderCache,
 ): RenderPatchHandle {
     let active = true;
-    const containers = new WeakRenderPatches();
-    const visibleMethods = new WeakMap<Container, WeakRef<Container["render"]>>();
+    const containers = new ObservedRenderPatches<Container>();
     const childDisposals = new WeakChildPatchDisposals();
     const gates = new WeakMap<Container, AssistantRenderGate>();
     const patch = installLinkedRenderPatch(
@@ -499,10 +518,7 @@ function patchAssistantPrototype(
                         const gate = gates.get(container) ?? { styles: [], depth: 0 };
                         gates.set(container, gate);
 
-                        const observed = visibleMethods.get(container)?.deref();
-                        if (observed !== container.render) containers.remove(container);
-
-                        containers.install(container, () =>
+                        containers.ensureInstalled(container, () =>
                             patchAssistantContainer(
                                 container,
                                 gate,
@@ -511,11 +527,6 @@ function patchAssistantPrototype(
                                 childDisposals,
                             ),
                         );
-
-                        if (observed !== container.render) {
-                            // oxlint-disable-next-line typescript/unbound-method -- Observe weak method identity only.
-                            visibleMethods.set(container, new WeakRef(container.render));
-                        }
 
                         // Snapshot once per assistant frame, before any predecessor or
                         // child side effects. Nested frames restore the prior policy.

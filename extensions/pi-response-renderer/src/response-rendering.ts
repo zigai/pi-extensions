@@ -2,12 +2,9 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { installTableRendering, type TableStyle } from "./table-patch.ts";
 import {
     clearHeadingFolds,
-    createHeadingGroup,
+    HeadingGroup,
     type HeadingHistory,
-    foldableMarkdown,
     installHeadingRendering,
-    prepareHeadingGroup,
-    resetHeadingFolds,
 } from "./heading-rendering.ts";
 import { Markdown, MouseRegion, type Component } from "@earendil-works/pi-tui";
 import {
@@ -115,46 +112,6 @@ function hasForeignMarkdownContract(component: Component): boolean {
     );
 }
 
-function hideForeignMarkdownFences(patch: MarkdownFencesPatchRecord, component: Component): void {
-    if (patch.foreignMarkdownHandles.has(component)) return;
-
-    const handle = installLinkedRenderPatch(component, (predecessor) => {
-        let frame: RenderFrame | undefined;
-        return function (this: Component, width: number): readonly string[] {
-            const source = predecessor.call(this, width);
-            if (frame !== undefined && sameRenderFrame(frame, width, source)) return frame.output;
-
-            const output = collapseAssistantBlankLines(source, "", new Set(), undefined, true);
-            frame = { width, source: [...source], output };
-            return output;
-        };
-    });
-
-    const ref = new WeakRef(component);
-
-    patch.foreignMarkdownHandles.set(component, handle);
-    patch.foreignMarkdownRefs.add(ref);
-    patch.foreignMarkdownRegistry.register(component, ref, ref);
-}
-
-function hideAssistantMarkdownFences(patch: MarkdownFencesPatchRecord, component: Component): void {
-    if (component instanceof MouseRegion) {
-        const child: unknown = Object.getOwnPropertyDescriptor(component, "child")?.value;
-        if (child instanceof Markdown || child instanceof MouseRegion) {
-            hideAssistantMarkdownFences(patch, child);
-        }
-
-        return;
-    }
-
-    if (component instanceof Markdown) {
-        markFencesHidden(component);
-        return;
-    }
-
-    if (hasForeignMarkdownContract(component)) hideForeignMarkdownFences(patch, component);
-}
-
 type AssistantRenderPatchHandle = LinkedMethodPatchHandle<
     AssistantMessageComponentInstance,
     [width: number],
@@ -163,15 +120,18 @@ type AssistantRenderPatchHandle = LinkedMethodPatchHandle<
 
 type MarkdownFencesPatchRecord = {
     readonly owners: Set<symbol>;
-    markdownRenderPatch?: LinkedMethodPatchHandle<Markdown, [width: number], readonly string[]>;
-    markdownInvalidatePatch?: LinkedMethodPatchHandle<Markdown, [], void>;
-    markdownSetTextPatch?: LinkedMethodPatchHandle<Markdown, [text: string], void>;
-    foreignMarkdownHandles: WeakMap<Component, ForeignMarkdownPatchHandle>;
-    foreignMarkdownRefs: Set<WeakRef<Component>>;
-    foreignMarkdownRegistry: FinalizationRegistry<WeakRef<Component>>;
-    assistantRenderPatch?: AssistantRenderPatchHandle;
-
-    assistantUpdatePatch?: LinkedMethodPatchHandle<
+    readonly markdownRenderPatch?: LinkedMethodPatchHandle<
+        Markdown,
+        [width: number],
+        readonly string[]
+    >;
+    readonly markdownInvalidatePatch?: LinkedMethodPatchHandle<Markdown, [], void>;
+    readonly markdownSetTextPatch?: LinkedMethodPatchHandle<Markdown, [text: string], void>;
+    readonly foreignMarkdownHandles: WeakMap<Component, ForeignMarkdownPatchHandle>;
+    readonly foreignMarkdownRefs: Set<WeakRef<Component>>;
+    readonly foreignMarkdownRegistry: FinalizationRegistry<WeakRef<Component>>;
+    readonly assistantRenderPatch?: AssistantRenderPatchHandle;
+    readonly assistantUpdatePatch?: LinkedMethodPatchHandle<
         AssistantMessageComponentPrototype,
         [message: AssistantMessage, isStreaming?: boolean],
         void
@@ -182,7 +142,272 @@ type PatchState = typeof globalThis & {
     [MARKDOWN_FENCES_PATCH_KEY]?: MarkdownFencesPatchRecord;
 };
 
-function restoreMarkdownFencesPatch(patch: MarkdownFencesPatchRecord, owner: symbol): void {
+class MarkdownFencesPatch implements MarkdownFencesPatchRecord {
+    readonly owners: Set<symbol>;
+    readonly foreignMarkdownHandles = new WeakMap<Component, ForeignMarkdownPatchHandle>();
+    readonly foreignMarkdownRefs = new Set<WeakRef<Component>>();
+
+    readonly foreignMarkdownRegistry = new FinalizationRegistry<WeakRef<Component>>((ref) => {
+        this.foreignMarkdownRefs.delete(ref);
+    });
+
+    readonly markdownRenderPatch: LinkedMethodPatchHandle<
+        Markdown,
+        [width: number],
+        readonly string[]
+    >;
+
+    readonly markdownInvalidatePatch: LinkedMethodPatchHandle<Markdown, [], void>;
+
+    readonly markdownSetTextPatch: LinkedMethodPatchHandle<Markdown, [text: string], void>;
+    readonly assistantRenderPatch: AssistantRenderPatchHandle;
+
+    readonly assistantUpdatePatch: LinkedMethodPatchHandle<
+        AssistantMessageComponentPrototype,
+        [message: AssistantMessage, isStreaming?: boolean],
+        void
+    >;
+
+    constructor(owner: symbol, assistantPrototype: AssistantMessageComponentPrototype) {
+        this.owners = new Set([owner]);
+
+        const markdownFrames = new WeakMap<Markdown, MarkdownFrame>();
+        const assistantFrames = new WeakMap<AssistantMessageComponentInstance, RenderFrame>();
+        const folds = new WeakMap<AssistantMessageComponentInstance, Map<number, Set<number>>>();
+        const contentSnapshots = new WeakMap<
+            AssistantMessageComponentInstance,
+            ContentSnapshot[]
+        >();
+        const headingHistories = new WeakMap<AssistantMessageComponentInstance, HeadingHistory>();
+        const headingGroups = new WeakMap<AssistantMessageComponentInstance, HeadingGroup>();
+
+        this.markdownInvalidatePatch = installLinkedMethodPatch(
+            Markdown.prototype,
+            "invalidate",
+            (predecessor) =>
+                function (this: Markdown): void {
+                    invalidateThinkingMarkdown(this);
+                    predecessor.call(this);
+                },
+        );
+
+        // Pi reuses Markdown instances and calls setText even when only the
+        // streaming transform context changes. Keep the plain-thinking clone fresh.
+        this.markdownSetTextPatch = installLinkedMethodPatch(
+            Markdown.prototype,
+            "setText",
+            (predecessor) =>
+                function (this: Markdown, text: string): void {
+                    setThinkingMarkdownText(this, text);
+                    predecessor.call(this, text);
+                },
+        );
+        this.markdownRenderPatch = installLinkedRenderPatch(
+            Markdown.prototype,
+            (predecessor) =>
+                function (this: Markdown, width: number) {
+                    const thinking = resolveThinkingMarkdown(this);
+                    const source = predecessor.call(thinking ?? this, width);
+                    const fencesHidden = shouldHideFences(this);
+                    const frame = markdownFrames.get(this);
+                    if (
+                        frame?.source === source &&
+                        frame.width === width &&
+                        frame.fencesHidden === fencesHidden
+                    ) {
+                        return frame.output;
+                    }
+
+                    const output = collapseAssistantBlankLines(
+                        source,
+                        resolveHeadingPrefix(this),
+                        resolveHeadingLineTexts(this, width, predecessor),
+                        getTableBoundaryLineTexts(this),
+                        fencesHidden,
+                    );
+                    markdownFrames.set(this, { width, source, output, fencesHidden });
+
+                    return output;
+                },
+        );
+
+        this.assistantRenderPatch = installLinkedRenderPatch(
+            assistantPrototype,
+            (predecessor) =>
+                function assistantRenderWithoutItalics(
+                    this: AssistantMessageComponentInstance,
+                    width: number,
+                ): readonly string[] {
+                    const headingGroup = headingGroups.get(this);
+                    if (headingGroup !== undefined) {
+                        headingGroup.prepare(width);
+                        headingGroup.resetFolds();
+                    }
+
+                    const source = predecessor.call(this, width);
+                    const frame = assistantFrames.get(this);
+                    if (frame !== undefined && sameRenderFrame(frame, width, source))
+                        return frame.output;
+
+                    let output: readonly string[] = source;
+
+                    for (const [index, line] of source.entries()) {
+                        const stripped = stripItalicAnsi(line);
+                        if (stripped !== line) {
+                            const copy = [...source];
+                            copy[index] = stripped;
+
+                            for (let next = index + 1; next < source.length; next += 1) {
+                                const remaining = source.at(next);
+                                if (remaining !== undefined)
+                                    copy[next] = stripItalicAnsi(remaining);
+                            }
+
+                            output = copy;
+                            break;
+                        }
+                    }
+
+                    const sourceSnapshot = [...source];
+                    let cachedOutput: readonly string[] = output;
+                    if (output === source) cachedOutput = sourceSnapshot;
+
+                    assistantFrames.set(this, {
+                        width,
+                        source: sourceSnapshot,
+                        output: cachedOutput,
+                    });
+
+                    return cachedOutput;
+                },
+        );
+
+        const hideAssistantMarkdownFences = (component: Component): void => {
+            this.hideAssistantMarkdownFences(component);
+        };
+
+        this.assistantUpdatePatch = installLinkedMethodPatch(
+            assistantPrototype,
+            "updateContent",
+            (predecessor) =>
+                function (
+                    this: AssistantMessageComponentInstance,
+                    message: AssistantMessage,
+                    isStreaming?: boolean,
+                ): void {
+                    const contentContainer = this.contentContainer;
+                    let blocks = folds.get(this);
+                    if (blocks === undefined) {
+                        blocks = new Map();
+                        folds.set(this, blocks);
+                    }
+
+                    const snapshot = snapshotContent(message);
+                    const previous = contentSnapshots.get(this);
+                    const appendOnly =
+                        previous !== undefined && contentIsAppendOnly(previous, snapshot);
+                    if (previous !== undefined && !appendOnly) clearHeadingFolds(blocks);
+
+                    let predecessorGroup: HeadingGroup | undefined;
+                    if (appendOnly) predecessorGroup = headingGroups.get(this);
+
+                    contentSnapshots.set(this, snapshot);
+
+                    let history = headingHistories.get(this);
+                    if (history === undefined) {
+                        history = {};
+                        headingHistories.set(this, history);
+                    }
+
+                    let blockIndex = 0;
+                    const headingGroup = new HeadingGroup(blocks, history, predecessorGroup);
+                    headingGroups.set(this, headingGroup);
+
+                    let childPatch: { dispose(): void } | undefined;
+                    if (contentContainer !== undefined) {
+                        childPatch = installLinkedMethodPatch(
+                            contentContainer,
+                            "addChild",
+                            (addChild) =>
+                                function (
+                                    this: NonNullable<
+                                        AssistantMessageComponentInstance["contentContainer"]
+                                    >,
+                                    component: Component,
+                                ): void {
+                                    hideAssistantMarkdownFences(component);
+
+                                    if (component instanceof Markdown) {
+                                        let collapsed = blocks.get(blockIndex);
+                                        if (collapsed === undefined) {
+                                            collapsed = new Set();
+                                            blocks.set(blockIndex, collapsed);
+                                        }
+
+                                        blockIndex += 1;
+                                        addChild.call(
+                                            this,
+                                            headingGroup.foldable(component, collapsed),
+                                        );
+                                    } else {
+                                        addChild.call(this, component);
+                                    }
+                                },
+                        );
+                    }
+
+                    try {
+                        predecessor.call(this, message, isStreaming);
+                    } finally {
+                        childPatch?.dispose();
+                    }
+                },
+        );
+    }
+
+    private hideAssistantMarkdownFences(component: Component): void {
+        if (component instanceof MouseRegion) {
+            const child: unknown = Object.getOwnPropertyDescriptor(component, "child")?.value;
+            if (child instanceof Markdown || child instanceof MouseRegion) {
+                this.hideAssistantMarkdownFences(child);
+            }
+
+            return;
+        }
+
+        if (component instanceof Markdown) {
+            markFencesHidden(component);
+            return;
+        }
+
+        if (hasForeignMarkdownContract(component)) this.hideForeignMarkdownFences(component);
+    }
+
+    private hideForeignMarkdownFences(component: Component): void {
+        if (this.foreignMarkdownHandles.has(component)) return;
+
+        const handle = installLinkedRenderPatch(component, (predecessor) => {
+            let frame: RenderFrame | undefined;
+            return function (this: Component, width: number): readonly string[] {
+                const source = predecessor.call(this, width);
+                if (frame !== undefined && sameRenderFrame(frame, width, source))
+                    return frame.output;
+
+                const output = collapseAssistantBlankLines(source, "", new Set(), undefined, true);
+                frame = { width, source: [...source], output };
+                return output;
+            };
+        });
+
+        const ref = new WeakRef(component);
+
+        this.foreignMarkdownHandles.set(component, handle);
+        this.foreignMarkdownRefs.add(ref);
+        this.foreignMarkdownRegistry.register(component, ref, ref);
+    }
+}
+
+function releaseMarkdownFencesPatch(patch: MarkdownFencesPatchRecord, owner: symbol): void {
     const state: PatchState = globalThis;
     patch.owners.delete(owner);
 
@@ -202,9 +427,7 @@ function restoreMarkdownFencesPatch(patch: MarkdownFencesPatchRecord, owner: sym
     }
 
     patch.foreignMarkdownRefs.clear();
-
     patch.assistantRenderPatch?.dispose();
-
     patch.assistantUpdatePatch?.dispose();
 
     delete state[MARKDOWN_FENCES_PATCH_KEY];
@@ -226,199 +449,7 @@ async function patchMarkdownFences(owner: symbol): Promise<MarkdownFencesPatchRe
         return existing;
     }
 
-    const foreignMarkdownRefs = new Set<WeakRef<Component>>();
-    const foreignMarkdownRegistry = new FinalizationRegistry<WeakRef<Component>>((ref) => {
-        foreignMarkdownRefs.delete(ref);
-    });
-    const patch: MarkdownFencesPatchRecord = {
-        owners: new Set([owner]),
-        foreignMarkdownHandles: new WeakMap(),
-        foreignMarkdownRefs,
-        foreignMarkdownRegistry,
-    };
-    const markdownFrames = new WeakMap<Markdown, MarkdownFrame>();
-    const assistantFrames = new WeakMap<AssistantMessageComponentInstance, RenderFrame>();
-    const folds = new WeakMap<AssistantMessageComponentInstance, Map<number, Set<number>>>();
-    const contentSnapshots = new WeakMap<AssistantMessageComponentInstance, ContentSnapshot[]>();
-    const headingHistories = new WeakMap<AssistantMessageComponentInstance, HeadingHistory>();
-    const headingGroups = new WeakMap<
-        AssistantMessageComponentInstance,
-        ReturnType<typeof createHeadingGroup>
-    >();
-
-    patch.markdownInvalidatePatch = installLinkedMethodPatch(
-        Markdown.prototype,
-        "invalidate",
-        (predecessor) =>
-            function (this: Markdown): void {
-                invalidateThinkingMarkdown(this);
-                predecessor.call(this);
-            },
-    );
-
-    // Pi reuses Markdown instances and calls setText even when only the
-    // streaming transform context changes. Keep the plain-thinking clone fresh.
-    patch.markdownSetTextPatch = installLinkedMethodPatch(
-        Markdown.prototype,
-        "setText",
-        (predecessor) =>
-            function (this: Markdown, text: string): void {
-                setThinkingMarkdownText(this, text);
-                predecessor.call(this, text);
-            },
-    );
-    patch.markdownRenderPatch = installLinkedRenderPatch(
-        Markdown.prototype,
-        (predecessor) =>
-            function (this: Markdown, width: number) {
-                const thinking = resolveThinkingMarkdown(this);
-                const source = predecessor.call(thinking ?? this, width);
-                const fencesHidden = shouldHideFences(this);
-                const frame = markdownFrames.get(this);
-                if (
-                    frame?.source === source &&
-                    frame.width === width &&
-                    frame.fencesHidden === fencesHidden
-                ) {
-                    return frame.output;
-                }
-
-                const output = collapseAssistantBlankLines(
-                    source,
-                    resolveHeadingPrefix(this),
-                    resolveHeadingLineTexts(this, width, predecessor),
-                    getTableBoundaryLineTexts(this),
-                    fencesHidden,
-                );
-                markdownFrames.set(this, { width, source, output, fencesHidden });
-
-                return output;
-            },
-    );
-
-    const assistantPrototype = assistantComponent.prototype;
-
-    patch.assistantRenderPatch = installLinkedRenderPatch(
-        assistantPrototype,
-        (predecessor) =>
-            function assistantRenderWithoutItalics(
-                this: AssistantMessageComponentInstance,
-                width: number,
-            ): readonly string[] {
-                const headingGroup = headingGroups.get(this);
-                if (headingGroup !== undefined) {
-                    prepareHeadingGroup(headingGroup, width);
-                    resetHeadingFolds(headingGroup);
-                }
-
-                const source = predecessor.call(this, width);
-                const frame = assistantFrames.get(this);
-                if (frame !== undefined && sameRenderFrame(frame, width, source))
-                    return frame.output;
-
-                let output: readonly string[] = source;
-
-                for (const [index, line] of source.entries()) {
-                    const stripped = stripItalicAnsi(line);
-                    if (stripped !== line) {
-                        const copy = [...source];
-                        copy[index] = stripped;
-
-                        for (let next = index + 1; next < source.length; next += 1) {
-                            const remaining = source.at(next);
-                            if (remaining !== undefined) copy[next] = stripItalicAnsi(remaining);
-                        }
-
-                        output = copy;
-                        break;
-                    }
-                }
-
-                const sourceSnapshot = [...source];
-                let cachedOutput: readonly string[] = output;
-                if (output === source) cachedOutput = sourceSnapshot;
-                assistantFrames.set(this, { width, source: sourceSnapshot, output: cachedOutput });
-
-                return cachedOutput;
-            },
-    );
-    patch.assistantUpdatePatch = installLinkedMethodPatch(
-        assistantPrototype,
-        "updateContent",
-        (predecessor) =>
-            function (
-                this: AssistantMessageComponentInstance,
-                message: AssistantMessage,
-                isStreaming?: boolean,
-            ): void {
-                const contentContainer = this.contentContainer;
-                let blocks = folds.get(this);
-                if (blocks === undefined) {
-                    blocks = new Map();
-                    folds.set(this, blocks);
-                }
-
-                const snapshot = snapshotContent(message);
-                const previous = contentSnapshots.get(this);
-                const appendOnly =
-                    previous !== undefined && contentIsAppendOnly(previous, snapshot);
-                if (previous !== undefined && !appendOnly) clearHeadingFolds(blocks);
-
-                let predecessorGroup: ReturnType<typeof createHeadingGroup> | undefined;
-                if (appendOnly) predecessorGroup = headingGroups.get(this);
-
-                contentSnapshots.set(this, snapshot);
-
-                let history = headingHistories.get(this);
-                if (history === undefined) {
-                    history = {};
-                    headingHistories.set(this, history);
-                }
-
-                let blockIndex = 0;
-                const headingGroup = createHeadingGroup(blocks, history, predecessorGroup);
-                headingGroups.set(this, headingGroup);
-
-                let childPatch: { dispose(): void } | undefined;
-                if (contentContainer !== undefined) {
-                    childPatch = installLinkedMethodPatch(
-                        contentContainer,
-                        "addChild",
-                        (addChild) =>
-                            function (
-                                this: NonNullable<
-                                    AssistantMessageComponentInstance["contentContainer"]
-                                >,
-                                component: Component,
-                            ): void {
-                                hideAssistantMarkdownFences(patch, component);
-
-                                if (component instanceof Markdown) {
-                                    let collapsed = blocks.get(blockIndex);
-                                    if (collapsed === undefined) {
-                                        collapsed = new Set();
-                                        blocks.set(blockIndex, collapsed);
-                                    }
-
-                                    blockIndex += 1;
-                                    addChild.call(
-                                        this,
-                                        foldableMarkdown(component, collapsed, headingGroup),
-                                    );
-                                } else {
-                                    addChild.call(this, component);
-                                }
-                            },
-                    );
-                }
-
-                try {
-                    predecessor.call(this, message, isStreaming);
-                } finally {
-                    childPatch?.dispose();
-                }
-            },
-    );
+    const patch = new MarkdownFencesPatch(owner, assistantComponent.prototype);
     state[MARKDOWN_FENCES_PATCH_KEY] = patch;
     return patch;
 }
@@ -435,8 +466,7 @@ export async function installResponseRendering({
         tables = installTableRendering({ nativeTableBorderStyle, accent });
     } catch (cause: unknown) {
         headings?.dispose();
-
-        if (markdown !== undefined) restoreMarkdownFencesPatch(markdown, owner);
+        if (markdown !== undefined) releaseMarkdownFencesPatch(markdown, owner);
         throw cause;
     }
 
@@ -452,8 +482,7 @@ export async function installResponseRendering({
                 tables?.dispose();
             } finally {
                 headings?.dispose();
-
-                if (markdown !== undefined) restoreMarkdownFencesPatch(markdown, owner);
+                if (markdown !== undefined) releaseMarkdownFencesPatch(markdown, owner);
             }
         },
     };

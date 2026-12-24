@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 
-import {
-    Editor,
-    TuiMainScreen as TUI,
-    type EditorTheme,
-    type Terminal,
-} from "@earendil-works/pi-tui";
+import { Editor, TuiMainScreen, type EditorTheme, type Terminal } from "@earendil-works/pi-tui";
 
 import {
     continueList,
@@ -164,7 +159,7 @@ describe("installListContinuation", () => {
 
     it("continues a list when Ctrl+J inserts a newline", () => {
         handle = installListContinuation(true);
-        const editor = new Editor(new TUI(new FakeTerminal()), editorTheme);
+        const editor = new Editor(new TuiMainScreen(new FakeTerminal()), editorTheme);
 
         type(editor, "1. first");
         editor.handleInput(CTRL_J);
@@ -174,7 +169,7 @@ describe("installListContinuation", () => {
 
     it("undoes the continued newline in one step", () => {
         handle = installListContinuation(true);
-        const editor = new Editor(new TUI(new FakeTerminal()), editorTheme);
+        const editor = new Editor(new TuiMainScreen(new FakeTerminal()), editorTheme);
 
         type(editor, "- one");
         editor.handleInput(CTRL_J);
@@ -185,7 +180,7 @@ describe("installListContinuation", () => {
     it("inserts a plain newline when disabled", () => {
         handle = installListContinuation(true);
         handle.update(false);
-        const editor = new Editor(new TUI(new FakeTerminal()), editorTheme);
+        const editor = new Editor(new TuiMainScreen(new FakeTerminal()), editorTheme);
 
         type(editor, "- one");
         editor.handleInput(CTRL_J);
@@ -194,7 +189,7 @@ describe("installListContinuation", () => {
 
     it("restores the plain newline after disposal", () => {
         installListContinuation(true).dispose();
-        const editor = new Editor(new TUI(new FakeTerminal()), editorTheme);
+        const editor = new Editor(new TuiMainScreen(new FakeTerminal()), editorTheme);
 
         type(editor, "- one");
         editor.handleInput(CTRL_J);
