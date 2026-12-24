@@ -10,6 +10,7 @@ import {
     reportExtensionDiagnostic,
 } from "@zigai/pi-extension-internals";
 import { openArgumentForm } from "../form/open.ts";
+import { parseSlashCommandText } from "../invocation.ts";
 import {
     parseTypedCommandArgs,
     parseTypedCommandInvocation,
@@ -24,7 +25,6 @@ import {
     commandDisplayName,
     commandInvocationForEditorText,
     helperInvocationForEditorText,
-    slashCommandMatch,
     type EditorTypedCommandInvocation,
 } from "./editor-invocation.ts";
 import { resolveTypedCommandFormTitle } from "./form-title.ts";
@@ -322,7 +322,7 @@ function notifyDetachedError(ctx: ExtensionContext): void {
 function reportDetachedError(ctx: ExtensionContext, error: unknown): void {
     try {
         notifyDetachedError(ctx);
-    } catch (notifyError) {
+    } catch (notifyCause) {
         reportExtensionDiagnostic(
             `pi-typed-args detached form task failed (${thrownValueKind(error)})`,
             "error",
@@ -330,7 +330,7 @@ function reportDetachedError(ctx: ExtensionContext, error: unknown): void {
 
         reportExtensionDiagnostic(
             `pi-typed-args failed to report detached form task error (${thrownValueKind(
-                notifyError,
+                notifyCause,
             )})`,
             "error",
         );
@@ -597,8 +597,8 @@ export class TypedCommandUxSession {
                 if (this.active) {
                     this.refresh(ctx);
                 }
-            } catch (error) {
-                reportDetachedError(ctx, error);
+            } catch (cause) {
+                reportDetachedError(ctx, cause);
             }
         }, 0);
     }
@@ -638,7 +638,7 @@ export class TypedCommandUxSession {
                 ctx.mode === "tui" &&
                 ctx.hasUI
             ) {
-                const match = slashCommandMatch(ctx.ui.getEditorText());
+                const match = parseSlashCommandText(ctx.ui.getEditorText());
                 if (match === undefined) {
                     this.clearHelperWidget(ctx);
                     return;
@@ -719,8 +719,8 @@ export class TypedCommandUxSession {
                 isCurrent,
                 (data) => this.submitEditorInput(ctx, data),
             );
-        } catch (error) {
-            if (isCurrent()) reportDetachedError(ctx, error);
+        } catch (cause) {
+            if (isCurrent()) reportDetachedError(ctx, cause);
         }
 
         try {
@@ -734,8 +734,8 @@ export class TypedCommandUxSession {
             }
 
             this.scheduleRefresh(ctx);
-        } catch (error) {
-            if (isCurrent()) reportDetachedError(ctx, error);
+        } catch (cause) {
+            if (isCurrent()) reportDetachedError(ctx, cause);
         }
     }
 

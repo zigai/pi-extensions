@@ -1,6 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { OpenArgumentFormOptions } from "../form/open.ts";
-import { combineSkillAdditionalInput, decideArgumentIssueAction } from "../invocation.ts";
+import {
+    combineSkillAdditionalInput,
+    decideArgumentIssueAction,
+    parseSlashCommandText,
+} from "../invocation.ts";
 import { parseTypedCommandArgs } from "../parser.ts";
 import type { TypedCommandRegistry } from "../registry.ts";
 import { createPiCompletionCapabilities } from "./completions.ts";
@@ -9,7 +13,7 @@ import { formatTypedSkillDiagnostics } from "../skills/diagnostics.ts";
 import { renderTypedSkillInvocation } from "../skills/prompt.ts";
 import type { FormMode, ParsedCommandArguments } from "../types.ts";
 import type { RegisteredTypedCommand } from "./command-types.ts";
-import { commandInvocationForEditorText, slashCommandMatch } from "./editor-invocation.ts";
+import { commandInvocationForEditorText } from "./editor-invocation.ts";
 import type { ResolvedPiTypedCommandsAppearance } from "./presentation-config.ts";
 import { resolveTypedCommandFormTitle } from "./form-title.ts";
 import { notifyIssues, shouldNotifyInsteadOfOpeningForm } from "./register.ts";
@@ -26,7 +30,7 @@ export function notifySkillDiagnosticsForText(
     ctx: ExtensionContext,
     registry: TypedCommandRegistry,
 ): boolean {
-    const match = slashCommandMatch(text);
+    const match = parseSlashCommandText(text);
     if (match === undefined) {
         return false;
     }

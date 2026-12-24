@@ -41,8 +41,8 @@ export function shouldNotifyInsteadOfOpeningForm(issues: readonly ParseIssue[]):
     return issues.some((issue) => issue.kind !== "missing-required");
 }
 
-async function resolveCommandArguments<TDefinitions extends ArgumentDefinitions>(
-    command: RegisteredTypedCommand<TDefinitions>,
+async function resolveCommandArguments<Definitions extends ArgumentDefinitions>(
+    command: RegisteredTypedCommand<Definitions>,
     invocationName: string,
     rawArgs: string,
     ctx: ExtensionCommandContext,
@@ -220,23 +220,23 @@ async function resolveCommandArguments<TDefinitions extends ArgumentDefinitions>
  * validates, defaults, completes, and optionally prompts for arguments before calling `run`.
  */
 export function registerTypedCommand<
-    const TDefinitions extends ArgumentDefinitions,
-    const TSubcommands extends TypedSubcommandDefinitions<TDefinitions>,
+    const Definitions extends ArgumentDefinitions,
+    const Subcommands extends TypedSubcommandDefinitions<Definitions>,
 >(
     pi: ExtensionAPI,
     definition:
-        | TypedCommandDefinition<TDefinitions, TSubcommands>
-        | DefinedTypedCommand<TDefinitions, TSubcommands>,
-): TypedCommandHandle<TDefinitions, TSubcommands>;
+        | TypedCommandDefinition<Definitions, Subcommands>
+        | DefinedTypedCommand<Definitions, Subcommands>,
+): TypedCommandHandle<Definitions, Subcommands>;
 export function registerTypedCommand<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions>,
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions>,
 >(
     pi: ExtensionAPI,
     definition:
-        | TypedCommandDefinition<TDefinitions, TSubcommands>
-        | DefinedTypedCommand<TDefinitions, TSubcommands>,
-): TypedCommandHandle<TDefinitions, TSubcommands> {
+        | TypedCommandDefinition<Definitions, Subcommands>
+        | DefinedTypedCommand<Definitions, Subcommands>,
+): TypedCommandHandle<Definitions, Subcommands> {
     const name = definition.name;
     const registry = getPiTypedCommandRegistry();
     const command = normalizeRegisteredCommand(definition);

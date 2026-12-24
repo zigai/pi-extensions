@@ -16,9 +16,9 @@ function detailedHelpOptions(
     return undefined;
 }
 
-export function notifyDetailedHelp<TCommand extends RegisteredTypedCommand>(
+export function notifyDetailedHelp<Command extends RegisteredTypedCommand>(
     ctx: ExtensionContext,
-    command: TCommand,
+    command: Command,
     appearance: ResolvedPiTypedCommandsAppearance,
 ): void {
     ctx.ui.notify(

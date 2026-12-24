@@ -15,34 +15,34 @@ export type HoverTui = {
     requestRender(): void;
 };
 
-export type HoverControllerOptions<TId extends string = string> = {
+export type HoverControllerOptions<Id extends string = string> = {
     readonly tui?: HoverTui;
     readonly clearOnWheel?: boolean;
-    readonly onChange?: (nextId: TId | undefined, previousId: TId | undefined) => void;
+    readonly onChange?: (nextId: Id | undefined, previousId: Id | undefined) => void;
 };
 
-export type HoverController<TId extends string = string> = {
-    readonly hoveredId: TId | undefined;
+export type HoverController<Id extends string = string> = {
+    readonly hoveredId: Id | undefined;
 
     handleMove(
         event: TuiMouseEvent,
-        zones: readonly HitRect<TId>[],
+        zones: readonly HitRect<Id>[],
     ): TuiMouseEventResult | undefined;
 
     clear(): boolean;
     dispose(): void;
 };
 
-export function createHoverController<TId extends string = string>(
-    options: HoverControllerOptions<TId> = {},
-): HoverController<TId> {
+export function createHoverController<Id extends string = string>(
+    options: HoverControllerOptions<Id> = {},
+): HoverController<Id> {
     const clearOnWheel = options.clearOnWheel ?? true;
     const tui = options.tui;
-    let currentHovered: TId | undefined;
+    let currentHovered: Id | undefined;
     let lastScreenBounds: ScreenRect | undefined;
     let disposed = false;
 
-    const updateHovered = (nextId: TId | undefined): boolean => {
+    const updateHovered = (nextId: Id | undefined): boolean => {
         if (nextId === currentHovered) return false;
 
         const previousId = currentHovered;
@@ -82,13 +82,13 @@ export function createHoverController<TId extends string = string>(
     });
 
     return {
-        get hoveredId(): TId | undefined {
+        get hoveredId(): Id | undefined {
             return currentHovered;
         },
 
         handleMove(
             event: TuiMouseEvent,
-            zones: readonly HitRect<TId>[],
+            zones: readonly HitRect<Id>[],
         ): TuiMouseEventResult | undefined {
             if (disposed || event.type !== "move") return undefined;
 

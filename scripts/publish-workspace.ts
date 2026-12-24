@@ -90,7 +90,7 @@ export async function publishWorkspace(
         if (await services.isPublished(workspace)) continue;
         try {
             await services.publish(workspace);
-        } catch (error) {
+        } catch (cause) {
             // Concurrent publication may be staged before npm exposes the version.
             // Only the exact version becoming visible confirms another job succeeded.
             let published = await services.isPublished(workspace);
@@ -99,7 +99,7 @@ export async function publishWorkspace(
                 published = await services.isPublished(workspace);
             }
 
-            if (!published) throw error;
+            if (!published) throw cause;
         }
     }
 }

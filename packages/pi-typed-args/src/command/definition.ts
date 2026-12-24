@@ -16,17 +16,17 @@ import type {
 import { definitionError, normalizeRegisteredCommand } from "./registered-command.ts";
 
 export function defineTypedCommand<
-    const TDefinitions extends ArgumentDefinitions,
-    const TSubcommands extends TypedSubcommandDefinitions<TDefinitions>,
+    const Definitions extends ArgumentDefinitions,
+    const Subcommands extends TypedSubcommandDefinitions<Definitions>,
 >(
-    definition: TypedCommandDefinition<TDefinitions, TSubcommands>,
-): DefinedTypedCommand<TDefinitions, TSubcommands> {
+    definition: TypedCommandDefinition<Definitions, Subcommands>,
+): DefinedTypedCommand<Definitions, Subcommands> {
     const compiled = compileTypedCommandDefinition(definition);
     if (!compiled.ok) {
         throw definitionError(definition.name, compiled.diagnostics);
     }
 
-    const normalizedDefinition: TypedCommandDefinition<TDefinitions, TSubcommands> = {
+    const normalizedDefinition: TypedCommandDefinition<Definitions, Subcommands> = {
         ...definition,
         args: compiled.command.definitions,
     };
@@ -52,13 +52,13 @@ export function defineTypedCommand<
             return {
                 ...parsed,
                 subcommand: invocation.route.subcommand,
-            } as TypedCommandParseResult<TDefinitions, TSubcommands>;
+            } as TypedCommandParseResult<Definitions, Subcommands>;
         },
-        serialize(values: SerializableArgumentValues<TDefinitions>) {
+        serialize(values: SerializableArgumentValues<Definitions>) {
             return serializeTypedCommandArgs(command, values);
         },
         serializeSubcommand(
-            invocation: SerializableSubcommandInvocation<TDefinitions, TSubcommands>,
+            invocation: SerializableSubcommandInvocation<Definitions, Subcommands>,
         ) {
             const name = String(invocation.subcommand);
             const subcommands = command.subcommands;

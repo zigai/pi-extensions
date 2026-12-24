@@ -11,15 +11,11 @@ export function commandDisplayName(command: RegisteredTypedCommand): string {
     return command.invocationName ?? command.name;
 }
 
-export function slashCommandMatch(editorText: string): ReturnType<typeof parseSlashCommandText> {
-    return parseSlashCommandText(editorText);
-}
-
 export function commandInvocationForEditorText(
     editorText: string,
     commands: PiTypedCommandLookup,
 ): EditorTypedCommandInvocation | undefined {
-    const match = slashCommandMatch(editorText);
+    const match = parseSlashCommandText(editorText);
     if (match === undefined) {
         return undefined;
     }

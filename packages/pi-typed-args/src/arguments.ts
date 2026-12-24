@@ -13,28 +13,25 @@ import {
     type StringArgumentDefinition,
 } from "./types.ts";
 
-type DistributiveOmit<TValue, TKey extends PropertyKey> = TValue extends unknown
-    ? Omit<TValue, TKey>
+type DistributiveOmit<Value, Key extends PropertyKey> = Value extends unknown
+    ? Omit<Value, Key>
     : never;
 
-type ArgumentOptions<TDefinition extends ArgumentDefinition> = DistributiveOmit<
-    TDefinition,
-    "type"
->;
+type ArgumentOptions<Definition extends ArgumentDefinition> = DistributiveOmit<Definition, "type">;
 
-type EnumArgumentOptions<TValues extends readonly string[]> = DistributiveOmit<
-    EnumArgumentDefinition<TValues>,
+type EnumArgumentOptions<Values extends readonly string[]> = DistributiveOmit<
+    EnumArgumentDefinition<Values>,
     "type" | "values"
 >;
 
-type MultiEnumArgumentOptions<TValues extends readonly string[]> = DistributiveOmit<
-    MultiEnumArgumentDefinition<TValues>,
+type MultiEnumArgumentOptions<Values extends readonly string[]> = DistributiveOmit<
+    MultiEnumArgumentDefinition<Values>,
     "type" | "values"
 >;
 
-export function stringArgument<const TOptions extends ArgumentOptions<StringArgumentDefinition>>(
-    options: TOptions,
-): StringArgumentDefinition & TOptions;
+export function stringArgument<const Options extends ArgumentOptions<StringArgumentDefinition>>(
+    options: Options,
+): StringArgumentDefinition & Options;
 export function stringArgument(): StringArgumentDefinition;
 export function stringArgument(
     options: ArgumentOptions<StringArgumentDefinition> = {},
@@ -42,9 +39,9 @@ export function stringArgument(
     return { type: "string", ...options };
 }
 
-export function numberArgument<const TOptions extends ArgumentOptions<NumberArgumentDefinition>>(
-    options: TOptions,
-): NumberArgumentDefinition & TOptions;
+export function numberArgument<const Options extends ArgumentOptions<NumberArgumentDefinition>>(
+    options: Options,
+): NumberArgumentDefinition & Options;
 export function numberArgument(): NumberArgumentDefinition;
 export function numberArgument(
     options: ArgumentOptions<NumberArgumentDefinition> = {},
@@ -52,9 +49,9 @@ export function numberArgument(
     return { type: "number", ...options };
 }
 
-export function booleanArgument<const TOptions extends ArgumentOptions<BooleanArgumentDefinition>>(
-    options: TOptions,
-): BooleanArgumentDefinition & TOptions;
+export function booleanArgument<const Options extends ArgumentOptions<BooleanArgumentDefinition>>(
+    options: Options,
+): BooleanArgumentDefinition & Options;
 export function booleanArgument(): BooleanArgumentDefinition;
 export function booleanArgument(
     options: ArgumentOptions<BooleanArgumentDefinition> = {},
@@ -63,36 +60,36 @@ export function booleanArgument(
 }
 
 export function enumArgument<
-    const TValues extends readonly string[],
-    const TOptions extends EnumArgumentOptions<TValues>,
->(values: TValues, options: TOptions): EnumArgumentDefinition<TValues> & TOptions;
-export function enumArgument<const TValues extends readonly string[]>(
-    values: TValues,
-): EnumArgumentDefinition<TValues>;
-export function enumArgument<const TValues extends readonly string[]>(
-    values: TValues,
-    options: EnumArgumentOptions<TValues> = {},
-): EnumArgumentDefinition<TValues> {
+    const Values extends readonly string[],
+    const Options extends EnumArgumentOptions<Values>,
+>(values: Values, options: Options): EnumArgumentDefinition<Values> & Options;
+export function enumArgument<const Values extends readonly string[]>(
+    values: Values,
+): EnumArgumentDefinition<Values>;
+export function enumArgument<const Values extends readonly string[]>(
+    values: Values,
+    options: EnumArgumentOptions<Values> = {},
+): EnumArgumentDefinition<Values> {
     return { type: "enum", values, ...options };
 }
 
 export function multiEnumArgument<
-    const TValues extends readonly string[],
-    const TOptions extends MultiEnumArgumentOptions<TValues>,
->(values: TValues, options: TOptions): MultiEnumArgumentDefinition<TValues> & TOptions;
-export function multiEnumArgument<const TValues extends readonly string[]>(
-    values: TValues,
-): MultiEnumArgumentDefinition<TValues>;
-export function multiEnumArgument<const TValues extends readonly string[]>(
-    values: TValues,
-    options: MultiEnumArgumentOptions<TValues> = {},
-): MultiEnumArgumentDefinition<TValues> {
+    const Values extends readonly string[],
+    const Options extends MultiEnumArgumentOptions<Values>,
+>(values: Values, options: Options): MultiEnumArgumentDefinition<Values> & Options;
+export function multiEnumArgument<const Values extends readonly string[]>(
+    values: Values,
+): MultiEnumArgumentDefinition<Values>;
+export function multiEnumArgument<const Values extends readonly string[]>(
+    values: Values,
+    options: MultiEnumArgumentOptions<Values> = {},
+): MultiEnumArgumentDefinition<Values> {
     return { type: "multi-enum", values, ...options };
 }
 
 export function stringListArgument<
-    const TOptions extends ArgumentOptions<StringListArgumentDefinition>,
->(options: TOptions): StringListArgumentDefinition & TOptions;
+    const Options extends ArgumentOptions<StringListArgumentDefinition>,
+>(options: Options): StringListArgumentDefinition & Options;
 export function stringListArgument(): StringListArgumentDefinition;
 export function stringListArgument(
     options: ArgumentOptions<StringListArgumentDefinition> = {},
@@ -100,9 +97,9 @@ export function stringListArgument(
     return { type: "string-list", ...options };
 }
 
-export function keyValueArgument<
-    const TOptions extends ArgumentOptions<KeyValueArgumentDefinition>,
->(options: TOptions): KeyValueArgumentDefinition & TOptions;
+export function keyValueArgument<const Options extends ArgumentOptions<KeyValueArgumentDefinition>>(
+    options: Options,
+): KeyValueArgumentDefinition & Options;
 export function keyValueArgument(): KeyValueArgumentDefinition;
 export function keyValueArgument(
     options: ArgumentOptions<KeyValueArgumentDefinition> = {},
@@ -114,10 +111,10 @@ function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function group<const TDefinitions extends ArgumentDefinitions>(
-    args: TDefinitions,
-    options: Pick<ArgumentGroupDefinition<TDefinitions>, "title" | "description"> = {},
-): ArgumentGroupDefinition<TDefinitions> {
+export function group<const Definitions extends ArgumentDefinitions>(
+    args: Definitions,
+    options: Pick<ArgumentGroupDefinition<Definitions>, "title" | "description"> = {},
+): ArgumentGroupDefinition<Definitions> {
     return {
         ...options,
         args,

@@ -15,18 +15,18 @@ import type {
 } from "../types.ts";
 import type { TypedCommandHandler } from "../pi/command-types.ts";
 
-function expandValidatedGroupedValues<TDefinitions extends ArgumentDefinitions>(
+function expandValidatedGroupedValues<Definitions extends ArgumentDefinitions>(
     values: InferArguments<FlatArgumentDefinitions>,
-    definitions: TDefinitions,
-): InferArguments<TDefinitions>;
-function expandValidatedGroupedValues<TDefinitions extends ArgumentDefinitions>(
+    definitions: Definitions,
+): InferArguments<Definitions>;
+function expandValidatedGroupedValues<Definitions extends ArgumentDefinitions>(
     values: ParsedArgumentDraft<FlatArgumentDefinitions>,
-    definitions: TDefinitions,
-): ParsedArgumentDraft<TDefinitions>;
-function expandValidatedGroupedValues<TDefinitions extends ArgumentDefinitions>(
+    definitions: Definitions,
+): ParsedArgumentDraft<Definitions>;
+function expandValidatedGroupedValues<Definitions extends ArgumentDefinitions>(
     values: InferArguments<FlatArgumentDefinitions> | ParsedArgumentDraft<FlatArgumentDefinitions>,
-    definitions: TDefinitions,
-): InferArguments<TDefinitions> | ParsedArgumentDraft<TDefinitions> {
+    definitions: Definitions,
+): InferArguments<Definitions> | ParsedArgumentDraft<Definitions> {
     let expanded: Readonly<Record<string, unknown>> = values;
     if (hasArgumentGroups(definitions)) {
         expanded = expandGroupedArgumentValues(values, definitions);
@@ -35,13 +35,13 @@ function expandValidatedGroupedValues<TDefinitions extends ArgumentDefinitions>(
     // flat definitions. Expansion changes only keys according to the same source definition tree;
     // total handler input remains total, while draft input remains optional.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: validated leaves are regrouped through their matching definition tree.
-    return expanded as InferArguments<TDefinitions> | ParsedArgumentDraft<TDefinitions>;
+    return expanded as InferArguments<Definitions> | ParsedArgumentDraft<Definitions>;
 }
 
-function expandRefinementValues<TDefinitions extends ArgumentDefinitions>(
+function expandRefinementValues<Definitions extends ArgumentDefinitions>(
     values: ParsedArgumentDraft<FlatArgumentDefinitions>,
-    definitions: TDefinitions,
-): ParsedArgumentDraft<TDefinitions> {
+    definitions: Definitions,
+): ParsedArgumentDraft<Definitions> {
     const projected: Record<string, ArgumentValue> = {};
     for (const key of Object.keys(flattenGroupedArgumentDefinitions(definitions))) {
         if (Object.hasOwn(values, key)) {
@@ -52,18 +52,18 @@ function expandRefinementValues<TDefinitions extends ArgumentDefinitions>(
     return expandValidatedGroupedValues(projected, definitions);
 }
 
-function isGroupedArgumentPath<TDefinitions extends ArgumentDefinitions>(
-    definitions: TDefinitions,
+function isGroupedArgumentPath<Definitions extends ArgumentDefinitions>(
+    definitions: Definitions,
     path: string,
-): path is ArgumentPath<TDefinitions> {
+): path is ArgumentPath<Definitions> {
     return Object.hasOwn(flattenGroupedArgumentDefinitions(definitions), path);
 }
 
-function refinementContext<TDefinitions extends ArgumentDefinitions>(
-    definitions: TDefinitions,
+function refinementContext<Definitions extends ArgumentDefinitions>(
+    definitions: Definitions,
     context: TypedCommandRefinementContext<FlatArgumentDefinitions>,
-): TypedCommandRefinementContext<TDefinitions> {
-    const provided = new Set<ArgumentPath<TDefinitions>>();
+): TypedCommandRefinementContext<Definitions> {
+    const provided = new Set<ArgumentPath<Definitions>>();
     for (const path of context.provided) {
         if (isGroupedArgumentPath(definitions, path)) {
             provided.add(path);
@@ -73,9 +73,9 @@ function refinementContext<TDefinitions extends ArgumentDefinitions>(
     return { provided };
 }
 
-export function maybeWrapGroupedRefinement<TDefinitions extends ArgumentDefinitions>(
-    definitions: TDefinitions,
-    refine: TypedCommandRefinement<TDefinitions> | undefined,
+export function maybeWrapGroupedRefinement<Definitions extends ArgumentDefinitions>(
+    definitions: Definitions,
+    refine: TypedCommandRefinement<Definitions> | undefined,
 ): TypedCommandRefinement<FlatArgumentDefinitions> | undefined {
     if (refine === undefined) {
         return undefined;
@@ -85,9 +85,9 @@ export function maybeWrapGroupedRefinement<TDefinitions extends ArgumentDefiniti
         refine(expandRefinementValues(args, definitions), refinementContext(definitions, context));
 }
 
-export function maybeWrapGroupedHandler<TDefinitions extends ArgumentDefinitions>(
-    definitions: TDefinitions,
-    handler: TypedCommandHandler<TDefinitions>,
+export function maybeWrapGroupedHandler<Definitions extends ArgumentDefinitions>(
+    definitions: Definitions,
+    handler: TypedCommandHandler<Definitions>,
 ): TypedCommandHandler<FlatArgumentDefinitions> {
     return (args, ctx) => handler(expandValidatedGroupedValues(args, definitions), ctx);
 }

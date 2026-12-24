@@ -35,7 +35,7 @@ function registerTypedCommandMetadata(command: RegisteredTypedCommand): string {
     return completionRegistry.register(command);
 }
 
-function withRegisteredCommand<T>(command: RegisteredTypedCommand, run: () => T): T {
+function withRegisteredCommandSync<T>(command: RegisteredTypedCommand, run: () => T): T {
     registerTypedCommandMetadata(command);
     try {
         return run();
@@ -44,7 +44,7 @@ function withRegisteredCommand<T>(command: RegisteredTypedCommand, run: () => T)
     }
 }
 
-async function withRegisteredCommandAsync<T>(
+async function withRegisteredCommand<T>(
     command: RegisteredTypedCommand,
     run: () => Promise<T>,
 ): Promise<T> {
@@ -1120,7 +1120,7 @@ describe("getTypedAutocompleteSuggestions", () => {
             },
         };
 
-        await withRegisteredCommandAsync(asyncCommand, async () => {
+        await withRegisteredCommand(asyncCommand, async () => {
             const line = "/async-editor-proof --ref f";
             const editor = getTypedAutocompleteSuggestions([line], 0, line.length);
             assert.equal(editor, undefined);
@@ -1151,7 +1151,7 @@ describe("getTypedAutocompleteSuggestions", () => {
 
         process.on("unhandledRejection", recordUnhandledRejection);
         try {
-            withRegisteredCommand(malformedCommand, () => {
+            withRegisteredCommandSync(malformedCommand, () => {
                 const line = "/rejected-sync-completion --ref f";
                 assert.equal(getTypedAutocompleteSuggestions([line], 0, line.length), undefined);
             });
@@ -1208,7 +1208,7 @@ describe("getTypedAutocompleteSuggestions", () => {
             },
         };
 
-        withRegisteredCommand(malformedCommand, () => {
+        withRegisteredCommandSync(malformedCommand, () => {
             const line = "/thenable-sync-completion --ref f";
             assert.equal(
                 getTypedAutocompleteSuggestions([line], 0, line.length, capabilities),
@@ -1234,7 +1234,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("does not offer slash-command completions inside trailing body lines", () => {
-        withRegisteredCommand(command, () => {
+        withRegisteredCommandSync(command, () => {
             const bodyLine = "/deploy --e";
             const suggestions = getTypedAutocompleteSuggestions(
                 ["/deploy --env dev", bodyLine],
@@ -1247,7 +1247,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("suggests flags for typed commands", () => {
-        withRegisteredCommand(command, () => {
+        withRegisteredCommandSync(command, () => {
             const suggestions = getTypedAutocompleteSuggestions(["/deploy --e"], 0, 11);
             assert.equal(suggestions?.prefix, "--e");
             assert.deepEqual(
@@ -1258,7 +1258,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("completes inline enum values", () => {
-        withRegisteredCommand(command, () => {
+        withRegisteredCommandSync(command, () => {
             const suggestions = getTypedAutocompleteSuggestions(["/deploy --env=d"], 0, 15);
             assert.equal(suggestions?.prefix, "--env=d");
             assert.deepEqual(
@@ -1364,7 +1364,7 @@ describe("getTypedAutocompleteSuggestions", () => {
             },
         ]);
 
-        withRegisteredCommand(refCommand, () => {
+        withRegisteredCommandSync(refCommand, () => {
             const line = "/replacement-demo --ref feature";
             const editorSuggestions = getTypedAutocompleteSuggestions([line], 0, line.length);
             assert.equal(editorSuggestions?.prefix, "feature");
@@ -1384,7 +1384,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("completes positional values", async () => {
-        await withRegisteredCommandAsync(branchCommand, async () => {
+        await withRegisteredCommand(branchCommand, async () => {
             const directSuggestions = await getTypedArgumentCompletions(branchCommand, "c");
             const editorSuggestions = getTypedAutocompleteSuggestions(["/branch d"], 0, 9);
 
@@ -1400,7 +1400,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("stops completing flags after the end-of-options marker", async () => {
-        await withRegisteredCommandAsync(command, async () => {
+        await withRegisteredCommand(command, async () => {
             assert.equal(await getTypedArgumentCompletions(command, "-- --e"), null);
             assert.equal(getTypedAutocompleteSuggestions(["/deploy -- --e"], 0, 14), undefined);
         });
@@ -1567,7 +1567,7 @@ describe("getTypedAutocompleteSuggestions", () => {
             },
         };
 
-        await withRegisteredCommandAsync(command, async () => {
+        await withRegisteredCommand(command, async () => {
             const suggestions = await getTypedArgumentCompletions(commandArgument, "--next /de");
 
             assert.deepEqual(
@@ -1646,7 +1646,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("keeps repeatable multi-enum flags available", () => {
-        withRegisteredCommand(command, () => {
+        withRegisteredCommandSync(command, () => {
             const suggestions = getTypedAutocompleteSuggestions(["/deploy --tags api "], 0, 19);
 
             assert.equal(
@@ -1657,7 +1657,7 @@ describe("getTypedAutocompleteSuggestions", () => {
     });
 
     it("completes multi-enum values", () => {
-        withRegisteredCommand(command, () => {
+        withRegisteredCommandSync(command, () => {
             const suggestions = getTypedAutocompleteSuggestions(["/deploy --tags w"], 0, 16);
             assert.equal(suggestions?.prefix, "w");
             assert.deepEqual(
@@ -1681,7 +1681,7 @@ describe("getTypedAutocompleteSuggestions", () => {
                 },
             },
         };
-        withRegisteredCommand(quoteCommand, () => {
+        withRegisteredCommandSync(quoteCommand, () => {
             const quotedLine = '/quote-complete --ref "fea';
             const quoted = getTypedAutocompleteSuggestions([quotedLine], 0, quotedLine.length);
             const inlineLine = '/quote-complete --ref="pa';

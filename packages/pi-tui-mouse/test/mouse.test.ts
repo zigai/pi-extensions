@@ -173,8 +173,8 @@ test("HoverController dirty-checks moves and clears hover on leave, focus-out, a
     const controller = createHoverController<"branch" | "model">({
         tui: fake.tui,
         clearOnWheel: true,
-        onChange(next, prev) {
-            transitions.push([next, prev]);
+        onChange(next, previous) {
+            transitions.push([next, previous]);
         },
     });
 
@@ -271,7 +271,7 @@ test("AnchoredPopoverComponent handles hover, click, wheel, keyboard filter, and
         false,
     );
 
-    const move1 = popover.handleMouse(
+    const firstMove = popover.handleMouse(
         makeMouseEvent({
             type: "move",
             x: 4,
@@ -282,9 +282,9 @@ test("AnchoredPopoverComponent handles hover, click, wheel, keyboard filter, and
             height: 4,
         }),
     );
-    assert.deepEqual(move1, { handled: true, render: true });
+    assert.deepEqual(firstMove, { handled: true, render: true });
 
-    const move2 = popover.handleMouse(
+    const sameRowMove = popover.handleMouse(
         makeMouseEvent({
             type: "move",
             x: 8,
@@ -295,7 +295,7 @@ test("AnchoredPopoverComponent handles hover, click, wheel, keyboard filter, and
             height: 4,
         }),
     );
-    assert.deepEqual(move2, { handled: true, render: false });
+    assert.deepEqual(sameRowMove, { handled: true, render: false });
     popover.handleInput("h");
     popover.handleInput("g");
     const filteredLines = popover.render(24);
@@ -332,7 +332,7 @@ test("AnchoredPopoverComponent handles hover, click, wheel, keyboard filter, and
     assert.equal(resolved, "high");
     assert.equal(fake.listenerCount, 0);
     let dismissed: string | undefined = "UNSET";
-    const popover2 = new AnchoredPopoverComponent(
+    const dismissPopover = new AnchoredPopoverComponent(
         fake.tui,
         createFakeTheme(),
         getKeybindings(),
@@ -346,7 +346,9 @@ test("AnchoredPopoverComponent handles hover, click, wheel, keyboard filter, and
             dismissed = value;
         },
     );
-    popover2.setOverlayHandle(createFakeOverlayHandle({ col: 10, row: 38, width: 24, height: 6 }));
+    dismissPopover.setOverlayHandle(
+        createFakeOverlayHandle({ col: 10, row: 38, width: 24, height: 6 }),
+    );
     assert.equal(fake.emitInput("\u001b[<35;2;2M"), false);
     assert.equal(fake.emitInput("\u001b[<0;2;2M"), true);
     assert.equal(dismissed, undefined);

@@ -19,9 +19,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
     readTextIfPresent,
-    readTextIfPresentAsync,
+    readTextIfPresentSync,
     writeTextAtomically,
-    writeTextAtomicallyAsync,
+    writeTextAtomicallySync,
     writeTextIfMissing,
 } from "../src/file-system.ts";
 
@@ -41,10 +41,10 @@ describe("file operations", () => {
     it("reads missing files and atomically creates config", () => {
         const root = temporaryDirectory();
         const path = join(root, "nested", "config.json");
-        expect(readTextIfPresent(path)).toBeUndefined();
+        expect(readTextIfPresentSync(path)).toBeUndefined();
         expect(writeTextIfMissing(path, () => "first\n")).toBe("created");
         expect(writeTextIfMissing(path, () => "second\n")).toBe("unchanged");
-        expect(readTextIfPresent(path)).toBe("first\n");
+        expect(readTextIfPresentSync(path)).toBe("first\n");
         expect(readdirSync(join(root, "nested"))).toEqual(["config.json"]);
     });
 
@@ -125,15 +125,15 @@ describe("file operations", () => {
             }),
         ).toThrow(failure);
 
-        expect(readTextIfPresent(path)).toBeUndefined();
+        expect(readTextIfPresentSync(path)).toBeUndefined();
         expect(readdirSync(root)).toEqual([]);
     });
 
     it("atomically creates, preserves, and updates schema", () => {
         const path = join(temporaryDirectory(), "schemas", "config.schema.json");
-        expect(writeTextAtomically(path, "first\n")).toBe("created");
-        expect(writeTextAtomically(path, "first\n")).toBe("unchanged");
-        expect(writeTextAtomically(path, "second\n")).toBe("updated");
+        expect(writeTextAtomicallySync(path, "first\n")).toBe("created");
+        expect(writeTextAtomicallySync(path, "first\n")).toBe("unchanged");
+        expect(writeTextAtomicallySync(path, "second\n")).toBe("updated");
         expect(readFileSync(path, "utf8")).toBe("second\n");
     });
 
@@ -142,9 +142,9 @@ describe("file operations", () => {
         const parentFile = join(root, "parent");
         writeFileSync(parentFile, "file");
 
-        expect(readTextIfPresent(parentFile)).toBe("file");
+        expect(readTextIfPresentSync(parentFile)).toBe("file");
         expect(() => writeTextIfMissing(join(parentFile, "child"), () => "x")).toThrow();
-        expect(() => writeTextAtomically(join(parentFile, "child"), "x")).toThrow();
+        expect(() => writeTextAtomicallySync(join(parentFile, "child"), "x")).toThrow();
     });
 
     it.skipIf(process.platform === "win32")("throws for a read-only directory", () => {
@@ -154,7 +154,7 @@ describe("file operations", () => {
         chmodSync(locked, 0o500);
         try {
             expect(() => writeTextIfMissing(join(locked, "config.json"), () => "x")).toThrow();
-            expect(() => writeTextAtomically(join(locked, "schema.json"), "x")).toThrow();
+            expect(() => writeTextAtomicallySync(join(locked, "schema.json"), "x")).toThrow();
         } finally {
             chmodSync(locked, 0o700);
         }
@@ -162,20 +162,20 @@ describe("file operations", () => {
 
     it("throws when reading a directory", () => {
         const directory = temporaryDirectory();
-        expect(() => readTextIfPresent(directory)).toThrow();
+        expect(() => readTextIfPresentSync(directory)).toThrow();
     });
 
     it("asynchronously reads and atomically replaces content while preserving permissions", async () => {
         const root = temporaryDirectory();
         const path = join(root, "nested", "config.json");
-        expect(await readTextIfPresentAsync(path)).toBeUndefined();
+        expect(await readTextIfPresent(path)).toBeUndefined();
 
-        await writeTextAtomicallyAsync(path, "first\n");
-        expect(await readTextIfPresentAsync(path)).toBe("first\n");
+        await writeTextAtomically(path, "first\n");
+        expect(await readTextIfPresent(path)).toBe("first\n");
         if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600);
 
         await chmod(path, 0o640);
-        await writeTextAtomicallyAsync(path, "second\n");
+        await writeTextAtomically(path, "second\n");
         expect(await readFile(path, "utf8")).toBe("second\n");
         if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o640);
         expect(await readdir(join(root, "nested"))).toEqual(["config.json"]);
@@ -185,12 +185,12 @@ describe("file operations", () => {
         const root = temporaryDirectory();
         const directory = join(root, "directory");
         mkdirSync(directory);
-        await expect(readTextIfPresentAsync(directory)).rejects.toBeDefined();
+        await expect(readTextIfPresent(directory)).rejects.toBeDefined();
 
         const parentFile = join(root, "parent");
         await writeFile(parentFile, "file");
         await expect(
-            writeTextAtomicallyAsync(join(parentFile, "config.json"), "content\n"),
+            writeTextAtomically(join(parentFile, "config.json"), "content\n"),
         ).rejects.toBeDefined();
         expect(await readdir(root)).toEqual(["directory", "parent"]);
     });

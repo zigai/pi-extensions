@@ -63,15 +63,15 @@ function createSink(context: ExtensionDiagnosticContext): DiagnosticSink {
 
 function activeSink(context?: ExtensionDiagnosticContext): DiagnosticSink | undefined {
     let latest: DiagnosticSink | undefined;
-    let latestUI: DiagnosticSink | undefined;
+    let latestUi: DiagnosticSink | undefined;
     for (const sink of registry().sinks.values()) {
         latest = sink;
 
-        if (sink.hasUI) latestUI = sink;
+        if (sink.hasUI) latestUi = sink;
     }
 
-    if (context === undefined) return latestUI ?? latest;
-    if (!context.hasUI && latestUI !== undefined) return latestUI;
+    if (context === undefined) return latestUi ?? latest;
+    if (!context.hasUI && latestUi !== undefined) return latestUi;
 
     return createSink(context);
 }

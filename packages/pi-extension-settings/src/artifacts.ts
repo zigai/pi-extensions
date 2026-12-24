@@ -1,5 +1,5 @@
 import type { ExtensionSettingsDefinition } from "./definition.ts";
-import { readTextIfPresent, writeTextAtomically } from "./file-system.ts";
+import { readTextIfPresentSync, writeTextAtomicallySync } from "./file-system.ts";
 import { formatJson } from "./json-value.ts";
 import { createPrevalidatedExtensionSettingsArtifact } from "./runtime.ts";
 import {
@@ -67,7 +67,7 @@ export function renderSettingsArtifacts(
 }
 
 function expectedReadme(readmePath: string, section: string): string {
-    const current = readTextIfPresent(readmePath);
+    const current = readTextIfPresentSync(readmePath);
     if (current === undefined) {
         throw new Error(`README does not exist: ${readmePath}`);
     }
@@ -100,18 +100,18 @@ export function generatePreparedSettingsArtifacts(
 ): GeneratedSettingsArtifacts {
     const { targets } = prepared;
     const changedPaths: string[] = [];
-    if (writeTextAtomically(targets.schemaPath, prepared.schema) !== "unchanged") {
+    if (writeTextAtomicallySync(targets.schemaPath, prepared.schema) !== "unchanged") {
         changedPaths.push(targets.schemaPath);
     }
 
-    if (writeTextAtomically(targets.readmePath, prepared.readme) !== "unchanged") {
+    if (writeTextAtomicallySync(targets.readmePath, prepared.readme) !== "unchanged") {
         changedPaths.push(targets.readmePath);
     }
 
     if (
         targets.prevalidationPath !== undefined &&
         prepared.prevalidation !== undefined &&
-        writeTextAtomically(targets.prevalidationPath, prepared.prevalidation) !== "unchanged"
+        writeTextAtomicallySync(targets.prevalidationPath, prepared.prevalidation) !== "unchanged"
     ) {
         changedPaths.push(targets.prevalidationPath);
     }
@@ -130,12 +130,12 @@ export function checkPreparedSettingsArtifacts(
     prepared: PreparedSettingsArtifacts,
 ): CheckedSettingsArtifacts {
     const { targets } = prepared;
-    const schemaCurrent = readTextIfPresent(targets.schemaPath);
-    const readmeCurrent = readTextIfPresent(targets.readmePath);
+    const schemaCurrent = readTextIfPresentSync(targets.schemaPath);
+    const readmeCurrent = readTextIfPresentSync(targets.readmePath);
     const prevalidationCurrent =
         targets.prevalidationPath === undefined
             ? undefined
-            : readTextIfPresent(targets.prevalidationPath);
+            : readTextIfPresentSync(targets.prevalidationPath);
 
     const stalePaths: string[] = [];
     if (schemaCurrent !== prepared.schema) stalePaths.push(targets.schemaPath);

@@ -7,14 +7,14 @@ import type {
 } from "../pi/command-types.ts";
 
 export function createCommandHandle<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions>,
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions>,
 >(
-    definition: DefinedTypedCommand<TDefinitions, TSubcommands>,
-    command: RegisteredTypedCommand<TDefinitions>,
+    definition: DefinedTypedCommand<Definitions, Subcommands>,
+    command: RegisteredTypedCommand<Definitions>,
     invocationName: string,
-    unregister: (command: RegisteredTypedCommand<TDefinitions>) => void,
-): TypedCommandHandle<TDefinitions, TSubcommands> {
+    unregister: (command: RegisteredTypedCommand<Definitions>) => void,
+): TypedCommandHandle<Definitions, Subcommands> {
     let disposed = false;
 
     return Object.freeze({
@@ -23,7 +23,7 @@ export function createCommandHandle<
         parse(rawArgs: string) {
             return definition.parse(rawArgs);
         },
-        serialize(values: SerializableArgumentValues<TDefinitions>) {
+        serialize(values: SerializableArgumentValues<Definitions>) {
             return definition.serialize(values);
         },
         serializeSubcommand(invocation) {

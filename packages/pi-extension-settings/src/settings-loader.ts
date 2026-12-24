@@ -4,7 +4,11 @@ import type { StaticDecode, TObject, TSchema } from "typebox";
 
 import type { ExtensionSettingsDefinition } from "./definition.ts";
 import { decodeSettings, definitionSchemas } from "./definition-schemas.ts";
-import { readTextIfPresent, writeTextAtomically, writeTextIfMissing } from "./file-system.ts";
+import {
+    readTextIfPresentSync,
+    writeTextAtomicallySync,
+    writeTextIfMissing,
+} from "./file-system.ts";
 import { formatJson, type JsonObject } from "./json-value.ts";
 import { resolveGlobalSettingsPaths, resolveProjectSettingsPaths } from "./paths.ts";
 import { createDefaultSettingsDocument } from "./schema-document.ts";
@@ -116,7 +120,7 @@ type ReadSettingsLayer = ParsedSettingsLayer & { readonly source: LayerSource };
 
 function readLayer(path: string, scope: SettingsScope, layerSchema: TSchema): ReadSettingsLayer {
     try {
-        const content = readTextIfPresent(path);
+        const content = readTextIfPresentSync(path);
         const parsed =
             content === undefined
                 ? { settings: undefined, schemaReference: undefined, diagnostics: [] }
@@ -178,7 +182,7 @@ export function loadSettings<const Schema extends TObject>(
         });
     } else {
         try {
-            schemaStatus = writeTextAtomically(globalPaths.schemaPath, sourceSchema);
+            schemaStatus = writeTextAtomicallySync(globalPaths.schemaPath, sourceSchema);
         } catch {
             diagnostics.push({
                 code: "schema-install-failed",

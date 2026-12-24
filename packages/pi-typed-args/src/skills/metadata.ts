@@ -2,7 +2,8 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { compileTypedCommandDefinition } from "../compiler.ts";
 import { normalizeSkillArguments } from "./argument-normalizer.ts";
-import { skillArgumentDiagnostic, typedSkillDiagnostics } from "./diagnostics.ts";
+import { createDefinitionDiagnostic } from "../diagnostics.ts";
+import { typedSkillDiagnostics } from "./diagnostics.ts";
 import { parseSkillMarkdown, tryParseSimpleFlatFrontmatter } from "./frontmatter.ts";
 import { PLACEHOLDER_PATTERN } from "./prompt.ts";
 import type {
@@ -30,7 +31,7 @@ function validateSkillPlaceholders(
             Object.hasOwn(args, path) || names.some((name) => name.startsWith(`${path}.`));
         if (!valid) {
             diagnostics.push(
-                skillArgumentDiagnostic({
+                createDefinitionDiagnostic({
                     code: "skill.body.placeholder.unknown",
                     message: `body: unknown argument placeholder {args.${path}}`,
                     path: ["body", "args", path],
@@ -130,7 +131,7 @@ function readTypedSkillMetadataUncached(
         return {
             status: "invalid",
             diagnostics: typedSkillDiagnostics(options.fallbackName ?? "unknown", filePath, [
-                skillArgumentDiagnostic({
+                createDefinitionDiagnostic({
                     code: "skill.arguments.read_failed",
                     message: fileReadErrorMessage(cause),
                     path: [],
@@ -171,7 +172,7 @@ function readTypedSkillMetadataUncached(
         return {
             status: "invalid",
             diagnostics: typedSkillDiagnostics(frontmatter.name, filePath, [
-                skillArgumentDiagnostic({
+                createDefinitionDiagnostic({
                     code: "skill.arguments.empty",
                     message: "arguments must define at least one argument",
                     path: ["arguments"],

@@ -2,7 +2,7 @@ import type { TuiInputListener } from "@earendil-works/pi-tui";
 
 import type { HoverTui } from "./hover-controller.ts";
 
-function getInputListenerSet(tui: HoverTui): Set<TuiInputListener> | undefined {
+function getInputListeners(tui: HoverTui): Set<TuiInputListener> | undefined {
     if (!("inputListeners" in tui)) return undefined;
 
     const candidate = tui.inputListeners;
@@ -24,18 +24,18 @@ export function observeTerminalInput(
 ): () => void {
     if (tui === undefined) return () => {};
 
-    const listenerSet = getInputListenerSet(tui);
-    if (listenerSet !== undefined) {
-        const existing = Array.from(listenerSet);
-        listenerSet.clear();
-        listenerSet.add(listener);
+    const listeners = getInputListeners(tui);
+    if (listeners !== undefined) {
+        const existing = Array.from(listeners);
+        listeners.clear();
+        listeners.add(listener);
 
         for (const entry of existing) {
-            listenerSet.add(entry);
+            listeners.add(entry);
         }
 
         return () => {
-            listenerSet.delete(listener);
+            listeners.delete(listener);
         };
     }
 

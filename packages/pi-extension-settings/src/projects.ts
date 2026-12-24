@@ -6,10 +6,10 @@ import type { SettingsArtifactTargets } from "./artifacts.ts";
 import {
     defineExtensionSettings,
     ExtensionSettingsDefinitionCandidateSchema,
-    InvalidSettingsDefinition,
+    InvalidSettingsDefinitionError,
     type ExtensionSettingsDefinition,
 } from "./definition.ts";
-import { readTextIfPresent } from "./file-system.ts";
+import { readTextIfPresentSync } from "./file-system.ts";
 import { isJsonObject, isJsonString, parseJson, type JsonObject } from "./json-value.ts";
 import { Type, Value } from "./typebox-runtime.ts";
 
@@ -109,7 +109,7 @@ function workspacePatterns(packageJson: JsonObject): readonly string[] {
 }
 
 function readPackageJson(path: string): JsonObject {
-    const content = readTextIfPresent(path);
+    const content = readTextIfPresentSync(path);
     if (content === undefined) throw manifestError(path, "file does not exist");
 
     const parsed = parseJson(content);
@@ -163,7 +163,7 @@ async function importDefinition(path: string): Promise<ExtensionSettingsDefiniti
         return defineExtensionSettings(candidateModule.default);
     } catch (cause: unknown) {
         if (
-            cause instanceof InvalidSettingsDefinition &&
+            cause instanceof InvalidSettingsDefinitionError &&
             candidateModule.default.id !== undefined &&
             candidateModule.default.title !== undefined &&
             candidateModule.default.description !== undefined &&

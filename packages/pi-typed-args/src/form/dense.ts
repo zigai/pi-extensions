@@ -15,8 +15,8 @@ function signalAborted(signal?: AbortSignal): boolean {
     return signal?.aborted === true;
 }
 
-function resolveFormTitle<TDefinitions extends ArgumentDefinitions>(
-    command: RegisteredTypedCommand<TDefinitions>,
+function resolveFormTitle<Definitions extends ArgumentDefinitions>(
+    command: RegisteredTypedCommand<Definitions>,
     options: OpenArgumentFormOptions,
 ): string {
     if (options.title !== undefined) {
@@ -33,8 +33,8 @@ function resolveFormTitle<TDefinitions extends ArgumentDefinitions>(
     return command.name.replace(" ", " › ");
 }
 
-export async function openDenseArgumentForm<TDefinitions extends ArgumentDefinitions>(
-    command: RegisteredTypedCommand<TDefinitions>,
+export async function openDenseArgumentForm<Definitions extends ArgumentDefinitions>(
+    command: RegisteredTypedCommand<Definitions>,
     parsed: ParsedCommandArguments,
     mode: FormMode,
     ctx: ArgumentFormContext,

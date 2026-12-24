@@ -1,12 +1,16 @@
 import { quoteSerializedValue } from "../parser.ts";
 import { resolveTypedCommandRoute } from "../command/subcommands.ts";
-import { formatArgumentFlagName, isPositionalArgument } from "../schema.ts";
+import {
+    formatArgumentFlagName,
+    isPositionalArgument,
+    orderedCommandArgumentEntries,
+} from "../schema.ts";
 import type { PiTypedCommandLookup, RegisteredTypedCommand } from "./command-types.ts";
 import {
     commandInvocationForEditorText,
     type EditorTypedCommandInvocation,
 } from "./editor-invocation.ts";
-import { activeChoiceContext, commandArgumentEntries } from "./helper.ts";
+import { activeChoiceContext } from "./helper.ts";
 
 export type TabCompletionResult = { handled: false } | { handled: true; editorText?: string };
 
@@ -31,7 +35,7 @@ function flagCompletionCandidates(
 
     const candidates: FlagCompletionCandidate[] = [];
     const seen = new Set<string>();
-    for (const [name, definition] of commandArgumentEntries(command)) {
+    for (const [name, definition] of orderedCommandArgumentEntries(command)) {
         if (isPositionalArgument(definition)) {
             continue;
         }

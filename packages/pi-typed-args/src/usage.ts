@@ -140,8 +140,8 @@ function formatArgumentUsage(
     return `[${text}]`;
 }
 
-export function formatCommandUsage<TDefinitions extends ArgumentDefinitions>(
-    command: CoreRegisteredTypedCommand<TDefinitions>,
+export function formatCommandUsage<Definitions extends ArgumentDefinitions>(
+    command: CoreRegisteredTypedCommand<Definitions>,
     options: UsageFormatOptions = {},
 ): string {
     const parts = orderedCommandArgumentEntries(command).map(([name, definition]) =>
@@ -169,15 +169,15 @@ export function formatCommandUsage<TDefinitions extends ArgumentDefinitions>(
     return `/${commandName} ${parts.join(" ")}`;
 }
 
-export function formatHelperLine<TDefinitions extends ArgumentDefinitions>(
-    command: CoreRegisteredTypedCommand<TDefinitions>,
+export function formatHelperLine<Definitions extends ArgumentDefinitions>(
+    command: CoreRegisteredTypedCommand<Definitions>,
     options: UsageFormatOptions = {},
 ): string {
     return `usage: ${formatCommandUsage(command, options)}`;
 }
 
-export function formatHelperLineParts<TDefinitions extends ArgumentDefinitions>(
-    command: CoreRegisteredTypedCommand<TDefinitions>,
+export function formatHelperLineParts<Definitions extends ArgumentDefinitions>(
+    command: CoreRegisteredTypedCommand<Definitions>,
     options: UsageFormatOptions = {},
 ): CommandUsagePart[] {
     const parts: CommandUsagePart[] = [
@@ -307,8 +307,8 @@ function detailedDefault(definition: ArgumentDefinition): string {
     return "";
 }
 
-export function formatDetailedHelp<TDefinitions extends ArgumentDefinitions>(
-    command: CoreRegisteredTypedCommand<TDefinitions>,
+export function formatDetailedHelp<Definitions extends ArgumentDefinitions>(
+    command: CoreRegisteredTypedCommand<Definitions>,
     options?: DetailedHelpFormatOptions,
 ): string {
     const metadata: ResolvedDetailedHelpMetadataOptions = {

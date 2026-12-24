@@ -77,10 +77,10 @@ function valueText(value: unknown): string {
     return JSON.stringify(value) ?? "";
 }
 
-function command<TDefinitions extends FlatArgumentDefinitions>(
-    args: TDefinitions,
-    refine?: RegisteredTypedCommand<TDefinitions>["refine"],
-): RegisteredTypedCommand<TDefinitions> {
+function command<Definitions extends FlatArgumentDefinitions>(
+    args: Definitions,
+    refine?: RegisteredTypedCommand<Definitions>["refine"],
+): RegisteredTypedCommand<Definitions> {
     const base = {
         name: "sequential-test",
         description: "Sequential form test",

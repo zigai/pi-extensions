@@ -73,8 +73,8 @@ function freezeRecursively(value: JsonArray | JsonObject | TSchema): void {
     Object.freeze(value);
 }
 
-export class InvalidSettingsDefinition extends Error {
-    override readonly name = "InvalidSettingsDefinition";
+export class InvalidSettingsDefinitionError extends Error {
+    override readonly name = "InvalidSettingsDefinitionError";
     readonly reason: string;
 
     constructor(reason: string) {
@@ -175,7 +175,7 @@ export type ExtensionSettingsDefinitionInput<Schema extends TObject> = {
  * @template Schema The TypeBox object schema used to infer resolved settings.
  * @param input Identity, documentation metadata, and the TypeBox settings schema.
  * @returns An immutable definition with validated JSON defaults.
- * @throws {InvalidSettingsDefinition} If metadata, schema structure, descriptions, or defaults do
+ * @throws {InvalidSettingsDefinitionError} If metadata, schema structure, descriptions, or defaults do
  * not satisfy the settings contract.
  *
  * @example
@@ -212,13 +212,13 @@ export function defineExtensionSettings(
     try {
         id = Value.Parse(StringValueSchema, input.id);
     } catch {
-        throw new InvalidSettingsDefinition(
+        throw new InvalidSettingsDefinitionError(
             "id must be 1-128 lowercase filename-safe characters and cannot end with punctuation",
         );
     }
 
     if (!SETTINGS_ID_PATTERN.test(id)) {
-        throw new InvalidSettingsDefinition(
+        throw new InvalidSettingsDefinitionError(
             "id must be 1-128 lowercase filename-safe characters and cannot end with punctuation",
         );
     }
@@ -227,20 +227,20 @@ export function defineExtensionSettings(
     try {
         title = Value.Parse(StringValueSchema, input.title);
     } catch {
-        throw new InvalidSettingsDefinition("title must not be blank");
+        throw new InvalidSettingsDefinitionError("title must not be blank");
     }
 
-    if (title.trim() === "") throw new InvalidSettingsDefinition("title must not be blank");
+    if (title.trim() === "") throw new InvalidSettingsDefinitionError("title must not be blank");
 
     let description: string;
     try {
         description = Value.Parse(StringValueSchema, input.description);
     } catch {
-        throw new InvalidSettingsDefinition("description must not be blank");
+        throw new InvalidSettingsDefinitionError("description must not be blank");
     }
 
     if (description.trim() === "") {
-        throw new InvalidSettingsDefinition("description must not be blank");
+        throw new InvalidSettingsDefinitionError("description must not be blank");
     }
 
     let schemaId = `urn:pi-extension-settings:${id}`;
@@ -248,35 +248,35 @@ export function defineExtensionSettings(
         try {
             schemaId = Value.Parse(StringValueSchema, input.schemaId);
         } catch {
-            throw new InvalidSettingsDefinition("schemaId must be an absolute URI");
+            throw new InvalidSettingsDefinitionError("schemaId must be an absolute URI");
         }
     }
 
     try {
         new URL(schemaId);
     } catch {
-        throw new InvalidSettingsDefinition("schemaId must be an absolute URI");
+        throw new InvalidSettingsDefinitionError("schemaId must be an absolute URI");
     }
 
     if (!IsSchema(input.schema) || !isSettingsSchema(input.schema)) {
-        throw new InvalidSettingsDefinition("schema must be a TypeBox object schema");
+        throw new InvalidSettingsDefinitionError("schema must be a TypeBox object schema");
     }
 
     const schema = Value.Clone(input.schema);
     if (hasReservedSchemaProperty(schema)) {
-        throw new InvalidSettingsDefinition("$schema is reserved for editor metadata");
+        throw new InvalidSettingsDefinitionError("$schema is reserved for editor metadata");
     }
 
     const nonStrictObjects = findNonStrictObjectSchemas(schema);
     if (nonStrictObjects.length > 0) {
-        throw new InvalidSettingsDefinition(
+        throw new InvalidSettingsDefinitionError(
             `object schemas must set additionalProperties to false: ${nonStrictObjects.join(", ")}`,
         );
     }
 
     const undocumentedSettings = findUndocumentedSettings(schema);
     if (undocumentedSettings.length > 0) {
-        throw new InvalidSettingsDefinition(
+        throw new InvalidSettingsDefinitionError(
             `user-facing settings must have descriptions: ${undocumentedSettings.join(", ")}`,
         );
     }
@@ -287,7 +287,7 @@ export function defineExtensionSettings(
             .map((issue) => `${issue.instancePath || "/"}: ${issue.message}`)
             .join("; ");
 
-        throw new InvalidSettingsDefinition(
+        throw new InvalidSettingsDefinitionError(
             `required settings must have valid defaults${issues === "" ? "" : `: ${issues}`}`,
         );
     }
@@ -296,18 +296,18 @@ export function defineExtensionSettings(
     try {
         serializedDefaults = JSON.stringify(rawDefaults);
     } catch {
-        throw new InvalidSettingsDefinition("schema defaults must produce a JSON object");
+        throw new InvalidSettingsDefinitionError("schema defaults must produce a JSON object");
     }
 
     const parsedDefaults = parseJson(serializedDefaults);
     if (!isJsonObject(parsedDefaults) || !isDeepStrictEqual(rawDefaults, parsedDefaults)) {
-        throw new InvalidSettingsDefinition("schema defaults must produce a JSON object");
+        throw new InvalidSettingsDefinitionError("schema defaults must produce a JSON object");
     }
 
     try {
         Value.Decode(schema, rawDefaults);
     } catch {
-        throw new InvalidSettingsDefinition("schema defaults could not be decoded");
+        throw new InvalidSettingsDefinitionError("schema defaults could not be decoded");
     }
 
     const defaultSettings = cloneJson(parsedDefaults);
@@ -317,7 +317,7 @@ export function defineExtensionSettings(
         try {
             serializedExample = JSON.stringify(input.exampleSettings);
         } catch {
-            throw new InvalidSettingsDefinition("exampleSettings must be a JSON object");
+            throw new InvalidSettingsDefinitionError("exampleSettings must be a JSON object");
         }
 
         const parsedExample = parseJson(serializedExample);
@@ -325,7 +325,7 @@ export function defineExtensionSettings(
             !isJsonObject(parsedExample) ||
             !isDeepStrictEqual(input.exampleSettings, parsedExample)
         ) {
-            throw new InvalidSettingsDefinition("exampleSettings must be a JSON object");
+            throw new InvalidSettingsDefinitionError("exampleSettings must be a JSON object");
         }
 
         const fileSchema = createSettingsFileSchema({
@@ -340,14 +340,14 @@ export function defineExtensionSettings(
                 .map((issue) => `${issue.instancePath || "/"}: ${issue.message}`)
                 .join("; ");
 
-            throw new InvalidSettingsDefinition(
+            throw new InvalidSettingsDefinitionError(
                 `exampleSettings must match the settings-file schema${issues === "" ? "" : `: ${issues}`}`,
             );
         }
 
         const mergedExample = mergeSettings(defaultSettings, parsedExample);
         if (!Value.Check(schema, mergedExample)) {
-            throw new InvalidSettingsDefinition(
+            throw new InvalidSettingsDefinitionError(
                 "exampleSettings must resolve to valid settings when merged with defaults",
             );
         }
@@ -355,11 +355,11 @@ export function defineExtensionSettings(
         try {
             Value.Decode(schema, mergedExample);
         } catch {
-            throw new InvalidSettingsDefinition("exampleSettings could not be decoded");
+            throw new InvalidSettingsDefinitionError("exampleSettings could not be decoded");
         }
 
         if (isDeepStrictEqual(mergedExample, defaultSettings)) {
-            throw new InvalidSettingsDefinition(
+            throw new InvalidSettingsDefinitionError(
                 "exampleSettings must demonstrate configuration that differs from the defaults",
             );
         }

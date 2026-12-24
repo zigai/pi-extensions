@@ -166,8 +166,8 @@ function toAutocompleteSuggestions(decision: CompletionDecision): AutocompleteSu
     };
 }
 
-export async function getTypedArgumentCompletions<TDefinitions extends ArgumentDefinitions>(
-    command: RegisteredTypedCommand<TDefinitions>,
+export async function getTypedArgumentCompletions<Definitions extends ArgumentDefinitions>(
+    command: RegisteredTypedCommand<Definitions>,
     argumentPrefix: string,
     capabilities: CompletionCapabilities,
 ): Promise<AutocompleteItem[] | null> {

@@ -3,7 +3,7 @@ import { Decode, Type } from "typebox";
 
 import {
     defineExtensionSettings,
-    InvalidSettingsDefinition,
+    InvalidSettingsDefinitionError,
     isExtensionSettingsDefinition,
 } from "../src/definition.ts";
 import { isJsonObject } from "../src/json-value.ts";
@@ -247,7 +247,7 @@ describe("defineExtensionSettings", () => {
                     { additionalProperties: false },
                 ),
             }),
-        ).toThrowError(InvalidSettingsDefinition);
+        ).toThrowError(InvalidSettingsDefinitionError);
     });
 
     it("rejects defaults that are not JSON data", () => {

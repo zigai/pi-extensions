@@ -156,8 +156,8 @@ export function orderedArgumentEntries(
         .map((entry) => [entry.name, entry.definition]);
 }
 
-export function orderedCommandArgumentEntries<TDefinitions extends ArgumentDefinitions>(
-    command: CoreRegisteredTypedCommand<TDefinitions>,
+export function orderedCommandArgumentEntries<Definitions extends ArgumentDefinitions>(
+    command: CoreRegisteredTypedCommand<Definitions>,
 ): Array<[string, ArgumentDefinition]> {
     return orderedArgumentEntries(command.args).filter(
         ([, definition]) => !isFormOnlyArgument(definition),
@@ -245,550 +245,6 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function isPositiveInteger(value: unknown): value is number {
     return typeof value === "number" && Number.isInteger(value) && value > 0;
-}
-
-function addDefinitionDiagnostic(
-    diagnostics: DefinitionDiagnostic[],
-    code: string,
-    message: string,
-    path: readonly (string | number)[],
-): void {
-    diagnostics.push(createDefinitionDiagnostic({ code, message, path }));
-}
-
-function addArgumentDiagnostic(
-    diagnostics: DefinitionDiagnostic[],
-    name: string,
-    field: string,
-    code: string,
-    message: string,
-): void {
-    addDefinitionDiagnostic(diagnostics, code, message, [name, ...field.split(".")]);
-}
-
-function validateOptionalStringField(
-    name: string,
-    raw: Record<string, unknown>,
-    field: string,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (!Object.hasOwn(raw, field) || raw[field] === undefined) {
-        return true;
-    }
-
-    if (typeof raw[field] === "string") {
-        return true;
-    }
-
-    addArgumentDiagnostic(
-        diagnostics,
-        name,
-        field,
-        `argument.${field}.invalid`,
-        `${name}.${field} must be a string`,
-    );
-
-    return false;
-}
-
-function validateOptionalBooleanField(
-    name: string,
-    raw: Record<string, unknown>,
-    field: string,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (!Object.hasOwn(raw, field) || raw[field] === undefined) {
-        return true;
-    }
-
-    if (typeof raw[field] === "boolean") {
-        return true;
-    }
-
-    addArgumentDiagnostic(
-        diagnostics,
-        name,
-        field,
-        `argument.${field}.invalid`,
-        `${name}.${field} must be a boolean`,
-    );
-
-    return false;
-}
-
-function validateAliases(
-    name: string,
-    raw: Record<string, unknown>,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (!Object.hasOwn(raw, "aliases") || raw.aliases === undefined) {
-        return true;
-    }
-
-    if (!Array.isArray(raw.aliases)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "aliases",
-            "argument.aliases.invalid",
-            `${name}.aliases must be a list of strings`,
-        );
-        return false;
-    }
-
-    let valid = true;
-    for (const [index, alias] of raw.aliases.entries()) {
-        if (typeof alias === "string") {
-            continue;
-        }
-
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.aliases.item.invalid",
-            `${name}.aliases[${index}] must be a string`,
-            [name, "aliases", index],
-        );
-        valid = false;
-    }
-
-    return valid;
-}
-
-function validateEnumValues(
-    name: string,
-    raw: Record<string, unknown>,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (!Array.isArray(raw.values)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "values",
-            "argument.values.invalid",
-            `${name}.values must be a list of strings`,
-        );
-        return false;
-    }
-
-    let valid = true;
-    for (const [index, value] of raw.values.entries()) {
-        if (typeof value === "string") {
-            continue;
-        }
-
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.values.item.invalid",
-            `${name}.values[${index}] must be a string`,
-            [name, "values", index],
-        );
-        valid = false;
-    }
-
-    return valid;
-}
-
-function validateEnumOptionDescriptions(
-    name: string,
-    raw: Record<string, unknown>,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (!Object.hasOwn(raw, "optionDescriptions") || raw.optionDescriptions === undefined) {
-        return true;
-    }
-
-    const optionDescriptions = raw.optionDescriptions;
-    if (!isRecord(optionDescriptions) || !isPlainRecord(optionDescriptions)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "optionDescriptions",
-            "argument.enum.option-descriptions.invalid",
-            `${name}.optionDescriptions must be a plain object of enum values to descriptions`,
-        );
-        return false;
-    }
-
-    let values: Set<string> | undefined;
-    if (isStringArrayValue(raw.values)) {
-        values = new Set(raw.values);
-    }
-
-    let valid = true;
-    for (const [value, description] of Object.entries(optionDescriptions)) {
-        if (values === undefined || !values.has(value)) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.enum.option-description.unknown-value",
-                `${name}.optionDescriptions.${value} must match an enum value`,
-                [name, "optionDescriptions", value],
-            );
-            valid = false;
-        }
-
-        if (typeof description !== "string" || description.length === 0) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.enum.option-description.invalid",
-                `${name}.optionDescriptions.${value} must be a non-empty string`,
-                [name, "optionDescriptions", value],
-            );
-            valid = false;
-        }
-    }
-
-    return valid;
-}
-
-function validateCustomWidget(
-    name: string,
-    custom: unknown,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (custom === undefined) {
-        return true;
-    }
-
-    if (!isRecord(custom)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui.custom",
-            "argument.ui.custom.invalid",
-            `${name}.ui.custom must be an object`,
-        );
-        return false;
-    }
-
-    if (!isPlainRecord(custom)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui.custom",
-            "argument.ui.custom.unsupported-object",
-            `${name}.ui.custom must be a plain object`,
-        );
-        return false;
-    }
-
-    let valid = true;
-    for (const field of ["renderValue", "handleInput"] as const) {
-        const value = custom[field];
-        if (value === undefined || typeof value === "function") {
-            continue;
-        }
-
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            `ui.custom.${field}`,
-            "argument.ui.custom-field.invalid",
-            `${name}.ui.custom.${field} must be a function`,
-        );
-        valid = false;
-    }
-
-    return valid;
-}
-
-function validateUiOptions(
-    name: string,
-    ui: unknown,
-    diagnostics: DefinitionDiagnostic[],
-): boolean {
-    if (ui === undefined) {
-        return true;
-    }
-
-    if (!isRecord(ui)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui",
-            "argument.ui.invalid",
-            `${name}.ui must be an object`,
-        );
-        return false;
-    }
-
-    if (!isPlainRecord(ui)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui",
-            "argument.ui.unsupported-object",
-            `${name}.ui must be a plain object`,
-        );
-        return false;
-    }
-
-    let valid = true;
-    if (ui.title !== undefined && typeof ui.title !== "string") {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui.title",
-            "argument.ui.title.invalid",
-            `${name}.ui.title must be a string`,
-        );
-        valid = false;
-    }
-
-    for (const field of [
-        "readOnly",
-        "hidden",
-        "disabled",
-        "visibleWhen",
-        "enabledWhen",
-        "requiredWhen",
-    ] as const) {
-        const value = ui[field];
-        if (value === undefined || typeof value === "boolean" || typeof value === "function") {
-            continue;
-        }
-
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            `ui.${field}`,
-            "argument.ui.boolean-option.invalid",
-            `${name}.ui.${field} must be a boolean or function`,
-        );
-        valid = false;
-    }
-
-    for (const field of ["section", "copyFrom"] as const) {
-        const value = ui[field];
-        if (value === undefined || typeof value === "string") {
-            continue;
-        }
-
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            `ui.${field}`,
-            "argument.ui.string-option.invalid",
-            `${name}.ui.${field} must be a string`,
-        );
-        valid = false;
-    }
-
-    if (ui.advanced !== undefined && typeof ui.advanced !== "boolean") {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui.advanced",
-            "argument.ui.advanced.invalid",
-            `${name}.ui.advanced must be a boolean`,
-        );
-        valid = false;
-    }
-
-    if (ui.compute !== undefined && typeof ui.compute !== "function") {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "ui.compute",
-            "argument.ui.compute.invalid",
-            `${name}.ui.compute must be a function`,
-        );
-        valid = false;
-    }
-
-    return validateCustomWidget(name, ui.custom, diagnostics) && valid;
-}
-
-function validateArgumentDefinition(
-    name: string,
-    definition: unknown,
-    diagnostics: DefinitionDiagnostic[],
-): definition is ArgumentDefinition {
-    if (!isRecord(definition)) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.definition.invalid",
-            `${name}: argument definition must be an object`,
-            [name],
-        );
-        return false;
-    }
-
-    if (!isPlainRecord(definition)) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.definition.unsupported-object",
-            `${name}: argument definition must be a plain object`,
-            [name],
-        );
-        return false;
-    }
-
-    let valid = true;
-    if (!isArgumentType(definition.type)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "type",
-            "argument.type.invalid",
-            `${name}.type must be one of: ${[...ARGUMENT_TYPES].join(", ")}`,
-        );
-        valid = false;
-    }
-
-    for (const field of ["description", "flag", "title", "placeholder"] as const) {
-        valid = validateOptionalStringField(name, definition, field, diagnostics) && valid;
-    }
-
-    if (
-        definition.examples !== undefined &&
-        (!Array.isArray(definition.examples) ||
-            !definition.examples.every((example) => typeof example === "string"))
-    ) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "examples",
-            "argument.examples.invalid",
-            `${name}.examples must be a list of strings`,
-        );
-        valid = false;
-    }
-
-    for (const field of ["required", "rest", "formOnly"] as const) {
-        valid = validateOptionalBooleanField(name, definition, field, diagnostics) && valid;
-    }
-
-    valid = validateAliases(name, definition, diagnostics) && valid;
-    valid = validateUiOptions(name, definition.ui, diagnostics) && valid;
-
-    if (definition.complete !== undefined && typeof definition.complete !== "function") {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "complete",
-            "argument.complete.invalid",
-            `${name}.complete must be a function`,
-        );
-        valid = false;
-    }
-
-    if (definition.type === "string") {
-        const pattern = definition.pattern;
-        if (pattern !== undefined && typeof pattern !== "string" && !isRegExp(pattern)) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "pattern",
-                "argument.string.pattern.invalid",
-                `${name}.pattern must be a string or RegExp`,
-            );
-            valid = false;
-        }
-
-        if (
-            definition.format !== undefined &&
-            (typeof definition.format !== "string" ||
-                !["email", "url", "date", "time", "datetime", "duration", "json"].includes(
-                    definition.format,
-                ))
-        ) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "format",
-                "argument.string.format.invalid",
-                `${name}.format is unsupported`,
-            );
-            valid = false;
-        }
-
-        if (definition.sensitive !== undefined && typeof definition.sensitive !== "boolean") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "sensitive",
-                "argument.string.sensitive.invalid",
-                `${name}.sensitive must be a boolean`,
-            );
-            valid = false;
-        }
-    }
-
-    if (definition.type === "number" && definition.integer !== undefined) {
-        valid = validateOptionalBooleanField(name, definition, "integer", diagnostics) && valid;
-    }
-
-    if (definition.type === "enum" || definition.type === "multi-enum") {
-        valid = validateEnumValues(name, definition, diagnostics) && valid;
-    }
-
-    if (definition.type === "enum") {
-        valid = validateEnumOptionDescriptions(name, definition, diagnostics) && valid;
-    }
-
-    return valid;
-}
-
-function validateFlagName(
-    owner: string,
-    flag: string,
-    flags: Map<string, string>,
-    diagnostics: DefinitionDiagnostic[],
-    path: readonly (string | number)[],
-): void {
-    if (!FLAG_NAME_PATTERN.test(flag)) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.flag.invalid",
-            `${owner}: flag --${flag} must contain only letters, numbers, and hyphens`,
-            path,
-        );
-
-        return;
-    }
-
-    if (flag === "help") {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.flag.reserved",
-            `${owner}: argument flag --help is reserved for generated help`,
-            path,
-        );
-    }
-
-    if (flag.startsWith("no-")) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.flag.negated-prefix",
-            `${owner}: argument flags may not start with no-`,
-            path,
-        );
-    }
-
-    const existing = flags.get(flag);
-    if (existing === owner) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.flag.duplicate",
-            `${owner}: flag --${flag} is defined more than once`,
-            path,
-        );
-
-        return;
-    }
-
-    if (existing !== undefined) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.flag.collision",
-            `${owner}: flag --${flag} collides with ${existing}`,
-            path,
-        );
-
-        return;
-    }
-
-    flags.set(flag, owner);
 }
 
 function supportsAppendOccurrence(definition: ArgumentDefinition): boolean {
@@ -1157,510 +613,876 @@ export function validateArgumentValue(
     }
 }
 
-function validateDefault(
-    name: string,
-    definition: ArgumentDefinition,
-    diagnostics: DefinitionDiagnostic[],
-): void {
-    if (definition.default === undefined) {
-        return;
+class ArgumentDefinitionValidator {
+    private readonly diagnostics: DefinitionDiagnostic[] = [];
+    private readonly flags = new Map<string, string>();
+
+    private addDefinitionDiagnostic(
+        code: string,
+        message: string,
+        path: readonly (string | number)[],
+    ): void {
+        this.diagnostics.push(createDefinitionDiagnostic({ code, message, path }));
     }
 
-    const validation = validateArgumentValue(name, definition, definition.default);
-    if (!validation.ok) {
-        addArgumentDiagnostic(
-            diagnostics,
+    private addArgumentDiagnostic(
+        name: string,
+        field: string,
+        code: string,
+        message: string,
+    ): void {
+        this.addDefinitionDiagnostic(code, message, [name, ...field.split(".")]);
+    }
+
+    private validateOptionalStringField(
+        name: string,
+        raw: Record<string, unknown>,
+        field: string,
+    ): boolean {
+        if (!Object.hasOwn(raw, field) || raw[field] === undefined) {
+            return true;
+        }
+
+        if (typeof raw[field] === "string") {
+            return true;
+        }
+
+        this.addArgumentDiagnostic(
             name,
-            "default",
-            "argument.default.invalid",
-            `${name}.default ${validation.message}`,
+            field,
+            `argument.${field}.invalid`,
+            `${name}.${field} must be a string`,
         );
-    }
-}
 
-function validateUi(
-    name: string,
-    definition: ArgumentDefinition,
-    diagnostics: DefinitionDiagnostic[],
-): void {
-    const ui = definition.ui;
-    if (ui === undefined) {
-        return;
+        return false;
     }
 
-    if (ui.widget !== undefined) {
-        if (!SUPPORTED_WIDGETS.has(ui.widget)) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.invalid",
-                `${name}.ui.widget must be one of: ${[...SUPPORTED_WIDGETS].join(", ")}`,
-            );
+    private validateOptionalBooleanField(
+        name: string,
+        raw: Record<string, unknown>,
+        field: string,
+    ): boolean {
+        if (!Object.hasOwn(raw, field) || raw[field] === undefined) {
+            return true;
         }
 
-        if ((ui.widget === "number" || ui.widget === "stepper") && definition.type !== "number") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget ${ui.widget} requires a number argument`,
-            );
+        if (typeof raw[field] === "boolean") {
+            return true;
         }
 
-        if ((ui.widget === "toggle" || ui.widget === "confirm") && definition.type !== "boolean") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget ${ui.widget} requires a boolean argument`,
-            );
-        }
-
-        if ((ui.widget === "select" || ui.widget === "radio") && definition.type !== "enum") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget ${ui.widget} requires an enum argument`,
-            );
-        }
-
-        if (ui.widget === "multiselect" && definition.type !== "multi-enum") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget multiselect requires a multi-enum argument`,
-            );
-        }
-
-        if (ui.widget === "list" && definition.type !== "string-list") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget list requires a string-list argument`,
-            );
-        }
-
-        if (ui.widget === "key-value" && definition.type !== "key-value") {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget key-value requires a key-value argument`,
-            );
-        }
-
-        const pathLikeWidget = ["path", "file", "directory"].includes(ui.widget);
-        const stringWidget = [
-            "text",
-            "textarea",
-            "command",
-            "secret",
-            "duration",
-            "date",
-            "time",
-            "datetime",
-            "url",
-            "email",
-            "json",
-            "code",
-        ].includes(ui.widget);
-        if (
-            (stringWidget && definition.type !== "string") ||
-            (pathLikeWidget && definition.type !== "string" && definition.type !== "string-list")
-        ) {
-            let expectedType = "string";
-            if (pathLikeWidget) {
-                expectedType = "string or string-list";
-            }
-
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "ui.widget",
-                "argument.ui.widget.type-mismatch",
-                `${name}.ui.widget ${ui.widget} requires a ${expectedType} argument`,
-            );
-        }
-    }
-
-    if (ui.rows !== undefined && !isPositiveInteger(ui.rows)) {
-        addArgumentDiagnostic(
-            diagnostics,
+        this.addArgumentDiagnostic(
             name,
-            "ui.rows",
-            "argument.ui.rows.invalid",
-            `${name}.ui.rows must be a positive integer`,
+            field,
+            `argument.${field}.invalid`,
+            `${name}.${field} must be a boolean`,
         );
-    }
-}
 
-function validateTypeSpecificRules(
-    name: string,
-    definition: ArgumentDefinition,
-    diagnostics: DefinitionDiagnostic[],
-): void {
-    if (definition.complete?.constructor.name === "AsyncFunction") {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "complete",
-            "argument.completion.async-provider-in-sync-slot",
-            `${name}.complete must be synchronous; use completeAsync for async completion providers`,
-        );
+        return false;
     }
 
-    if (definition.title !== undefined && typeof definition.title !== "string") {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "title",
-            "argument.title.invalid",
-            `${name}.title must be a string`,
-        );
-    }
-
-    if (
-        definition.occurrence !== undefined &&
-        !["error", "first", "last", "append"].includes(definition.occurrence)
-    ) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "occurrence",
-            "argument.occurrence.invalid",
-            `${name}.occurrence must be one of: error, first, last, append`,
-        );
-    }
-
-    if (definition.occurrence === "append" && !supportsAppendOccurrence(definition)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "occurrence",
-            "argument.occurrence.type-mismatch",
-            `${name}.occurrence append is only valid for collection arguments`,
-        );
-    }
-
-    if (
-        definition.completionTimeoutMs !== undefined &&
-        !isNonNegativeInteger(definition.completionTimeoutMs)
-    ) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "completionTimeoutMs",
-            "argument.completion-timeout.invalid",
-            `${name}.completionTimeoutMs must be a non-negative integer`,
-        );
-    }
-
-    if (definition.required === true && definition.default !== undefined) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "argument.required-default.conflict",
-            `${name}: required arguments may not define a default`,
-            [name],
-        );
-    }
-
-    if (isFormOnlyArgument(definition)) {
-        if (definition.required === true) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "required",
-                "argument.form-only.required",
-                `${name}: form-only arguments must be optional`,
-            );
+    private validateAliases(name: string, raw: Record<string, unknown>): boolean {
+        if (!Object.hasOwn(raw, "aliases") || raw.aliases === undefined) {
+            return true;
         }
 
-        if (definition.default !== undefined) {
-            addArgumentDiagnostic(
-                diagnostics,
+        if (!Array.isArray(raw.aliases)) {
+            this.addArgumentDiagnostic(
                 name,
-                "default",
-                "argument.form-only.default",
-                `${name}: form-only arguments may not define a default`,
+                "aliases",
+                "argument.aliases.invalid",
+                `${name}.aliases must be a list of strings`,
             );
+            return false;
         }
 
-        for (const field of ["flag", "aliases", "position", "rest"] as const) {
-            const value = definition[field];
-            if (value === undefined || value === false) {
+        let valid = true;
+        for (const [index, alias] of raw.aliases.entries()) {
+            if (typeof alias === "string") {
                 continue;
             }
 
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                field,
-                "argument.form-only.cli-metadata",
-                `${name}: form-only arguments may not define ${field}`,
+            this.addDefinitionDiagnostic(
+                "argument.aliases.item.invalid",
+                `${name}.aliases[${index}] must be a string`,
+                [name, "aliases", index],
             );
-        }
-    }
-
-    if (definition.position !== undefined && !isNonNegativeInteger(definition.position)) {
-        addArgumentDiagnostic(
-            diagnostics,
-            name,
-            "position",
-            "argument.position.invalid",
-            `${name}.position must be a non-negative integer`,
-        );
-    }
-
-    if (definition.rest === true) {
-        if (!isPositionalArgument(definition)) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "rest",
-                "argument.rest.requires-position",
-                `${name}.rest requires a positional argument`,
-            );
+            valid = false;
         }
 
-        if (!supportsRestPosition(definition)) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                "rest",
-                "argument.rest.type-mismatch",
-                `${name}.rest is only valid for string or multi-enum arguments`,
-            );
-        }
+        return valid;
     }
 
-    switch (definition.type) {
-        case "string": {
-            if (definition.minLength !== undefined && !isNonNegativeInteger(definition.minLength)) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "minLength",
-                    "argument.string.min-length.invalid",
-                    `${name}.minLength must be a non-negative integer`,
-                );
+    private validateEnumValues(name: string, raw: Record<string, unknown>): boolean {
+        if (!Array.isArray(raw.values)) {
+            this.addArgumentDiagnostic(
+                name,
+                "values",
+                "argument.values.invalid",
+                `${name}.values must be a list of strings`,
+            );
+            return false;
+        }
+
+        let valid = true;
+        for (const [index, value] of raw.values.entries()) {
+            if (typeof value === "string") {
+                continue;
             }
 
-            if (definition.maxLength !== undefined && !isNonNegativeInteger(definition.maxLength)) {
-                addArgumentDiagnostic(
-                    diagnostics,
+            this.addDefinitionDiagnostic(
+                "argument.values.item.invalid",
+                `${name}.values[${index}] must be a string`,
+                [name, "values", index],
+            );
+            valid = false;
+        }
+
+        return valid;
+    }
+
+    private validateEnumOptionDescriptions(name: string, raw: Record<string, unknown>): boolean {
+        if (!Object.hasOwn(raw, "optionDescriptions") || raw.optionDescriptions === undefined) {
+            return true;
+        }
+
+        const optionDescriptions = raw.optionDescriptions;
+        if (!isRecord(optionDescriptions) || !isPlainRecord(optionDescriptions)) {
+            this.addArgumentDiagnostic(
+                name,
+                "optionDescriptions",
+                "argument.enum.option-descriptions.invalid",
+                `${name}.optionDescriptions must be a plain object of enum values to descriptions`,
+            );
+            return false;
+        }
+
+        let values: Set<string> | undefined;
+        if (isStringArrayValue(raw.values)) {
+            values = new Set(raw.values);
+        }
+
+        let valid = true;
+        for (const [value, description] of Object.entries(optionDescriptions)) {
+            if (values === undefined || !values.has(value)) {
+                this.addDefinitionDiagnostic(
+                    "argument.enum.option-description.unknown-value",
+                    `${name}.optionDescriptions.${value} must match an enum value`,
+                    [name, "optionDescriptions", value],
+                );
+                valid = false;
+            }
+
+            if (typeof description !== "string" || description.length === 0) {
+                this.addDefinitionDiagnostic(
+                    "argument.enum.option-description.invalid",
+                    `${name}.optionDescriptions.${value} must be a non-empty string`,
+                    [name, "optionDescriptions", value],
+                );
+                valid = false;
+            }
+        }
+
+        return valid;
+    }
+
+    private validateCustomWidget(name: string, custom: unknown): boolean {
+        if (custom === undefined) {
+            return true;
+        }
+
+        if (!isRecord(custom)) {
+            this.addArgumentDiagnostic(
+                name,
+                "ui.custom",
+                "argument.ui.custom.invalid",
+                `${name}.ui.custom must be an object`,
+            );
+            return false;
+        }
+
+        if (!isPlainRecord(custom)) {
+            this.addArgumentDiagnostic(
+                name,
+                "ui.custom",
+                "argument.ui.custom.unsupported-object",
+                `${name}.ui.custom must be a plain object`,
+            );
+            return false;
+        }
+
+        let valid = true;
+        for (const field of ["renderValue", "handleInput"] as const) {
+            const value = custom[field];
+            if (value === undefined || typeof value === "function") {
+                continue;
+            }
+
+            this.addArgumentDiagnostic(
+                name,
+                `ui.custom.${field}`,
+                "argument.ui.custom-field.invalid",
+                `${name}.ui.custom.${field} must be a function`,
+            );
+            valid = false;
+        }
+
+        return valid;
+    }
+
+    private validateUiOptions(name: string, ui: unknown): boolean {
+        if (ui === undefined) {
+            return true;
+        }
+
+        if (!isRecord(ui)) {
+            this.addArgumentDiagnostic(
+                name,
+                "ui",
+                "argument.ui.invalid",
+                `${name}.ui must be an object`,
+            );
+            return false;
+        }
+
+        if (!isPlainRecord(ui)) {
+            this.addArgumentDiagnostic(
+                name,
+                "ui",
+                "argument.ui.unsupported-object",
+                `${name}.ui must be a plain object`,
+            );
+            return false;
+        }
+
+        let valid = true;
+        if (ui.title !== undefined && typeof ui.title !== "string") {
+            this.addArgumentDiagnostic(
+                name,
+                "ui.title",
+                "argument.ui.title.invalid",
+                `${name}.ui.title must be a string`,
+            );
+            valid = false;
+        }
+
+        for (const field of [
+            "readOnly",
+            "hidden",
+            "disabled",
+            "visibleWhen",
+            "enabledWhen",
+            "requiredWhen",
+        ] as const) {
+            const value = ui[field];
+            if (value === undefined || typeof value === "boolean" || typeof value === "function") {
+                continue;
+            }
+
+            this.addArgumentDiagnostic(
+                name,
+                `ui.${field}`,
+                "argument.ui.boolean-option.invalid",
+                `${name}.ui.${field} must be a boolean or function`,
+            );
+            valid = false;
+        }
+
+        for (const field of ["section", "copyFrom"] as const) {
+            const value = ui[field];
+            if (value === undefined || typeof value === "string") {
+                continue;
+            }
+
+            this.addArgumentDiagnostic(
+                name,
+                `ui.${field}`,
+                "argument.ui.string-option.invalid",
+                `${name}.ui.${field} must be a string`,
+            );
+            valid = false;
+        }
+
+        if (ui.advanced !== undefined && typeof ui.advanced !== "boolean") {
+            this.addArgumentDiagnostic(
+                name,
+                "ui.advanced",
+                "argument.ui.advanced.invalid",
+                `${name}.ui.advanced must be a boolean`,
+            );
+            valid = false;
+        }
+
+        if (ui.compute !== undefined && typeof ui.compute !== "function") {
+            this.addArgumentDiagnostic(
+                name,
+                "ui.compute",
+                "argument.ui.compute.invalid",
+                `${name}.ui.compute must be a function`,
+            );
+            valid = false;
+        }
+
+        return this.validateCustomWidget(name, ui.custom) && valid;
+    }
+
+    private validateArgumentDefinition(
+        name: string,
+        definition: unknown,
+    ): definition is ArgumentDefinition {
+        if (!isRecord(definition)) {
+            this.addDefinitionDiagnostic(
+                "argument.definition.invalid",
+                `${name}: argument definition must be an object`,
+                [name],
+            );
+            return false;
+        }
+
+        if (!isPlainRecord(definition)) {
+            this.addDefinitionDiagnostic(
+                "argument.definition.unsupported-object",
+                `${name}: argument definition must be a plain object`,
+                [name],
+            );
+            return false;
+        }
+
+        let valid = true;
+        if (!isArgumentType(definition.type)) {
+            this.addArgumentDiagnostic(
+                name,
+                "type",
+                "argument.type.invalid",
+                `${name}.type must be one of: ${[...ARGUMENT_TYPES].join(", ")}`,
+            );
+            valid = false;
+        }
+
+        for (const field of ["description", "flag", "title", "placeholder"] as const) {
+            valid = this.validateOptionalStringField(name, definition, field) && valid;
+        }
+
+        if (
+            definition.examples !== undefined &&
+            (!Array.isArray(definition.examples) ||
+                !definition.examples.every((example) => typeof example === "string"))
+        ) {
+            this.addArgumentDiagnostic(
+                name,
+                "examples",
+                "argument.examples.invalid",
+                `${name}.examples must be a list of strings`,
+            );
+            valid = false;
+        }
+
+        for (const field of ["required", "rest", "formOnly"] as const) {
+            valid = this.validateOptionalBooleanField(name, definition, field) && valid;
+        }
+
+        valid = this.validateAliases(name, definition) && valid;
+        valid = this.validateUiOptions(name, definition.ui) && valid;
+
+        if (definition.complete !== undefined && typeof definition.complete !== "function") {
+            this.addArgumentDiagnostic(
+                name,
+                "complete",
+                "argument.complete.invalid",
+                `${name}.complete must be a function`,
+            );
+            valid = false;
+        }
+
+        if (definition.type === "string") {
+            const pattern = definition.pattern;
+            if (pattern !== undefined && typeof pattern !== "string" && !isRegExp(pattern)) {
+                this.addArgumentDiagnostic(
                     name,
-                    "maxLength",
-                    "argument.string.max-length.invalid",
-                    `${name}.maxLength must be a non-negative integer`,
+                    "pattern",
+                    "argument.string.pattern.invalid",
+                    `${name}.pattern must be a string or RegExp`,
+                );
+                valid = false;
+            }
+
+            if (
+                definition.format !== undefined &&
+                (typeof definition.format !== "string" ||
+                    !["email", "url", "date", "time", "datetime", "duration", "json"].includes(
+                        definition.format,
+                    ))
+            ) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "format",
+                    "argument.string.format.invalid",
+                    `${name}.format is unsupported`,
+                );
+                valid = false;
+            }
+
+            if (definition.sensitive !== undefined && typeof definition.sensitive !== "boolean") {
+                this.addArgumentDiagnostic(
+                    name,
+                    "sensitive",
+                    "argument.string.sensitive.invalid",
+                    `${name}.sensitive must be a boolean`,
+                );
+                valid = false;
+            }
+        }
+
+        if (definition.type === "number" && definition.integer !== undefined) {
+            valid = this.validateOptionalBooleanField(name, definition, "integer") && valid;
+        }
+
+        if (definition.type === "enum" || definition.type === "multi-enum") {
+            valid = this.validateEnumValues(name, definition) && valid;
+        }
+
+        if (definition.type === "enum") {
+            valid = this.validateEnumOptionDescriptions(name, definition) && valid;
+        }
+
+        return valid;
+    }
+
+    private validateFlagName(
+        owner: string,
+        flag: string,
+        path: readonly (string | number)[],
+    ): void {
+        if (!FLAG_NAME_PATTERN.test(flag)) {
+            this.addDefinitionDiagnostic(
+                "argument.flag.invalid",
+                `${owner}: flag --${flag} must contain only letters, numbers, and hyphens`,
+                path,
+            );
+
+            return;
+        }
+
+        if (flag === "help") {
+            this.addDefinitionDiagnostic(
+                "argument.flag.reserved",
+                `${owner}: argument flag --help is reserved for generated help`,
+                path,
+            );
+        }
+
+        if (flag.startsWith("no-")) {
+            this.addDefinitionDiagnostic(
+                "argument.flag.negated-prefix",
+                `${owner}: argument flags may not start with no-`,
+                path,
+            );
+        }
+
+        const existing = this.flags.get(flag);
+        if (existing === owner) {
+            this.addDefinitionDiagnostic(
+                "argument.flag.duplicate",
+                `${owner}: flag --${flag} is defined more than once`,
+                path,
+            );
+
+            return;
+        }
+
+        if (existing !== undefined) {
+            this.addDefinitionDiagnostic(
+                "argument.flag.collision",
+                `${owner}: flag --${flag} collides with ${existing}`,
+                path,
+            );
+
+            return;
+        }
+
+        this.flags.set(flag, owner);
+    }
+
+    private validateDefault(name: string, definition: ArgumentDefinition): void {
+        if (definition.default === undefined) {
+            return;
+        }
+
+        const validation = validateArgumentValue(name, definition, definition.default);
+        if (!validation.ok) {
+            this.addArgumentDiagnostic(
+                name,
+                "default",
+                "argument.default.invalid",
+                `${name}.default ${validation.message}`,
+            );
+        }
+    }
+
+    private validateUi(name: string, definition: ArgumentDefinition): void {
+        const ui = definition.ui;
+        if (ui === undefined) {
+            return;
+        }
+
+        if (ui.widget !== undefined) {
+            if (!SUPPORTED_WIDGETS.has(ui.widget)) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.invalid",
+                    `${name}.ui.widget must be one of: ${[...SUPPORTED_WIDGETS].join(", ")}`,
                 );
             }
 
             if (
-                definition.minLength !== undefined &&
-                definition.maxLength !== undefined &&
-                definition.minLength > definition.maxLength
+                (ui.widget === "number" || ui.widget === "stepper") &&
+                definition.type !== "number"
             ) {
-                addArgumentDiagnostic(
-                    diagnostics,
+                this.addArgumentDiagnostic(
                     name,
-                    "minLength",
-                    "argument.string.length-range.invalid",
-                    `${name}.minLength must be less than or equal to maxLength`,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget ${ui.widget} requires a number argument`,
                 );
             }
 
-            if (definition.pattern !== undefined) {
-                try {
-                    if (typeof definition.pattern === "string") {
-                        new RegExp(definition.pattern);
+            if (
+                (ui.widget === "toggle" || ui.widget === "confirm") &&
+                definition.type !== "boolean"
+            ) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget ${ui.widget} requires a boolean argument`,
+                );
+            }
+
+            if ((ui.widget === "select" || ui.widget === "radio") && definition.type !== "enum") {
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget ${ui.widget} requires an enum argument`,
+                );
+            }
+
+            if (ui.widget === "multiselect" && definition.type !== "multi-enum") {
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget multiselect requires a multi-enum argument`,
+                );
+            }
+
+            if (ui.widget === "list" && definition.type !== "string-list") {
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget list requires a string-list argument`,
+                );
+            }
+
+            if (ui.widget === "key-value" && definition.type !== "key-value") {
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget key-value requires a key-value argument`,
+                );
+            }
+
+            const pathLikeWidget = ["path", "file", "directory"].includes(ui.widget);
+            const stringWidget = [
+                "text",
+                "textarea",
+                "command",
+                "secret",
+                "duration",
+                "date",
+                "time",
+                "datetime",
+                "url",
+                "email",
+                "json",
+                "code",
+            ].includes(ui.widget);
+            if (
+                (stringWidget && definition.type !== "string") ||
+                (pathLikeWidget &&
+                    definition.type !== "string" &&
+                    definition.type !== "string-list")
+            ) {
+                let expectedType = "string";
+                if (pathLikeWidget) {
+                    expectedType = "string or string-list";
+                }
+
+                this.addArgumentDiagnostic(
+                    name,
+                    "ui.widget",
+                    "argument.ui.widget.type-mismatch",
+                    `${name}.ui.widget ${ui.widget} requires a ${expectedType} argument`,
+                );
+            }
+        }
+
+        if (ui.rows !== undefined && !isPositiveInteger(ui.rows)) {
+            this.addArgumentDiagnostic(
+                name,
+                "ui.rows",
+                "argument.ui.rows.invalid",
+                `${name}.ui.rows must be a positive integer`,
+            );
+        }
+    }
+
+    private validateTypeSpecificRules(name: string, definition: ArgumentDefinition): void {
+        if (definition.complete?.constructor.name === "AsyncFunction") {
+            this.addArgumentDiagnostic(
+                name,
+                "complete",
+                "argument.completion.async-provider-in-sync-slot",
+                `${name}.complete must be synchronous; use completeAsync for async completion providers`,
+            );
+        }
+
+        if (definition.title !== undefined && typeof definition.title !== "string") {
+            this.addArgumentDiagnostic(
+                name,
+                "title",
+                "argument.title.invalid",
+                `${name}.title must be a string`,
+            );
+        }
+
+        if (
+            definition.occurrence !== undefined &&
+            !["error", "first", "last", "append"].includes(definition.occurrence)
+        ) {
+            this.addArgumentDiagnostic(
+                name,
+                "occurrence",
+                "argument.occurrence.invalid",
+                `${name}.occurrence must be one of: error, first, last, append`,
+            );
+        }
+
+        if (definition.occurrence === "append" && !supportsAppendOccurrence(definition)) {
+            this.addArgumentDiagnostic(
+                name,
+                "occurrence",
+                "argument.occurrence.type-mismatch",
+                `${name}.occurrence append is only valid for collection arguments`,
+            );
+        }
+
+        if (
+            definition.completionTimeoutMs !== undefined &&
+            !isNonNegativeInteger(definition.completionTimeoutMs)
+        ) {
+            this.addArgumentDiagnostic(
+                name,
+                "completionTimeoutMs",
+                "argument.completion-timeout.invalid",
+                `${name}.completionTimeoutMs must be a non-negative integer`,
+            );
+        }
+
+        if (definition.required === true && definition.default !== undefined) {
+            this.addDefinitionDiagnostic(
+                "argument.required-default.conflict",
+                `${name}: required arguments may not define a default`,
+                [name],
+            );
+        }
+
+        if (isFormOnlyArgument(definition)) {
+            if (definition.required === true) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "required",
+                    "argument.form-only.required",
+                    `${name}: form-only arguments must be optional`,
+                );
+            }
+
+            if (definition.default !== undefined) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "default",
+                    "argument.form-only.default",
+                    `${name}: form-only arguments may not define a default`,
+                );
+            }
+
+            for (const field of ["flag", "aliases", "position", "rest"] as const) {
+                const value = definition[field];
+                if (value === undefined || value === false) {
+                    continue;
+                }
+
+                this.addArgumentDiagnostic(
+                    name,
+                    field,
+                    "argument.form-only.cli-metadata",
+                    `${name}: form-only arguments may not define ${field}`,
+                );
+            }
+        }
+
+        if (definition.position !== undefined && !isNonNegativeInteger(definition.position)) {
+            this.addArgumentDiagnostic(
+                name,
+                "position",
+                "argument.position.invalid",
+                `${name}.position must be a non-negative integer`,
+            );
+        }
+
+        if (definition.rest === true) {
+            if (!isPositionalArgument(definition)) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "rest",
+                    "argument.rest.requires-position",
+                    `${name}.rest requires a positional argument`,
+                );
+            }
+
+            if (!supportsRestPosition(definition)) {
+                this.addArgumentDiagnostic(
+                    name,
+                    "rest",
+                    "argument.rest.type-mismatch",
+                    `${name}.rest is only valid for string or multi-enum arguments`,
+                );
+            }
+        }
+
+        switch (definition.type) {
+            case "string": {
+                if (
+                    definition.minLength !== undefined &&
+                    !isNonNegativeInteger(definition.minLength)
+                ) {
+                    this.addArgumentDiagnostic(
+                        name,
+                        "minLength",
+                        "argument.string.min-length.invalid",
+                        `${name}.minLength must be a non-negative integer`,
+                    );
+                }
+
+                if (
+                    definition.maxLength !== undefined &&
+                    !isNonNegativeInteger(definition.maxLength)
+                ) {
+                    this.addArgumentDiagnostic(
+                        name,
+                        "maxLength",
+                        "argument.string.max-length.invalid",
+                        `${name}.maxLength must be a non-negative integer`,
+                    );
+                }
+
+                if (
+                    definition.minLength !== undefined &&
+                    definition.maxLength !== undefined &&
+                    definition.minLength > definition.maxLength
+                ) {
+                    this.addArgumentDiagnostic(
+                        name,
+                        "minLength",
+                        "argument.string.length-range.invalid",
+                        `${name}.minLength must be less than or equal to maxLength`,
+                    );
+                }
+
+                if (definition.pattern !== undefined) {
+                    try {
+                        if (typeof definition.pattern === "string") {
+                            new RegExp(definition.pattern);
+                        }
+                    } catch {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "pattern",
+                            "argument.string.pattern.invalid",
+                            `${name}.pattern must be a valid regular expression`,
+                        );
                     }
-                } catch {
-                    addArgumentDiagnostic(
-                        diagnostics,
-                        name,
-                        "pattern",
-                        "argument.string.pattern.invalid",
-                        `${name}.pattern must be a valid regular expression`,
-                    );
                 }
+                break;
             }
-            break;
-        }
-        case "number": {
-            if (definition.min !== undefined && !Number.isFinite(definition.min)) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "min",
-                    "argument.number.min.invalid",
-                    `${name}.min must be a finite number`,
-                );
-            }
-
-            if (definition.max !== undefined && !Number.isFinite(definition.max)) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "max",
-                    "argument.number.max.invalid",
-                    `${name}.max must be a finite number`,
-                );
-            }
-
-            if (
-                definition.min !== undefined &&
-                definition.max !== undefined &&
-                definition.min > definition.max
-            ) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "min",
-                    "argument.number.range.invalid",
-                    `${name}.min must be less than or equal to max`,
-                );
-            }
-
-            if (
-                definition.step !== undefined &&
-                (!Number.isFinite(definition.step) || definition.step <= 0)
-            ) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "step",
-                    "argument.number.step.invalid",
-                    `${name}.step must be a positive finite number`,
-                );
-            }
-
-            if (definition.unit?.length === 0) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "unit",
-                    "argument.number.unit.invalid",
-                    `${name}.unit must not be empty`,
-                );
-            }
-            break;
-        }
-        case "boolean":
-            break;
-        case "string-list":
-        case "key-value": {
-            if (definition.minItems !== undefined && !isNonNegativeInteger(definition.minItems)) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "minItems",
-                    "argument.collection.min-items.invalid",
-                    `${name}.minItems must be a non-negative integer`,
-                );
-            }
-
-            if (definition.maxItems !== undefined && !isNonNegativeInteger(definition.maxItems)) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "maxItems",
-                    "argument.collection.max-items.invalid",
-                    `${name}.maxItems must be a non-negative integer`,
-                );
-            }
-
-            if (
-                definition.minItems !== undefined &&
-                definition.maxItems !== undefined &&
-                definition.minItems > definition.maxItems
-            ) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "minItems",
-                    "argument.collection.item-range.invalid",
-                    `${name}.minItems must be less than or equal to maxItems`,
-                );
-            }
-            break;
-        }
-        case "enum":
-        case "multi-enum": {
-            if (definition.values.length === 0) {
-                addArgumentDiagnostic(
-                    diagnostics,
-                    name,
-                    "values",
-                    "argument.values.empty",
-                    `${name}.values must be a non-empty list of strings`,
-                );
-            }
-
-            const seen = new Set<string>();
-            for (const value of definition.values) {
-                if (value.length === 0) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+            case "number": {
+                if (definition.min !== undefined && !Number.isFinite(definition.min)) {
+                    this.addArgumentDiagnostic(
                         name,
-                        "values",
-                        "argument.values.empty-string",
-                        `${name}.values may not contain empty strings`,
+                        "min",
+                        "argument.number.min.invalid",
+                        `${name}.min must be a finite number`,
                     );
                 }
 
-                if (definition.type === "multi-enum" && value.includes(",")) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+                if (definition.max !== undefined && !Number.isFinite(definition.max)) {
+                    this.addArgumentDiagnostic(
                         name,
-                        "values",
-                        "argument.values.comma",
-                        `${name}.values may not contain commas`,
+                        "max",
+                        "argument.number.max.invalid",
+                        `${name}.max must be a finite number`,
                     );
                 }
 
-                if (definition.type === "multi-enum" && value.trim() !== value) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+                if (
+                    definition.min !== undefined &&
+                    definition.max !== undefined &&
+                    definition.min > definition.max
+                ) {
+                    this.addArgumentDiagnostic(
                         name,
-                        "values",
-                        "argument.values.whitespace",
-                        `${name}.values may not start or end with whitespace`,
+                        "min",
+                        "argument.number.range.invalid",
+                        `${name}.min must be less than or equal to max`,
                     );
                 }
 
-                if (seen.has(value)) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+                if (
+                    definition.step !== undefined &&
+                    (!Number.isFinite(definition.step) || definition.step <= 0)
+                ) {
+                    this.addArgumentDiagnostic(
                         name,
-                        "values",
-                        "argument.values.duplicate",
-                        `${name}.values contains duplicate value ${value}`,
+                        "step",
+                        "argument.number.step.invalid",
+                        `${name}.step must be a positive finite number`,
                     );
                 }
 
-                seen.add(value);
+                if (definition.unit?.length === 0) {
+                    this.addArgumentDiagnostic(
+                        name,
+                        "unit",
+                        "argument.number.unit.invalid",
+                        `${name}.unit must not be empty`,
+                    );
+                }
+                break;
             }
-
-            if (definition.type === "multi-enum") {
+            case "boolean":
+                break;
+            case "string-list":
+            case "key-value": {
                 if (
                     definition.minItems !== undefined &&
                     !isNonNegativeInteger(definition.minItems)
                 ) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+                    this.addArgumentDiagnostic(
                         name,
                         "minItems",
-                        "argument.multi-enum.min-items.invalid",
+                        "argument.collection.min-items.invalid",
                         `${name}.minItems must be a non-negative integer`,
                     );
                 }
@@ -1669,11 +1491,10 @@ function validateTypeSpecificRules(
                     definition.maxItems !== undefined &&
                     !isNonNegativeInteger(definition.maxItems)
                 ) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+                    this.addArgumentDiagnostic(
                         name,
                         "maxItems",
-                        "argument.multi-enum.max-items.invalid",
+                        "argument.collection.max-items.invalid",
                         `${name}.maxItems must be a non-negative integer`,
                     );
                 }
@@ -1683,84 +1504,260 @@ function validateTypeSpecificRules(
                     definition.maxItems !== undefined &&
                     definition.minItems > definition.maxItems
                 ) {
-                    addArgumentDiagnostic(
-                        diagnostics,
+                    this.addArgumentDiagnostic(
                         name,
                         "minItems",
-                        "argument.multi-enum.item-range.invalid",
+                        "argument.collection.item-range.invalid",
                         `${name}.minItems must be less than or equal to maxItems`,
                     );
                 }
+                break;
             }
-            break;
+            case "enum":
+            case "multi-enum": {
+                if (definition.values.length === 0) {
+                    this.addArgumentDiagnostic(
+                        name,
+                        "values",
+                        "argument.values.empty",
+                        `${name}.values must be a non-empty list of strings`,
+                    );
+                }
+
+                const seen = new Set<string>();
+                for (const value of definition.values) {
+                    if (value.length === 0) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "values",
+                            "argument.values.empty-string",
+                            `${name}.values may not contain empty strings`,
+                        );
+                    }
+
+                    if (definition.type === "multi-enum" && value.includes(",")) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "values",
+                            "argument.values.comma",
+                            `${name}.values may not contain commas`,
+                        );
+                    }
+
+                    if (definition.type === "multi-enum" && value.trim() !== value) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "values",
+                            "argument.values.whitespace",
+                            `${name}.values may not start or end with whitespace`,
+                        );
+                    }
+
+                    if (seen.has(value)) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "values",
+                            "argument.values.duplicate",
+                            `${name}.values contains duplicate value ${value}`,
+                        );
+                    }
+
+                    seen.add(value);
+                }
+
+                if (definition.type === "multi-enum") {
+                    if (
+                        definition.minItems !== undefined &&
+                        !isNonNegativeInteger(definition.minItems)
+                    ) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "minItems",
+                            "argument.multi-enum.min-items.invalid",
+                            `${name}.minItems must be a non-negative integer`,
+                        );
+                    }
+
+                    if (
+                        definition.maxItems !== undefined &&
+                        !isNonNegativeInteger(definition.maxItems)
+                    ) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "maxItems",
+                            "argument.multi-enum.max-items.invalid",
+                            `${name}.maxItems must be a non-negative integer`,
+                        );
+                    }
+
+                    if (
+                        definition.minItems !== undefined &&
+                        definition.maxItems !== undefined &&
+                        definition.minItems > definition.maxItems
+                    ) {
+                        this.addArgumentDiagnostic(
+                            name,
+                            "minItems",
+                            "argument.multi-enum.item-range.invalid",
+                            `${name}.minItems must be less than or equal to maxItems`,
+                        );
+                    }
+                }
+                break;
+            }
+            default:
+                casesHandled(definition);
         }
-        default:
-            casesHandled(definition);
+
+        this.validateDefault(name, definition);
+        this.validateUi(name, definition);
     }
 
-    validateDefault(name, definition, diagnostics);
-    validateUi(name, definition, diagnostics);
-}
+    private validatePositionals(definitions: ArgumentDefinitions): void {
+        const flatDefinitions = flattenGroupedArgumentDefinitions(definitions);
+        const positions = new Map<number, string>();
+        for (const [name, definition] of Object.entries(flatDefinitions)) {
+            const position = definition.position;
+            const label = "position";
 
-function validatePositionals(
-    definitions: ArgumentDefinitions,
-    diagnostics: DefinitionDiagnostic[],
-): void {
-    const flatDefinitions = flattenGroupedArgumentDefinitions(definitions);
-    const positions = new Map<number, string>();
-    for (const [name, definition] of Object.entries(flatDefinitions)) {
-        const position = definition.position;
-        const label = "position";
+            if (position === undefined || !isNonNegativeInteger(position)) {
+                continue;
+            }
 
-        if (position === undefined || !isNonNegativeInteger(position)) {
-            continue;
+            const existing = positions.get(position);
+            if (existing !== undefined) {
+                this.addArgumentDiagnostic(
+                    name,
+                    label,
+                    "argument.position.duplicate",
+                    `${name}.${label} duplicates position ${position} from ${existing}`,
+                );
+                continue;
+            }
+
+            positions.set(position, name);
         }
 
-        const existing = positions.get(position);
-        if (existing !== undefined) {
-            addArgumentDiagnostic(
-                diagnostics,
-                name,
-                label,
-                "argument.position.duplicate",
-                `${name}.${label} duplicates position ${position} from ${existing}`,
-            );
-            continue;
-        }
+        let optionalBeforeRequired: string | undefined;
+        let restArgument: string | undefined;
+        for (const [name, definition] of positionalArgumentEntries(definitions)) {
+            if (restArgument !== undefined) {
+                this.addDefinitionDiagnostic(
+                    "argument.position.after-rest",
+                    `${name}: positional arguments may not follow rest argument ${restArgument}`,
+                    [name, "position"],
+                );
+            }
 
-        positions.set(position, name);
+            if (definition.rest === true) {
+                restArgument = name;
+            }
+
+            const required = definition.required === true && definition.default === undefined;
+            if (!required) {
+                optionalBeforeRequired = name;
+                continue;
+            }
+
+            if (optionalBeforeRequired !== undefined) {
+                this.addDefinitionDiagnostic(
+                    "argument.position.required-after-optional",
+                    `${name}: required positional arguments may not follow optional positional argument ${optionalBeforeRequired}`,
+                    [name, "position"],
+                );
+            }
+        }
     }
 
-    let optionalBeforeRequired: string | undefined;
-    let restArgument: string | undefined;
-    for (const [name, definition] of positionalArgumentEntries(definitions)) {
-        if (restArgument !== undefined) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.position.after-rest",
-                `${name}: positional arguments may not follow rest argument ${restArgument}`,
-                [name, "position"],
-            );
+    validate(definitions: unknown): DefinitionDiagnostic[] {
+        if (!isRecord(definitions)) {
+            this.addDefinitionDiagnostic("arguments.invalid", "arguments must be an object", []);
+            return this.diagnostics;
         }
 
-        if (definition.rest === true) {
-            restArgument = name;
+        const entries = collectUnknownGroupedArgumentDefinitions(definitions);
+
+        const flatDefinitions: Record<string, unknown> = {};
+        const sourcePaths = new Map<string, readonly string[]>();
+        for (const entry of entries) {
+            const firstPath = sourcePaths.get(entry.key);
+            if (firstPath !== undefined) {
+                this.addDefinitionDiagnostic(
+                    "argument.name.duplicate-path",
+                    `${entry.key}: canonical argument path is defined by both ${firstPath.join(" > ")} and ${entry.sourcePath.join(" > ")}`,
+                    entry.sourcePath,
+                );
+                continue;
+            }
+
+            sourcePaths.set(entry.key, entry.sourcePath);
+            Object.defineProperty(flatDefinitions, entry.key, {
+                value: entry.definition,
+                enumerable: true,
+                configurable: true,
+                writable: true,
+            });
         }
 
-        const required = definition.required === true && definition.default === undefined;
-        if (!required) {
-            optionalBeforeRequired = name;
-            continue;
+        const validDefinitions: Record<string, ArgumentDefinition> = {};
+        const names = Object.keys(flatDefinitions);
+        for (const name of names) {
+            if (!ARGUMENT_NAME_PATTERN.test(name)) {
+                this.addDefinitionDiagnostic(
+                    "argument.name.invalid",
+                    `${name}: argument names may only contain letters, numbers, dots, underscores, and hyphens`,
+                    [name],
+                );
+            }
+
+            const reservedSegment = reservedArgumentNameSegment(name);
+            if (reservedSegment !== undefined) {
+                this.addDefinitionDiagnostic(
+                    "argument.name.reserved-segment",
+                    `${name}: argument path segment ${reservedSegment} is reserved`,
+                    [name],
+                );
+            }
+
+            for (const other of names) {
+                if (name !== other && other.startsWith(`${name}.`)) {
+                    this.addDefinitionDiagnostic(
+                        "argument.name.nested-collision",
+                        `${name}: cannot define both ${name} and nested argument ${other}`,
+                        [name],
+                    );
+                    break;
+                }
+            }
+
+            const definition = flatDefinitions[name];
+            if (!this.validateArgumentDefinition(name, definition)) {
+                continue;
+            }
+
+            Object.defineProperty(validDefinitions, name, {
+                value: definition,
+                enumerable: true,
+                configurable: true,
+                writable: true,
+            });
+
+            this.validateTypeSpecificRules(name, definition);
+
+            if (isPositionalArgument(definition) || isFormOnlyArgument(definition)) {
+                continue;
+            }
+
+            this.validateFlagName(name, argumentFlagName(name, definition), [name, "flag"]);
+
+            for (const [index, alias] of (definition.aliases ?? []).entries()) {
+                this.validateFlagName(name, normalizeFlagName(alias), [name, "aliases", index]);
+            }
         }
 
-        if (optionalBeforeRequired !== undefined) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.position.required-after-optional",
-                `${name}: required positional arguments may not follow optional positional argument ${optionalBeforeRequired}`,
-                [name, "position"],
-            );
-        }
+        this.validatePositionals(validDefinitions);
+
+        return this.diagnostics;
     }
 }
 
@@ -1770,113 +1767,7 @@ function validatePositionals(
  * The function does not throw; returned diagnostics are structured for programmatic handling.
  */
 export function validateArgumentDefinitions(definitions: unknown): DefinitionDiagnostic[] {
-    const diagnostics: DefinitionDiagnostic[] = [];
-    if (!isRecord(definitions)) {
-        addDefinitionDiagnostic(
-            diagnostics,
-            "arguments.invalid",
-            "arguments must be an object",
-            [],
-        );
-        return diagnostics;
-    }
-
-    const entries = collectUnknownGroupedArgumentDefinitions(definitions);
-
-    const flatDefinitions: Record<string, unknown> = {};
-    const sourcePaths = new Map<string, readonly string[]>();
-    for (const entry of entries) {
-        const firstPath = sourcePaths.get(entry.key);
-        if (firstPath !== undefined) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.name.duplicate-path",
-                `${entry.key}: canonical argument path is defined by both ${firstPath.join(" > ")} and ${entry.sourcePath.join(" > ")}`,
-                entry.sourcePath,
-            );
-            continue;
-        }
-
-        sourcePaths.set(entry.key, entry.sourcePath);
-        Object.defineProperty(flatDefinitions, entry.key, {
-            value: entry.definition,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-        });
-    }
-
-    const validDefinitions: Record<string, ArgumentDefinition> = {};
-    const names = Object.keys(flatDefinitions);
-    const flags = new Map<string, string>();
-
-    for (const name of names) {
-        if (!ARGUMENT_NAME_PATTERN.test(name)) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.name.invalid",
-                `${name}: argument names may only contain letters, numbers, dots, underscores, and hyphens`,
-                [name],
-            );
-        }
-
-        const reservedSegment = reservedArgumentNameSegment(name);
-        if (reservedSegment !== undefined) {
-            addDefinitionDiagnostic(
-                diagnostics,
-                "argument.name.reserved-segment",
-                `${name}: argument path segment ${reservedSegment} is reserved`,
-                [name],
-            );
-        }
-
-        for (const other of names) {
-            if (name !== other && other.startsWith(`${name}.`)) {
-                addDefinitionDiagnostic(
-                    diagnostics,
-                    "argument.name.nested-collision",
-                    `${name}: cannot define both ${name} and nested argument ${other}`,
-                    [name],
-                );
-                break;
-            }
-        }
-
-        const definition = flatDefinitions[name];
-        if (!validateArgumentDefinition(name, definition, diagnostics)) {
-            continue;
-        }
-
-        Object.defineProperty(validDefinitions, name, {
-            value: definition,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-        });
-
-        validateTypeSpecificRules(name, definition, diagnostics);
-
-        if (isPositionalArgument(definition) || isFormOnlyArgument(definition)) {
-            continue;
-        }
-
-        validateFlagName(name, argumentFlagName(name, definition), flags, diagnostics, [
-            name,
-            "flag",
-        ]);
-
-        for (const [index, alias] of (definition.aliases ?? []).entries()) {
-            validateFlagName(name, normalizeFlagName(alias), flags, diagnostics, [
-                name,
-                "aliases",
-                index,
-            ]);
-        }
-    }
-
-    validatePositionals(validDefinitions, diagnostics);
-
-    return diagnostics;
+    return new ArgumentDefinitionValidator().validate(definitions);
 }
 
 /** Build the flag lookup used by the parser; positional arguments are intentionally excluded. */

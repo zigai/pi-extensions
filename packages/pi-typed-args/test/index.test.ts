@@ -30,7 +30,7 @@ import { typedSkillCommandFromMetadata } from "../src/skills.ts";
 import type { ParseIssue } from "../src/types.ts";
 import type { RegisteredTypedCommand } from "../src/pi/command-types.ts";
 
-type DefectiveSkillSourceInfo = {
+type DefectiveSkillSource = {
     readonly path: string;
     readonly source: string;
     readonly scope: "temporary";
@@ -954,7 +954,7 @@ Body
     });
 
     it("lets unexpected skill refresh defects reach the framework error boundary", () => {
-        const sourceInfo: DefectiveSkillSourceInfo = {
+        const sourceInfo: DefectiveSkillSource = {
             get path(): string {
                 throw new Error("unexpected source metadata defect");
             },

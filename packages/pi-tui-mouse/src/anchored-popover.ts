@@ -31,18 +31,18 @@ export type PopoverAnchor = {
     readonly width?: number;
 };
 
-export type PopoverItem<TValue> = {
+export type PopoverItem<Value> = {
     readonly id: string;
-    readonly value: TValue;
+    readonly value: Value;
     readonly label: string;
     readonly detail?: string;
     readonly active?: boolean;
     readonly searchText?: string;
 };
 
-export type AnchoredPopoverOptions<TValue> = {
+export type AnchoredPopoverOptions<Value> = {
     readonly title: string;
-    readonly items: readonly PopoverItem<TValue>[];
+    readonly items: readonly PopoverItem<Value>[];
     readonly anchor: PopoverAnchor;
     readonly headerLines?: readonly string[];
     readonly searchable?: boolean;
@@ -59,13 +59,13 @@ const DEFAULT_MIN_WIDTH = 24;
 const DEFAULT_MAX_WIDTH = 56;
 const AUTO_SEARCH_THRESHOLD = 8;
 
-function resolveSearchable<TValue>(options: AnchoredPopoverOptions<TValue>): boolean {
+function resolveSearchable<Value>(options: AnchoredPopoverOptions<Value>): boolean {
     if (options.searchable !== undefined) return options.searchable;
 
     return options.items.length > AUTO_SEARCH_THRESHOLD;
 }
 
-function measureDesiredWidth<TValue>(options: AnchoredPopoverOptions<TValue>): number {
+function measureDesiredWidth<Value>(options: AnchoredPopoverOptions<Value>): number {
     const minWidth = options.minWidth ?? DEFAULT_MIN_WIDTH;
     const maxWidth = options.maxWidth ?? DEFAULT_MAX_WIDTH;
     let widest = visibleWidth(options.title) + 6;
@@ -103,20 +103,20 @@ function decodePrintableInput(data: string): string | undefined {
     return data;
 }
 
-function getSearchableText<TValue>(item: PopoverItem<TValue>): string {
+function getSearchableText<Value>(item: PopoverItem<Value>): string {
     return item.searchText ?? `${item.label} ${item.detail ?? ""}`;
 }
 
-export class AnchoredPopoverComponent<TValue> implements Component {
+export class AnchoredPopoverComponent<Value> implements Component {
     private readonly tui: HoverTui;
     private readonly theme: PopoverTheme;
     private readonly keybindings: KeybindingsManager;
-    private readonly options: AnchoredPopoverOptions<TValue>;
-    private readonly finish: (value: TValue | undefined) => void;
+    private readonly options: AnchoredPopoverOptions<Value>;
+    private readonly finish: (value: Value | undefined) => void;
     private readonly searchable: boolean;
     private readonly maxVisible: number;
     private query = "";
-    private filteredItems: readonly PopoverItem<TValue>[];
+    private filteredItems: readonly PopoverItem<Value>[];
     private selectedIndex = 0;
     private scrollOffset = 0;
     private hoveredIndex: number | undefined;
@@ -129,8 +129,8 @@ export class AnchoredPopoverComponent<TValue> implements Component {
         tui: HoverTui,
         theme: PopoverTheme,
         keybindings: KeybindingsManager,
-        options: AnchoredPopoverOptions<TValue>,
-        done: (value: TValue | undefined) => void,
+        options: AnchoredPopoverOptions<Value>,
+        done: (value: Value | undefined) => void,
     ) {
         this.tui = tui;
         this.theme = theme;
@@ -396,7 +396,7 @@ export class AnchoredPopoverComponent<TValue> implements Component {
         return `${this.renderBorder("│")}${truncated}${" ".repeat(pad)}${this.renderBorder("│")}`;
     }
 
-    private renderItemRow(item: PopoverItem<TValue>, index: number, innerWidth: number): string {
+    private renderItemRow(item: PopoverItem<Value>, index: number, innerWidth: number): string {
         let marker = " ";
         if (item.active === true) marker = "●";
 
@@ -510,13 +510,13 @@ export class AnchoredPopoverComponent<TValue> implements Component {
     }
 }
 
-export async function openAnchoredPopover<TValue>(
+export async function openAnchoredPopover<Value>(
     ui: PopoverOverlayUi,
-    options: AnchoredPopoverOptions<TValue>,
-): Promise<TValue | undefined> {
+    options: AnchoredPopoverOptions<Value>,
+): Promise<Value | undefined> {
     const desiredWidth = measureDesiredWidth(options);
     const maxVisible = Math.max(1, options.maxVisible ?? DEFAULT_MAX_VISIBLE);
-    let popover: AnchoredPopoverComponent<TValue> | undefined;
+    let popover: AnchoredPopoverComponent<Value> | undefined;
     let activeTui: TUI | undefined;
 
     const resolveOverlayOptions = (): OverlayOptions => {
@@ -543,7 +543,7 @@ export async function openAnchoredPopover<TValue>(
         };
     };
 
-    return ui.custom<TValue | undefined>(
+    return ui.custom<Value | undefined>(
         (tui, theme, keybindings, done) => {
             activeTui = tui;
             popover = new AnchoredPopoverComponent(tui, theme, keybindings, options, done);

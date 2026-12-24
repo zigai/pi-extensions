@@ -58,8 +58,8 @@ function evaluateFormBoolean(
     return option === true;
 }
 
-export class SequentialArgumentForm<TDefinitions extends ArgumentDefinitions> {
-    private readonly command: RegisteredTypedCommand<TDefinitions>;
+export class SequentialArgumentForm<Definitions extends ArgumentDefinitions> {
+    private readonly command: RegisteredTypedCommand<Definitions>;
     private readonly parsed: ParsedCommandArguments;
     private readonly mode: FormMode;
     private readonly ctx: ArgumentFormContext;
@@ -67,7 +67,7 @@ export class SequentialArgumentForm<TDefinitions extends ArgumentDefinitions> {
     private readonly state: Record<string, ArgumentValue>;
 
     constructor(
-        command: RegisteredTypedCommand<TDefinitions>,
+        command: RegisteredTypedCommand<Definitions>,
         parsed: ParsedCommandArguments,
         mode: FormMode,
         ctx: ArgumentFormContext,

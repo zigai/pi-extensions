@@ -135,29 +135,25 @@ export type TypedCompletionItem = {
     replaceRange?: TypedCompletionReplacementRange;
 };
 
-export type TypedCompletionContext<TDefinitions extends ArgumentDefinitions = ArgumentDefinitions> =
+export type TypedCompletionContext<Definitions extends ArgumentDefinitions = ArgumentDefinitions> =
     {
-        readonly values: ParsedArgumentDraft<TDefinitions>;
-        readonly provided: ReadonlySet<keyof TDefinitions & string>;
+        readonly values: ParsedArgumentDraft<Definitions>;
+        readonly provided: ReadonlySet<keyof Definitions & string>;
         readonly cwd?: string;
         readonly signal?: AbortSignal;
     };
 
-export type TypedCompletionProvider<
-    TDefinitions extends ArgumentDefinitions = ArgumentDefinitions,
-> = (
-    query: string,
-    context: TypedCompletionContext<TDefinitions>,
-) => readonly TypedCompletionItem[];
+export type TypedCompletionProvider<Definitions extends ArgumentDefinitions = ArgumentDefinitions> =
+    (query: string, context: TypedCompletionContext<Definitions>) => readonly TypedCompletionItem[];
 
 export type TypedAsyncCompletionProvider<
-    TDefinitions extends ArgumentDefinitions = ArgumentDefinitions,
+    Definitions extends ArgumentDefinitions = ArgumentDefinitions,
 > = (
     query: string,
-    context: TypedCompletionContext<TDefinitions>,
+    context: TypedCompletionContext<Definitions>,
 ) => Promise<readonly TypedCompletionItem[]>;
 
-type ArgumentPresence<TValue extends ConcreteArgumentValue> =
+type ArgumentPresence<Value extends ConcreteArgumentValue> =
     | {
           /** Require the caller to explicitly provide a value. Mutually exclusive with `default`. */
           required: true;
@@ -169,15 +165,15 @@ type ArgumentPresence<TValue extends ConcreteArgumentValue> =
           required?: false;
 
           /** Value used when the user leaves the argument unset. Mutually exclusive with `required: true`. */
-          default?: TValue;
+          default?: Value;
       }
     | {
           required?: boolean;
           default?: never;
       };
 
-export type BaseArgumentDefinition<TValue extends ConcreteArgumentValue> =
-    ArgumentPresence<TValue> & {
+export type BaseArgumentDefinition<Value extends ConcreteArgumentValue> =
+    ArgumentPresence<Value> & {
         description?: string;
         examples?: readonly string[];
 
@@ -239,24 +235,25 @@ export type BooleanArgumentDefinition = BaseArgumentDefinition<boolean> & {
     type: "boolean";
 };
 
-export type EnumOptionDescriptions<TValues extends readonly string[] = readonly string[]> =
-    Readonly<Partial<Record<TValues[number], string>>>;
+export type EnumOptionDescriptions<Values extends readonly string[] = readonly string[]> = Readonly<
+    Partial<Record<Values[number], string>>
+>;
 
-export type EnumArgumentDefinition<TValues extends readonly string[] = readonly string[]> =
-    BaseArgumentDefinition<TValues[number]> & {
+export type EnumArgumentDefinition<Values extends readonly string[] = readonly string[]> =
+    BaseArgumentDefinition<Values[number]> & {
         type: "enum";
 
         /** Allowed string values. Use `as const` to preserve literal inference. */
-        values: TValues;
+        values: Values;
 
-        optionDescriptions?: EnumOptionDescriptions<TValues>;
+        optionDescriptions?: EnumOptionDescriptions<Values>;
     };
 
 /** Multi-choice string argument definition parsed from repeated or comma-separated flags. */
-export type MultiEnumArgumentDefinition<TValues extends readonly string[] = readonly string[]> =
-    BaseArgumentDefinition<readonly TValues[number][]> & {
+export type MultiEnumArgumentDefinition<Values extends readonly string[] = readonly string[]> =
+    BaseArgumentDefinition<readonly Values[number][]> & {
         type: "multi-enum";
-        values: TValues;
+        values: Values;
         minItems?: number;
         maxItems?: number;
     };
@@ -282,14 +279,13 @@ export type ArgumentDefinition =
     | StringListArgumentDefinition
     | KeyValueArgumentDefinition;
 
-export type ArgumentGroupDefinition<
-    TDefinitions extends ArgumentDefinitions = ArgumentDefinitions,
-> = {
-    readonly [ARGUMENT_GROUP]: TDefinitions;
-    readonly args: TDefinitions;
-    readonly title?: string;
-    readonly description?: string;
-};
+export type ArgumentGroupDefinition<Definitions extends ArgumentDefinitions = ArgumentDefinitions> =
+    {
+        readonly [ARGUMENT_GROUP]: Definitions;
+        readonly args: Definitions;
+        readonly title?: string;
+        readonly description?: string;
+    };
 
 export interface ArgumentDefinitions {
     readonly [name: string]: ArgumentDefinition | ArgumentGroupDefinition;
@@ -297,58 +293,56 @@ export interface ArgumentDefinitions {
 
 export type FlatArgumentDefinitions = Readonly<Record<string, ArgumentDefinition>>;
 
-type HasDefault<TDefinition> = TDefinition extends { default: ConcreteArgumentValue }
-    ? true
-    : false;
+type HasDefault<Definition> = Definition extends { default: ConcreteArgumentValue } ? true : false;
 
-type IsRequired<TDefinition> = TDefinition extends { required: true } ? true : false;
+type IsRequired<Definition> = Definition extends { required: true } ? true : false;
 
-type BaseValue<TDefinition> = TDefinition extends StringArgumentDefinition
+type BaseValue<Definition> = Definition extends StringArgumentDefinition
     ? string
-    : TDefinition extends NumberArgumentDefinition
+    : Definition extends NumberArgumentDefinition
       ? number
-      : TDefinition extends BooleanArgumentDefinition
+      : Definition extends BooleanArgumentDefinition
         ? boolean
-        : TDefinition extends EnumArgumentDefinition<infer TValues>
-          ? TValues[number]
-          : TDefinition extends MultiEnumArgumentDefinition<infer TValues>
-            ? readonly TValues[number][]
-            : TDefinition extends StringListArgumentDefinition
+        : Definition extends EnumArgumentDefinition<infer Values>
+          ? Values[number]
+          : Definition extends MultiEnumArgumentDefinition<infer Values>
+            ? readonly Values[number][]
+            : Definition extends StringListArgumentDefinition
               ? readonly string[]
-              : TDefinition extends KeyValueArgumentDefinition
+              : Definition extends KeyValueArgumentDefinition
                 ? KeyValueArgumentValue
                 : never;
 
-type MaybeOptional<TDefinition, TValue> =
-    IsRequired<TDefinition> extends true
-        ? TValue
-        : HasDefault<TDefinition> extends true
-          ? TValue
-          : TValue | undefined;
+type MaybeOptional<Definition, Value> =
+    IsRequired<Definition> extends true
+        ? Value
+        : HasDefault<Definition> extends true
+          ? Value
+          : Value | undefined;
 
-export type InferArgumentValue<TDefinition> =
-    TDefinition extends ArgumentGroupDefinition<infer TGroup>
-        ? InferArguments<TGroup>
-        : MaybeOptional<TDefinition, BaseValue<TDefinition>>;
+export type InferArgumentValue<Definition> =
+    Definition extends ArgumentGroupDefinition<infer Group>
+        ? InferArguments<Group>
+        : MaybeOptional<Definition, BaseValue<Definition>>;
 
-export type InferArguments<TDefinitions extends ArgumentDefinitions> = {
-    [TKey in keyof TDefinitions]: InferArgumentValue<TDefinitions[TKey]>;
+export type InferArguments<Definitions extends ArgumentDefinitions> = {
+    [Key in keyof Definitions]: InferArgumentValue<Definitions[Key]>;
 };
 
-export type ParsedArgumentDraft<TDefinitions extends ArgumentDefinitions> = {
-    readonly [TKey in keyof TDefinitions]?: InferArgumentValue<TDefinitions[TKey]>;
+export type ParsedArgumentDraft<Definitions extends ArgumentDefinitions> = {
+    readonly [Key in keyof Definitions]?: InferArgumentValue<Definitions[Key]>;
 };
 
-export type ArgumentPath<TDefinitions extends ArgumentDefinitions> = {
-    [TKey in keyof TDefinitions & string]: TDefinitions[TKey] extends ArgumentGroupDefinition<
-        infer TGroup
+export type ArgumentPath<Definitions extends ArgumentDefinitions> = {
+    [Key in keyof Definitions & string]: Definitions[Key] extends ArgumentGroupDefinition<
+        infer Group
     >
-        ? `${TKey}.${ArgumentPath<TGroup>}`
-        : TKey;
-}[keyof TDefinitions & string];
+        ? `${Key}.${ArgumentPath<Group>}`
+        : Key;
+}[keyof Definitions & string];
 
-export type SerializableArgumentValues<TDefinitions extends ArgumentDefinitions> = {
-    readonly [TKey in keyof TDefinitions]?: InferArgumentValue<TDefinitions[TKey]>;
+export type SerializableArgumentValues<Definitions extends ArgumentDefinitions> = {
+    readonly [Key in keyof Definitions]?: InferArgumentValue<Definitions[Key]>;
 };
 
 export type TypedCommandFormSymbols = {
@@ -377,23 +371,23 @@ export type TypedCommandRefinementIssue = {
     relatedPaths?: readonly (readonly string[])[];
 };
 
-export type TypedCommandRefinementContext<TDefinitions extends ArgumentDefinitions> = {
-    provided: ReadonlySet<ArgumentPath<TDefinitions>>;
+export type TypedCommandRefinementContext<Definitions extends ArgumentDefinitions> = {
+    provided: ReadonlySet<ArgumentPath<Definitions>>;
 };
 
-export type TypedCommandRefinement<TDefinitions extends ArgumentDefinitions> = (
-    args: ParsedArgumentDraft<TDefinitions>,
-    context: TypedCommandRefinementContext<TDefinitions>,
+export type TypedCommandRefinement<Definitions extends ArgumentDefinitions> = (
+    args: ParsedArgumentDraft<Definitions>,
+    context: TypedCommandRefinementContext<Definitions>,
 ) => readonly TypedCommandRefinementIssue[];
 
 export type CoreRegisteredTypedCommand<
-    TDefinitions extends ArgumentDefinitions = ArgumentDefinitions,
+    Definitions extends ArgumentDefinitions = ArgumentDefinitions,
 > = {
     readonly name: string;
     readonly description: string;
     readonly args: FlatArgumentDefinitions;
     readonly refine?: TypedCommandRefinement<FlatArgumentDefinitions>;
-    readonly compiled?: CompiledCommand<TDefinitions>;
+    readonly compiled?: CompiledCommand<Definitions>;
     readonly invocationName?: string;
     readonly aliases?: readonly string[];
     readonly subcommands?: Readonly<Record<string, CoreRegisteredTypedCommand>>;
@@ -414,8 +408,8 @@ export type DefinitionDiagnostic = {
     readonly severity: "error" | "warning";
 };
 
-export type CompileResult<TDefinitions extends ArgumentDefinitions> =
-    | { ok: true; command: CompiledCommand<TDefinitions> }
+export type CompileResult<Definitions extends ArgumentDefinitions> =
+    | { ok: true; command: CompiledCommand<Definitions> }
     | { ok: false; diagnostics: readonly DefinitionDiagnostic[] };
 
 export type RawArgumentOccurrence = {
@@ -441,13 +435,13 @@ export type ArgumentDescription = {
     description?: string;
 };
 
-export type FieldEditor<TValue = ArgumentValue> = {
+export type FieldEditor<Value = ArgumentValue> = {
     kind: "text" | "textarea" | "number" | "toggle" | "select" | "multiselect" | "custom";
-    parse(input: string): TValue;
-    format(value: TValue): string;
+    parse(input: string): Value;
+    format(value: Value): string;
 };
 
-export type CompiledArgument<TValue extends ArgumentValue = ArgumentValue> = {
+export type CompiledArgument<Value extends ArgumentValue = ArgumentValue> = {
     readonly key: string;
     readonly definition: ArgumentDefinition;
     readonly flag?: string;
@@ -464,19 +458,19 @@ export type CompiledArgument<TValue extends ArgumentValue = ArgumentValue> = {
         context: TypedCompletionContext,
     ): Promise<readonly TypedCompletionItem[]>;
 
-    editor?: FieldEditor<TValue>;
+    editor?: FieldEditor<Value>;
 };
 
-export type CoreCommandDefinition<TDefinitions extends ArgumentDefinitions> = {
+export type CoreCommandDefinition<Definitions extends ArgumentDefinitions> = {
     readonly name: string;
     readonly description: string;
-    readonly args: TDefinitions;
+    readonly args: Definitions;
 };
 
-export type CompiledCommand<TDefinitions extends ArgumentDefinitions = ArgumentDefinitions> = {
+export type CompiledCommand<Definitions extends ArgumentDefinitions = ArgumentDefinitions> = {
     readonly name: string;
     readonly description: string;
-    readonly definitions: TDefinitions;
+    readonly definitions: Definitions;
     readonly args: FlatArgumentDefinitions;
     readonly arguments: readonly CompiledArgument[];
     readonly argumentByName: ReadonlyMap<string, CompiledArgument>;
@@ -520,19 +514,19 @@ export type ParsedCommandArguments = {
     readonly mode: "run" | "help";
 };
 
-export type TypedParseResult<TDefinitions extends ArgumentDefinitions> =
+export type TypedParseResult<Definitions extends ArgumentDefinitions> =
     | {
           status: "success";
-          value: InferArguments<TDefinitions>;
-          provided: ReadonlySet<ArgumentPath<TDefinitions>>;
-          sources: ReadonlyMap<ArgumentPath<TDefinitions>, "explicit" | "default">;
+          value: InferArguments<Definitions>;
+          provided: ReadonlySet<ArgumentPath<Definitions>>;
+          sources: ReadonlyMap<ArgumentPath<Definitions>, "explicit" | "default">;
       }
     | { status: "help" }
     | {
           status: "error";
           issues: readonly ParseIssue[];
-          partial: ParsedArgumentDraft<TDefinitions>;
-          provided: ReadonlySet<ArgumentPath<TDefinitions>>;
+          partial: ParsedArgumentDraft<Definitions>;
+          provided: ReadonlySet<ArgumentPath<Definitions>>;
       };
 
 export type FormMode = "missing" | "all";

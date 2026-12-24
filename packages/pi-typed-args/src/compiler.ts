@@ -249,21 +249,21 @@ function freezeDefinitionGraph(definitions: ArgumentDefinitions): void {
 }
 
 /** Deep-clone and freeze argument definitions so later caller mutation cannot affect compiled commands. */
-export function cloneAndFreezeDefinitions<TDefinitions extends ArgumentDefinitions>(
-    definitions: TDefinitions,
-): TDefinitions {
+export function cloneAndFreezeDefinitions<Definitions extends ArgumentDefinitions>(
+    definitions: Definitions,
+): Definitions {
     const cloned = cloneDefinitionGraph(definitions);
     freezeDefinitionGraph(cloned);
     // SAFETY: cloneDefinitionGraph reconstructs every member of the closed ArgumentDefinitions
     // graph without changing keys, discriminants, literals, or behavior-hook references.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the closed graph is reconstructed from the same generic definition tree.
-    return cloned as TDefinitions;
+    return cloned as Definitions;
 }
 
-class ImmutableReadonlyMap<TKey, TValue> implements ReadonlyMap<TKey, TValue> {
-    readonly #entriesByKey: ReadonlyMap<TKey, TValue>;
+class ImmutableReadonlyMap<Key, Value> implements ReadonlyMap<Key, Value> {
+    readonly #entriesByKey: ReadonlyMap<Key, Value>;
 
-    constructor(entries: Iterable<readonly [TKey, TValue]>) {
+    constructor(entries: Iterable<readonly [Key, Value]>) {
         this.#entriesByKey = new Map(entries);
         Object.freeze(this);
     }
@@ -272,38 +272,38 @@ class ImmutableReadonlyMap<TKey, TValue> implements ReadonlyMap<TKey, TValue> {
         return this.#entriesByKey.size;
     }
 
-    [Symbol.iterator](): MapIterator<[TKey, TValue]> {
+    [Symbol.iterator](): MapIterator<[Key, Value]> {
         return this.#entriesByKey[Symbol.iterator]();
     }
 
-    entries(): MapIterator<[TKey, TValue]> {
+    entries(): MapIterator<[Key, Value]> {
         return this.#entriesByKey.entries();
     }
 
-    forEach(callbackfn: (value: TValue, key: TKey, map: ReadonlyMap<TKey, TValue>) => void): void {
+    forEach(callbackfn: (value: Value, key: Key, map: ReadonlyMap<Key, Value>) => void): void {
         this.#entriesByKey.forEach((value, key) => callbackfn(value, key, this));
     }
 
-    get(key: TKey): TValue | undefined {
+    get(key: Key): Value | undefined {
         return this.#entriesByKey.get(key);
     }
 
-    has(key: TKey): boolean {
+    has(key: Key): boolean {
         return this.#entriesByKey.has(key);
     }
 
-    keys(): MapIterator<TKey> {
+    keys(): MapIterator<Key> {
         return this.#entriesByKey.keys();
     }
 
-    values(): MapIterator<TValue> {
+    values(): MapIterator<Value> {
         return this.#entriesByKey.values();
     }
 }
 
-export function compileTypedCommandGrammar<const TDefinitions extends ArgumentDefinitions>(
-    definition: CoreCommandDefinition<TDefinitions>,
-): CompiledCommand<TDefinitions> {
+export function compileTypedCommandGrammar<const Definitions extends ArgumentDefinitions>(
+    definition: CoreCommandDefinition<Definitions>,
+): CompiledCommand<Definitions> {
     const definitions = cloneAndFreezeDefinitions(definition.args);
     const args = Object.freeze(flattenGroupedArgumentDefinitions(definitions));
     const lookup = createArgumentLookup(args);
@@ -330,9 +330,9 @@ export function compileTypedCommandGrammar<const TDefinitions extends ArgumentDe
     });
 }
 
-export function compileTypedCommandDefinition<const TDefinitions extends ArgumentDefinitions>(
-    definition: CoreCommandDefinition<TDefinitions>,
-): CompileResult<TDefinitions> {
+export function compileTypedCommandDefinition<const Definitions extends ArgumentDefinitions>(
+    definition: CoreCommandDefinition<Definitions>,
+): CompileResult<Definitions> {
     const diagnostics = validateArgumentDefinitions(definition.args);
     if (diagnostics.length > 0) {
         return { ok: false, diagnostics };
@@ -342,9 +342,9 @@ export function compileTypedCommandDefinition<const TDefinitions extends Argumen
 }
 
 /** Compile a command definition or throw a startup-style error containing all diagnostics. */
-export function assertCompiles<const TDefinitions extends ArgumentDefinitions>(
-    definition: CoreCommandDefinition<TDefinitions>,
-): CompiledCommand<TDefinitions> {
+export function assertCompiles<const Definitions extends ArgumentDefinitions>(
+    definition: CoreCommandDefinition<Definitions>,
+): CompiledCommand<Definitions> {
     const result = compileTypedCommandDefinition(definition);
     if (result.ok) {
         return result.command;

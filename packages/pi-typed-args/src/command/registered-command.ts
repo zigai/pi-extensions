@@ -40,21 +40,21 @@ export function definitionError(name: string, diagnostics: readonly DefinitionDi
     );
 }
 
-export function registeredCommandFromCompiledDefinition<TDefinitions extends ArgumentDefinitions>(
+export function registeredCommandFromCompiledDefinition<Definitions extends ArgumentDefinitions>(
     definition: Pick<
-        TypedCommandDefinition<TDefinitions>,
+        TypedCommandDefinition<Definitions>,
         "name" | "description" | "args" | "refine"
     >,
-    compiled: CompiledCommand<TDefinitions>,
-): RegisteredTypedCommand<TDefinitions> & { readonly compiled: CompiledCommand<TDefinitions> } {
+    compiled: CompiledCommand<Definitions>,
+): RegisteredTypedCommand<Definitions> & { readonly compiled: CompiledCommand<Definitions> } {
     const refine = maybeWrapGroupedRefinement(definition.args, definition.refine);
     const refinementFields: Pick<RegisteredCommandOptionalFields, "refine"> = {};
     if (refine !== undefined) {
         refinementFields.refine = refine;
     }
 
-    const command: RegisteredTypedCommand<TDefinitions> & {
-        readonly compiled: CompiledCommand<TDefinitions>;
+    const command: RegisteredTypedCommand<Definitions> & {
+        readonly compiled: CompiledCommand<Definitions>;
     } = {
         name: definition.name,
         description: definition.description,
@@ -69,9 +69,9 @@ export function registeredCommandFromCompiledDefinition<TDefinitions extends Arg
 }
 
 function mergeArgumentDefinitions<
-    TShared extends ArgumentDefinitions,
-    TLocal extends ArgumentDefinitions,
->(shared: TShared, local: TLocal, subcommandName: string): TShared & TLocal {
+    Shared extends ArgumentDefinitions,
+    Local extends ArgumentDefinitions,
+>(shared: Shared, local: Local, subcommandName: string): Shared & Local {
     for (const name of Object.keys(local)) {
         if (Object.hasOwn(shared, name)) {
             throw new TypeError(
@@ -93,13 +93,13 @@ function combineRefinements(
 }
 
 function normalizeSubcommands<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions>,
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions>,
 >(
     definition:
-        | TypedCommandDefinition<TDefinitions, TSubcommands>
-        | DefinedTypedCommand<TDefinitions, TSubcommands>,
-    sharedDefinitions: TDefinitions,
+        | TypedCommandDefinition<Definitions, Subcommands>
+        | DefinedTypedCommand<Definitions, Subcommands>,
+    sharedDefinitions: Definitions,
 ): Readonly<Record<string, RegisteredTypedCommand>> | undefined {
     const definitions = definition.subcommands;
     if (definitions === undefined) {
@@ -203,14 +203,14 @@ function normalizeSubcommands<
  * definitions and caller-owned subcommands are always freshly compiled. This is not a cache.
  */
 export function normalizeRegisteredCommand<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions>,
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions>,
 >(
     definition:
-        | TypedCommandDefinition<TDefinitions, TSubcommands>
-        | DefinedTypedCommand<TDefinitions, TSubcommands>,
-    preparedRoot?: CompiledCommand<TDefinitions>,
-): RegisteredTypedCommand<TDefinitions> & { readonly compiled: CompiledCommand<TDefinitions> } {
+        | TypedCommandDefinition<Definitions, Subcommands>
+        | DefinedTypedCommand<Definitions, Subcommands>,
+    preparedRoot?: CompiledCommand<Definitions>,
+): RegisteredTypedCommand<Definitions> & { readonly compiled: CompiledCommand<Definitions> } {
     if (invalidCommandSpelling(definition.name)) {
         throw new TypeError(`Invalid command name ${JSON.stringify(definition.name)}`);
     }
@@ -267,7 +267,7 @@ export function normalizeRegisteredCommand<
         throw new TypeError(`Typed command /${definition.name} must define run or subcommands`);
     }
 
-    let target: RegisteredTypedCommand<TDefinitions>["target"];
+    let target: RegisteredTypedCommand<Definitions>["target"];
     if (run !== undefined) {
         target = {
             kind: "extension",
@@ -294,8 +294,8 @@ export function normalizeRegisteredCommand<
         routingFields.subcommands = subcommands;
     }
 
-    const command: RegisteredTypedCommand<TDefinitions> & {
-        readonly compiled: CompiledCommand<TDefinitions>;
+    const command: RegisteredTypedCommand<Definitions> & {
+        readonly compiled: CompiledCommand<Definitions>;
     } = {
         name: definition.name,
         description: definition.description,

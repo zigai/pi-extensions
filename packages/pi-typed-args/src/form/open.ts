@@ -27,8 +27,8 @@ export type OpenArgumentFormOptions = {
  *
  * Returns collected argument values, or `undefined` when the user cancels or no UI value is submitted.
  */
-export async function openArgumentForm<TDefinitions extends ArgumentDefinitions>(
-    command: RegisteredTypedCommand<TDefinitions>,
+export async function openArgumentForm<Definitions extends ArgumentDefinitions>(
+    command: RegisteredTypedCommand<Definitions>,
     parsed: ParsedCommandArguments,
     mode: FormMode,
     ctx: ArgumentFormContext,

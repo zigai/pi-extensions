@@ -58,9 +58,9 @@ type ParsedFlagToken = {
     isNoFlag?: boolean;
 };
 
-type ParsableTypedCommand<TDefinitions extends ArgumentDefinitions> = {
+type ParsableTypedCommand<Definitions extends ArgumentDefinitions> = {
     args: FlatArgumentDefinitions;
-    compiled?: CompiledCommand<TDefinitions>;
+    compiled?: CompiledCommand<Definitions>;
     refine?: TypedCommandRefinement<FlatArgumentDefinitions>;
     subcommands?: Readonly<Record<string, CoreRegisteredTypedCommand>>;
     hasRootHandler?: boolean;
@@ -79,8 +79,8 @@ type MutableParsedCommandArguments = {
 
 const grammarCache = new WeakMap<object, CompiledCommand>();
 
-function commandGrammar<TDefinitions extends ArgumentDefinitions>(
-    command: ParsableTypedCommand<TDefinitions>,
+function commandGrammar<Definitions extends ArgumentDefinitions>(
+    command: ParsableTypedCommand<Definitions>,
 ): TypedCommandGrammar {
     if (command.compiled !== undefined) {
         return command.compiled;
@@ -344,10 +344,10 @@ function cloneDefaultValue(value: ArgumentValue): ArgumentValue {
     return value;
 }
 
-function ownRecordValue<TValue>(
-    values: Readonly<Record<string, TValue>>,
+function ownRecordValue<Value>(
+    values: Readonly<Record<string, Value>>,
     name: string,
-): TValue | undefined {
+): Value | undefined {
     if (!Object.hasOwn(values, name)) {
         return undefined;
     }
@@ -415,8 +415,8 @@ export function getTypedCommandRefinementIssues(
     });
 }
 
-class ArgumentParser<TDefinitions extends ArgumentDefinitions> {
-    private readonly command: ParsableTypedCommand<TDefinitions>;
+class ArgumentParser<Definitions extends ArgumentDefinitions> {
+    private readonly command: ParsableTypedCommand<Definitions>;
     private readonly grammar: TypedCommandGrammar;
     private readonly rawArgs: string;
     private readonly result: MutableParsedCommandArguments;
@@ -426,7 +426,7 @@ class ArgumentParser<TDefinitions extends ArgumentDefinitions> {
     private positionalIndex = 0;
     private optionsEnded = false;
 
-    constructor(command: ParsableTypedCommand<TDefinitions>, rawArgs: string) {
+    constructor(command: ParsableTypedCommand<Definitions>, rawArgs: string) {
         this.command = command;
         this.grammar = commandGrammar(command);
         this.rawArgs = rawArgs;
@@ -795,9 +795,9 @@ class ArgumentParser<TDefinitions extends ArgumentDefinitions> {
 }
 
 /** Serialize typed argument values into a raw string that `parseTypedCommandArgs` can read. */
-export function serializeTypedCommandArgs<TDefinitions extends ArgumentDefinitions>(
-    command: Pick<ParsableTypedCommand<TDefinitions>, "args" | "compiled">,
-    values: SerializableArgumentValues<TDefinitions>,
+export function serializeTypedCommandArgs<Definitions extends ArgumentDefinitions>(
+    command: Pick<ParsableTypedCommand<Definitions>, "args" | "compiled">,
+    values: SerializableArgumentValues<Definitions>,
 ): string {
     const grammar = commandGrammar(command);
     let flatValues: Readonly<Record<string, unknown>> = values;
@@ -852,20 +852,20 @@ export function serializeTypedCommandArgs<TDefinitions extends ArgumentDefinitio
  * The returned shape preserves partial values, defaults, provided argument names, syntax and
  * validation issues, plus whether the user requested generated help.
  */
-export function parseTypedCommandArgs<TDefinitions extends ArgumentDefinitions>(
-    command: ParsableTypedCommand<TDefinitions>,
+export function parseTypedCommandArgs<Definitions extends ArgumentDefinitions>(
+    command: ParsableTypedCommand<Definitions>,
     rawArgs: string,
 ): ParsedCommandArguments {
     return new ArgumentParser(command, rawArgs).parse();
 }
 
-export type ParsedTypedCommandInvocation<TCommand extends CoreRegisteredTypedCommand> = {
-    readonly route: TypedCommandRoute<TCommand>;
+export type ParsedTypedCommandInvocation<Command extends CoreRegisteredTypedCommand> = {
+    readonly route: TypedCommandRoute<Command>;
     readonly parsed: ParsedCommandArguments;
 };
 
-function subcommandRouteIssue<TCommand extends CoreRegisteredTypedCommand>(
-    route: TypedCommandRoute<TCommand>,
+function subcommandRouteIssue<Command extends CoreRegisteredTypedCommand>(
+    route: TypedCommandRoute<Command>,
 ): ParsedCommandArguments {
     const available = Object.keys(route.root.subcommands ?? {});
     let issue: ParseIssue = {
@@ -894,10 +894,10 @@ function subcommandRouteIssue<TCommand extends CoreRegisteredTypedCommand>(
     return parsed;
 }
 
-export function parseTypedCommandInvocation<TCommand extends CoreRegisteredTypedCommand>(
-    command: TCommand,
+export function parseTypedCommandInvocation<Command extends CoreRegisteredTypedCommand>(
+    command: Command,
     rawArgs: string,
-): ParsedTypedCommandInvocation<TCommand> {
+): ParsedTypedCommandInvocation<Command> {
     const route = resolveTypedCommandRoute(command, rawArgs);
     if (route.status === "missing") {
         const rootParsed = parseTypedCommandArgs(command, rawArgs);
@@ -977,10 +977,10 @@ function validatedParsedValues(
     return { values, issues, reconstructedDefaults };
 }
 
-function typedDraft<TDefinitions extends ArgumentDefinitions>(
-    grammar: CompiledCommand<TDefinitions>,
+function typedDraft<Definitions extends ArgumentDefinitions>(
+    grammar: CompiledCommand<Definitions>,
     values: Readonly<Record<string, ArgumentValue>>,
-): ParsedArgumentDraft<TDefinitions> {
+): ParsedArgumentDraft<Definitions> {
     let grouped: Readonly<Record<string, unknown>> = values;
     if (hasArgumentGroups(grammar.definitions)) {
         grouped = expandGroupedArgumentValues(values, grammar.definitions);
@@ -988,21 +988,21 @@ function typedDraft<TDefinitions extends ArgumentDefinitions>(
     // SAFETY: validatedParsedValues retained only leaves accepted by their compiled definitions;
     // expandGroupedArgumentValues changes paths into the matching source-definition tree only.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: values were validated by the same generic grammar before path expansion.
-    return grouped as ParsedArgumentDraft<TDefinitions>;
+    return grouped as ParsedArgumentDraft<Definitions>;
 }
 
-function isArgumentPath<TDefinitions extends ArgumentDefinitions>(
-    grammar: CompiledCommand<TDefinitions>,
+function isArgumentPath<Definitions extends ArgumentDefinitions>(
+    grammar: CompiledCommand<Definitions>,
     key: string,
-): key is ArgumentPath<TDefinitions> {
+): key is ArgumentPath<Definitions> {
     return Object.hasOwn(grammar.args, key);
 }
 
-function typedProvided<TDefinitions extends ArgumentDefinitions>(
-    grammar: CompiledCommand<TDefinitions>,
+function typedProvided<Definitions extends ArgumentDefinitions>(
+    grammar: CompiledCommand<Definitions>,
     provided: ReadonlySet<string>,
-): ReadonlySet<ArgumentPath<TDefinitions>> {
-    const paths = new Set<ArgumentPath<TDefinitions>>();
+): ReadonlySet<ArgumentPath<Definitions>> {
+    const paths = new Set<ArgumentPath<Definitions>>();
     for (const key of provided) {
         if (isArgumentPath(grammar, key)) {
             paths.add(key);
@@ -1012,12 +1012,12 @@ function typedProvided<TDefinitions extends ArgumentDefinitions>(
     return paths;
 }
 
-function typedSources<TDefinitions extends ArgumentDefinitions>(
-    grammar: CompiledCommand<TDefinitions>,
+function typedSources<Definitions extends ArgumentDefinitions>(
+    grammar: CompiledCommand<Definitions>,
     sources: ReadonlyMap<string, "explicit" | "default"> | undefined,
     reconstructedDefaults: ReadonlySet<string>,
-): ReadonlyMap<ArgumentPath<TDefinitions>, "explicit" | "default"> {
-    const typed = new Map<ArgumentPath<TDefinitions>, "explicit" | "default">();
+): ReadonlyMap<ArgumentPath<Definitions>, "explicit" | "default"> {
+    const typed = new Map<ArgumentPath<Definitions>, "explicit" | "default">();
     for (const [key, source] of sources ?? []) {
         if (isArgumentPath(grammar, key)) {
             typed.set(key, source);
@@ -1033,10 +1033,10 @@ function typedSources<TDefinitions extends ArgumentDefinitions>(
     return typed;
 }
 
-export function toTypedParseResult<TDefinitions extends ArgumentDefinitions>(
-    grammar: CompiledCommand<TDefinitions>,
+export function toTypedParseResult<Definitions extends ArgumentDefinitions>(
+    grammar: CompiledCommand<Definitions>,
     parsed: ParsedCommandArguments,
-): TypedParseResult<TDefinitions> {
+): TypedParseResult<Definitions> {
     if (parsed.grammar !== grammar) {
         throw new TypeError("Parsed arguments were produced by a different compiled grammar");
     }
@@ -1062,7 +1062,7 @@ export function toTypedParseResult<TDefinitions extends ArgumentDefinitions>(
         // SAFETY: every compiled argument validated successfully, which establishes all required
         // leaves and defaults represented by InferArguments.
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: zero validation issues proves every required/defaulted leaf is present.
-        value: partial as InferArguments<TDefinitions>,
+        value: partial as InferArguments<Definitions>,
         provided,
         sources: typedSources(grammar, parsed.sources, validated.reconstructedDefaults),
     };

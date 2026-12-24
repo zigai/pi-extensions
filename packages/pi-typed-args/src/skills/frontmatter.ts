@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import type { TLocalizedValidationError } from "typebox/error";
 import Schema from "../typebox-schema.ts";
-import { skillArgumentDiagnostic } from "./diagnostics.ts";
+import { createDefinitionDiagnostic } from "../diagnostics.ts";
 import { SkillFrontmatterYamlSchema } from "./schema.ts";
 import type {
     ParseSkillMarkdownResult,
@@ -125,7 +125,7 @@ function frontmatterFieldError(error: TLocalizedValidationError): SkillArgumentD
     const segments = pointerSegments(error.instancePath);
     const field = segments[0];
     if (field === "name" || field === "description" || field === "form_title") {
-        return skillArgumentDiagnostic({
+        return createDefinitionDiagnostic({
             code: `skill.frontmatter.${field}.invalid`,
             message: `frontmatter.${field} must be a string`,
             path: ["frontmatter", field],
@@ -135,21 +135,21 @@ function frontmatterFieldError(error: TLocalizedValidationError): SkillArgumentD
     if (field === "metadata") {
         const metadataField = segments[1];
         if (metadataField === "ghostText") {
-            return skillArgumentDiagnostic({
+            return createDefinitionDiagnostic({
                 code: "skill.frontmatter.metadata.ghostText.invalid",
                 message: "frontmatter.metadata.ghostText must be a string",
                 path: ["frontmatter", "metadata", "ghostText"],
             });
         }
 
-        return skillArgumentDiagnostic({
+        return createDefinitionDiagnostic({
             code: "skill.frontmatter.metadata.invalid",
             message: "frontmatter.metadata must be an object",
             path: ["frontmatter", "metadata"],
         });
     }
 
-    return skillArgumentDiagnostic({
+    return createDefinitionDiagnostic({
         code: "skill.frontmatter.invalid",
         message: "frontmatter must be an object",
         path: ["frontmatter"],
@@ -165,7 +165,7 @@ function parseFrontmatterFields(
         return {
             status: "invalid",
             diagnostics: [
-                skillArgumentDiagnostic({
+                createDefinitionDiagnostic({
                     code: "skill.frontmatter.invalid",
                     message: "frontmatter must be an object",
                     path: ["frontmatter"],
@@ -226,7 +226,7 @@ export function parseSkillMarkdown(content: string): ParseSkillMarkdownResult {
             status: "invalid",
             body,
             diagnostics: [
-                skillArgumentDiagnostic({
+                createDefinitionDiagnostic({
                     code: "skill.frontmatter.yaml.invalid",
                     message: "frontmatter: invalid YAML",
                     path: ["frontmatter"],

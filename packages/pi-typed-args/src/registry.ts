@@ -48,8 +48,8 @@ export class TypedCommandRegistry implements TypedCommandLookup, TypedCommandSub
     readonly #skillDiagnostics = new Map<string, TypedSkillDiagnostics>();
     readonly #listeners = new Set<TypedCommandRegistryListener>();
 
-    register<TDefinitions extends ArgumentDefinitions>(
-        command: RegisteredTypedCommand<TDefinitions>,
+    register<Definitions extends ArgumentDefinitions>(
+        command: RegisteredTypedCommand<Definitions>,
         options: RegisterTypedCommandMetadataOptions = {},
     ): string {
         const invocationName = this.registerWithoutNotification(command, options);
@@ -57,8 +57,8 @@ export class TypedCommandRegistry implements TypedCommandLookup, TypedCommandSub
         return invocationName;
     }
 
-    unregister<TDefinitions extends ArgumentDefinitions>(
-        command: RegisteredTypedCommand<TDefinitions>,
+    unregister<Definitions extends ArgumentDefinitions>(
+        command: RegisteredTypedCommand<Definitions>,
     ): void {
         const record = this.findExisting(command);
         if (record === undefined) {
@@ -129,8 +129,8 @@ export class TypedCommandRegistry implements TypedCommandLookup, TypedCommandSub
         }
     }
 
-    private registerWithoutNotification<TDefinitions extends ArgumentDefinitions>(
-        command: RegisteredTypedCommand<TDefinitions>,
+    private registerWithoutNotification<Definitions extends ArgumentDefinitions>(
+        command: RegisteredTypedCommand<Definitions>,
         options: RegisterTypedCommandMetadataOptions,
     ): string {
         this.removeExisting(command);

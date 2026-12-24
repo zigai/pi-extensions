@@ -5,8 +5,8 @@ export type ScreenRect = {
     readonly height: number;
 };
 
-export type HitRect<TId extends string = string> = ScreenRect & {
-    readonly id: TId;
+export type HitRect<Id extends string = string> = ScreenRect & {
+    readonly id: Id;
 };
 
 export type SgrMousePacket = {
@@ -30,11 +30,11 @@ export function containsPoint(rect: ScreenRect, x: number, y: number): boolean {
     return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
 }
 
-export function hitTest<TId extends string>(
-    zones: readonly HitRect<TId>[],
+export function hitTest<Id extends string>(
+    zones: readonly HitRect<Id>[],
     x: number,
     y: number,
-): HitRect<TId> | undefined {
+): HitRect<Id> | undefined {
     for (const zone of zones) {
         if (containsPoint(zone, x, y)) return zone;
     }

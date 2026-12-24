@@ -1,8 +1,8 @@
 import { lexTypedArgumentString } from "../parser.ts";
 import type { CoreRegisteredTypedCommand } from "../types.ts";
 
-export type TypedCommandRoute<TCommand extends CoreRegisteredTypedCommand> = {
-    readonly root: TCommand;
+export type TypedCommandRoute<Command extends CoreRegisteredTypedCommand> = {
+    readonly root: Command;
     readonly command: CoreRegisteredTypedCommand;
     readonly rawArgs: string;
     readonly subcommand?: string;
@@ -10,10 +10,10 @@ export type TypedCommandRoute<TCommand extends CoreRegisteredTypedCommand> = {
     readonly status: "root" | "subcommand" | "missing" | "unknown";
 };
 
-export function resolveTypedCommandRoute<TCommand extends CoreRegisteredTypedCommand>(
-    command: TCommand,
+export function resolveTypedCommandRoute<Command extends CoreRegisteredTypedCommand>(
+    command: Command,
     rawArgs: string,
-): TypedCommandRoute<TCommand> {
+): TypedCommandRoute<Command> {
     const subcommands = command.subcommands;
     if (subcommands === undefined) {
         return { root: command, command, rawArgs, status: "root" };

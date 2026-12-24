@@ -16,15 +16,15 @@ export type InteractiveListRowSpan = {
     readonly maxWidth?: number;
 };
 
-export type InteractiveListAdapter<TInstance extends object> = {
-    getItemCount(instance: TInstance): number;
-    getSelectedIndex(instance: TInstance): number;
-    setSelectedIndex(instance: TInstance, index: number): void;
-    getVisibleRowSpans(instance: TInstance): readonly InteractiveListRowSpan[];
-    onSelectionChanged?(instance: TInstance): void;
-    onConfirm?(instance: TInstance): void;
-    isActive?(instance: TInstance): boolean;
-    shouldHighlightHover?(instance: TInstance, itemIndex: number): boolean;
+export type InteractiveListAdapter<Instance extends object> = {
+    getItemCount(instance: Instance): number;
+    getSelectedIndex(instance: Instance): number;
+    setSelectedIndex(instance: Instance, index: number): void;
+    getVisibleRowSpans(instance: Instance): readonly InteractiveListRowSpan[];
+    onSelectionChanged?(instance: Instance): void;
+    onConfirm?(instance: Instance): void;
+    isActive?(instance: Instance): boolean;
+    shouldHighlightHover?(instance: Instance, itemIndex: number): boolean;
 };
 
 export type InteractiveListMouseOptions = {
@@ -39,10 +39,10 @@ export type InteractiveListMouseHandle = {
     dispose(): void;
 };
 
-export type PatchableListPrototype<TInstance extends object> = {
-    render: (this: TInstance, width: number) => readonly string[];
-    handleMouse?: (this: TInstance, event: TuiMouseEvent) => TuiMouseEventResult | undefined;
-    handleInput?: (this: TInstance, data: string) => void;
+export type PatchableListPrototype<Instance extends object> = {
+    render: (this: Instance, width: number) => readonly string[];
+    handleMouse?: (this: Instance, event: TuiMouseEvent) => TuiMouseEventResult | undefined;
+    handleInput?: (this: Instance, data: string) => void;
 };
 
 type InstanceMouseState = {
@@ -50,19 +50,19 @@ type InstanceMouseState = {
     pressedItemIndex: number | undefined;
 };
 
-type ListPolicy<TInstance extends object> = {
-    readonly adapter: InteractiveListAdapter<TInstance>;
+type ListPolicy<Instance extends object> = {
+    readonly adapter: InteractiveListAdapter<Instance>;
     readonly options: InteractiveListMouseOptions;
 };
 
-type PatchRecord<TInstance extends object> = {
-    readonly update: (policy: ListPolicy<TInstance>) => void;
+type PatchRecord<Instance extends object> = {
+    readonly update: (policy: ListPolicy<Instance>) => void;
     readonly handle: InteractiveListMouseHandle;
 };
 
 type MethodKey = "render" | "handleMouse";
 
-function isPatchRecord<TInstance extends object>(value: unknown): value is PatchRecord<TInstance> {
+function isPatchRecord<Instance extends object>(value: unknown): value is PatchRecord<Instance> {
     if (typeof value !== "object" || value === null) return false;
 
     return (
@@ -99,8 +99,8 @@ function buildHitZones(spans: readonly InteractiveListRowSpan[], event: TuiMouse
     }));
 }
 
-function restoreMethod<TInstance extends object>(
-    prototype: PatchableListPrototype<TInstance>,
+function restoreMethod<Instance extends object>(
+    prototype: PatchableListPrototype<Instance>,
     key: MethodKey,
     descriptor: PropertyDescriptor | undefined,
     stillInstalled: boolean,
@@ -115,33 +115,33 @@ function restoreMethod<TInstance extends object>(
     Reflect.defineProperty(prototype, key, descriptor);
 }
 
-function hasHandleInput<TInstance extends object>(
-    value: TInstance,
-): value is TInstance & { handleInput(data: string): void } {
+function hasHandleInput<Instance extends object>(
+    value: Instance,
+): value is Instance & { handleInput(data: string): void } {
     return "handleInput" in value && typeof value.handleInput === "function";
 }
 
-export function installInteractiveListMouse<TInstance extends object>(
-    prototype: PatchableListPrototype<TInstance>,
-    adapter: InteractiveListAdapter<TInstance>,
+export function installInteractiveListMouse<Instance extends object>(
+    prototype: PatchableListPrototype<Instance>,
+    adapter: InteractiveListAdapter<Instance>,
     options: InteractiveListMouseOptions,
 ): InteractiveListMouseHandle {
     const existing: unknown = Object.getOwnPropertyDescriptor(prototype, options.patchKey)?.value;
-    if (isPatchRecord<TInstance>(existing)) {
+    if (isPatchRecord<Instance>(existing)) {
         existing.update({ adapter, options });
         return existing.handle;
     }
 
-    let policy: ListPolicy<TInstance> = { adapter, options };
+    let policy: ListPolicy<Instance> = { adapter, options };
     let disposed = false;
-    const states = new WeakMap<TInstance, InstanceMouseState>();
-    const trackedInstances = new Set<WeakRef<TInstance>>();
+    const states = new WeakMap<Instance, InstanceMouseState>();
+    const trackedInstances = new Set<WeakRef<Instance>>();
     const predecessorRender = prototype.render;
     const predecessorHandleMouse = prototype.handleMouse;
     const renderDescriptor = Object.getOwnPropertyDescriptor(prototype, "render");
     const handleMouseDescriptor = Object.getOwnPropertyDescriptor(prototype, "handleMouse");
 
-    const getState = (instance: TInstance): InstanceMouseState => {
+    const getState = (instance: Instance): InstanceMouseState => {
         const known = states.get(instance);
         if (known !== undefined) return known;
 
@@ -159,14 +159,14 @@ export function installInteractiveListMouse<TInstance extends object>(
         return created;
     };
 
-    const isHandling = (instance: TInstance): boolean => {
+    const isHandling = (instance: Instance): boolean => {
         if (disposed) return false;
         if (!policy.options.isEnabled()) return false;
 
         return policy.adapter.isActive?.(instance) !== false;
     };
 
-    const delegate = (instance: TInstance, event: TuiMouseEvent): TuiMouseEventResult | undefined =>
+    const delegate = (instance: Instance, event: TuiMouseEvent): TuiMouseEventResult | undefined =>
         predecessorHandleMouse?.call(instance, event);
 
     const ensureHoverController = (state: InstanceMouseState): HoverController => {
@@ -182,7 +182,7 @@ export function installInteractiveListMouse<TInstance extends object>(
     };
 
     const refreshHoverAfterWheel = (
-        instance: TInstance,
+        instance: Instance,
         state: InstanceMouseState,
         event: TuiMouseEvent,
     ): boolean => {
@@ -197,7 +197,7 @@ export function installInteractiveListMouse<TInstance extends object>(
     };
 
     const handleMove = (
-        instance: TInstance,
+        instance: Instance,
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined => {
         const state = getState(instance);
@@ -216,7 +216,7 @@ export function installInteractiveListMouse<TInstance extends object>(
     };
 
     const handleHoverOnlyEvent = (
-        instance: TInstance,
+        instance: Instance,
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined => {
         const state = getState(instance);
@@ -233,7 +233,7 @@ export function installInteractiveListMouse<TInstance extends object>(
     };
 
     const handleWheel = (
-        instance: TInstance,
+        instance: Instance,
         event: TuiMouseEvent,
         wheelDelta: number,
     ): TuiMouseEventResult => {
@@ -257,7 +257,7 @@ export function installInteractiveListMouse<TInstance extends object>(
     };
 
     const handlePress = (
-        instance: TInstance,
+        instance: Instance,
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined => {
         const state = getState(instance);
@@ -271,12 +271,12 @@ export function installInteractiveListMouse<TInstance extends object>(
         return { handled: true, focus: true, render: false };
     };
 
-    const confirmViaInput = (instance: TInstance): void => {
+    const confirmViaInput = (instance: Instance): void => {
         if (hasHandleInput(instance)) instance.handleInput("\r");
     };
 
     const handleClick = (
-        instance: TInstance,
+        instance: Instance,
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined => {
         const state = getState(instance);
@@ -300,7 +300,7 @@ export function installInteractiveListMouse<TInstance extends object>(
         return { handled: true, render: true };
     };
 
-    const patchedRender = function (this: TInstance, width: number): readonly string[] {
+    const patchedRender = function (this: Instance, width: number): readonly string[] {
         const lines = predecessorRender.call(this, width);
         if (!isHandling(this)) return lines;
 
@@ -337,7 +337,7 @@ export function installInteractiveListMouse<TInstance extends object>(
     };
 
     const patchedHandleMouse = function (
-        this: TInstance,
+        this: Instance,
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined {
         if (!isHandling(this)) return delegate(this, event);
@@ -387,7 +387,7 @@ export function installInteractiveListMouse<TInstance extends object>(
         },
     };
 
-    const record: PatchRecord<TInstance> = {
+    const record: PatchRecord<Instance> = {
         update(nextPolicy): void {
             if (!disposed) policy = nextPolicy;
         },

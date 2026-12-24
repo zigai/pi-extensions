@@ -10,15 +10,15 @@ import type {
     TypedParseResult,
 } from "../types.ts";
 
-export type TypedCommandHandler<TDefinitions extends ArgumentDefinitions> = (
-    args: InferArguments<TDefinitions>,
+export type TypedCommandHandler<Definitions extends ArgumentDefinitions> = (
+    args: InferArguments<Definitions>,
     ctx: ExtensionCommandContext,
 ) => Promise<void> | void;
 
 type MergeArgumentDefinitions<
-    TShared extends ArgumentDefinitions,
-    TLocal extends ArgumentDefinitions,
-> = TShared & TLocal;
+    Shared extends ArgumentDefinitions,
+    Local extends ArgumentDefinitions,
+> = Shared & Local;
 
 export type TypedCommandFormTitle = string | ((ctx: ExtensionContext) => string);
 export type TypedCommandFormPolicy = "manual" | "missing" | "invalid" | "always";
@@ -34,10 +34,10 @@ export type TypedCommandGhostText =
     | string
     | ((context: TypedCommandGhostTextContext) => string | undefined);
 
-export type TypedCommandConfig<TDefinitions extends ArgumentDefinitions> = {
+export type TypedCommandConfig<Definitions extends ArgumentDefinitions> = {
     description: string;
-    args: TDefinitions;
-    refine?: TypedCommandRefinement<TDefinitions>;
+    args: Definitions;
+    refine?: TypedCommandRefinement<Definitions>;
     formTitle?: TypedCommandFormTitle;
     formSymbols?: TypedCommandFormSymbols;
 
@@ -50,106 +50,106 @@ export type TypedCommandConfig<TDefinitions extends ArgumentDefinitions> = {
 };
 
 export type TypedSubcommandDefinition<
-    TShared extends ArgumentDefinitions,
-    TLocal extends ArgumentDefinitions,
+    Shared extends ArgumentDefinitions,
+    Local extends ArgumentDefinitions,
 > = {
     description: string;
     aliases?: readonly string[];
-    args: TLocal;
-    refine?: TypedCommandRefinement<MergeArgumentDefinitions<TShared, TLocal>>;
+    args: Local;
+    refine?: TypedCommandRefinement<MergeArgumentDefinitions<Shared, Local>>;
     formTitle?: TypedCommandFormTitle;
     formSymbols?: TypedCommandFormSymbols;
     formPolicy?: TypedCommandFormPolicy;
     formPresets?: boolean;
     inlineHelp?: TypedCommandInlineHelp;
     ghostText?: TypedCommandGhostText;
-    run: TypedCommandHandler<MergeArgumentDefinitions<TShared, TLocal>>;
+    run: TypedCommandHandler<MergeArgumentDefinitions<Shared, Local>>;
 };
 
 export type TypedSubcommandDefinitions<_TShared extends ArgumentDefinitions = ArgumentDefinitions> =
     Readonly<Record<string, ArgumentDefinitions>>;
 
 type TypedSubcommandsFor<
-    TShared extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TShared>,
+    Shared extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Shared>,
 > = {
-    readonly [TName in keyof TSubcommands]: TypedSubcommandDefinition<TShared, TSubcommands[TName]>;
+    readonly [Name in keyof Subcommands]: TypedSubcommandDefinition<Shared, Subcommands[Name]>;
 };
 
 type SubcommandParseResult<
-    TShared extends ArgumentDefinitions,
-    TName extends PropertyKey,
-    TLocal extends ArgumentDefinitions,
+    Shared extends ArgumentDefinitions,
+    Name extends PropertyKey,
+    Local extends ArgumentDefinitions,
 > =
-    TypedParseResult<MergeArgumentDefinitions<TShared, TLocal>> extends infer TResult
-        ? TResult extends object
-            ? TResult & { readonly subcommand: TName }
+    TypedParseResult<MergeArgumentDefinitions<Shared, Local>> extends infer Result
+        ? Result extends object
+            ? Result & { readonly subcommand: Name }
             : never
         : never;
 
 export type TypedCommandParseResult<
-    TShared extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TShared>,
+    Shared extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Shared>,
 > =
-    | TypedParseResult<TShared>
+    | TypedParseResult<Shared>
     | {
-          [TName in keyof TSubcommands]: SubcommandParseResult<TShared, TName, TSubcommands[TName]>;
-      }[keyof TSubcommands];
+          [Name in keyof Subcommands]: SubcommandParseResult<Shared, Name, Subcommands[Name]>;
+      }[keyof Subcommands];
 
 export type SerializableSubcommandInvocation<
-    TShared extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TShared>,
+    Shared extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Shared>,
 > = {
-    [TName in keyof TSubcommands]: {
-        readonly subcommand: TName;
+    [Name in keyof Subcommands]: {
+        readonly subcommand: Name;
 
         readonly args: SerializableArgumentValues<
-            MergeArgumentDefinitions<TShared, TSubcommands[TName]>
+            MergeArgumentDefinitions<Shared, Subcommands[Name]>
         >;
     };
-}[keyof TSubcommands];
+}[keyof Subcommands];
 
 export type TypedCommandDefinition<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions> =
-        TypedSubcommandDefinitions<TDefinitions>,
-> = TypedCommandConfig<TDefinitions> & {
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions> =
+        TypedSubcommandDefinitions<Definitions>,
+> = TypedCommandConfig<Definitions> & {
     name: string;
 
     /** Root handler used when no subcommand token is present. */
-    run?: TypedCommandHandler<TDefinitions>;
+    run?: TypedCommandHandler<Definitions>;
 
-    subcommands?: TypedSubcommandsFor<TDefinitions, TSubcommands>;
+    subcommands?: TypedSubcommandsFor<Definitions, Subcommands>;
 };
 
 export type DefinedTypedCommand<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions> =
-        TypedSubcommandDefinitions<TDefinitions>,
-> = Readonly<TypedCommandDefinition<TDefinitions, TSubcommands>> & {
-    parse(rawArgs: string): TypedCommandParseResult<TDefinitions, TSubcommands>;
-    serialize(values: SerializableArgumentValues<TDefinitions>): string;
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions> =
+        TypedSubcommandDefinitions<Definitions>,
+> = Readonly<TypedCommandDefinition<Definitions, Subcommands>> & {
+    parse(rawArgs: string): TypedCommandParseResult<Definitions, Subcommands>;
+    serialize(values: SerializableArgumentValues<Definitions>): string;
 
     serializeSubcommand(
-        invocation: SerializableSubcommandInvocation<TDefinitions, TSubcommands>,
+        invocation: SerializableSubcommandInvocation<Definitions, Subcommands>,
     ): string;
 
     formatUsage(): string;
     formatHelp(): string;
 };
 
-export type InvocationTarget<TDefinitions extends ArgumentDefinitions> =
+export type InvocationTarget<Definitions extends ArgumentDefinitions> =
     | {
           kind: "extension";
-          run: TypedCommandHandler<TDefinitions>;
+          run: TypedCommandHandler<Definitions>;
       }
     | {
           kind: "skill";
-          render(args: InferArguments<TDefinitions>, additionalInput?: string): string;
+          render(args: InferArguments<Definitions>, additionalInput?: string): string;
       };
 
-export type RegisteredTypedCommand<TDefinitions extends ArgumentDefinitions = ArgumentDefinitions> =
-    CoreRegisteredTypedCommand<TDefinitions> & {
+export type RegisteredTypedCommand<Definitions extends ArgumentDefinitions = ArgumentDefinitions> =
+    CoreRegisteredTypedCommand<Definitions> & {
         readonly formTitle?: TypedCommandFormTitle;
         readonly target?: InvocationTarget<FlatArgumentDefinitions>;
         readonly registrationId?: symbol;
@@ -170,17 +170,17 @@ export type PiTypedCommandLookup = {
 };
 
 export type TypedCommandHandle<
-    TDefinitions extends ArgumentDefinitions,
-    TSubcommands extends TypedSubcommandDefinitions<TDefinitions> =
-        TypedSubcommandDefinitions<TDefinitions>,
+    Definitions extends ArgumentDefinitions,
+    Subcommands extends TypedSubcommandDefinitions<Definitions> =
+        TypedSubcommandDefinitions<Definitions>,
 > = {
-    readonly definition: DefinedTypedCommand<TDefinitions, TSubcommands>;
+    readonly definition: DefinedTypedCommand<Definitions, Subcommands>;
     readonly invocationName: string;
-    parse(rawArgs: string): TypedCommandParseResult<TDefinitions, TSubcommands>;
-    serialize(values: SerializableArgumentValues<TDefinitions>): string;
+    parse(rawArgs: string): TypedCommandParseResult<Definitions, Subcommands>;
+    serialize(values: SerializableArgumentValues<Definitions>): string;
 
     serializeSubcommand(
-        invocation: SerializableSubcommandInvocation<TDefinitions, TSubcommands>,
+        invocation: SerializableSubcommandInvocation<Definitions, Subcommands>,
     ): string;
 
     formatUsage(): string;

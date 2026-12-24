@@ -83,14 +83,14 @@ type ExternalPiContract =
     | Theme
     | TUI;
 
-function externalPiContract<TContract extends ExternalPiContract, TValue extends object = object>(
-    value: TValue,
-): TContract {
+function externalPiContract<Contract extends ExternalPiContract, Value extends object = object>(
+    value: Value,
+): Contract {
     // SAFETY: Every value crossing this test-only boundary is assembled from the checked adapter
     // option types above, and tests exercise only those installed capabilities. Pi's framework
     // contracts require large runtime-owned objects/classes that cannot be constructed publicly.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    return value as TContract & TValue;
+    return value as Contract & Value;
 }
 
 export function createTestExtensionApi(overrides: TestExtensionApiOverrides = {}): ExtensionAPI {

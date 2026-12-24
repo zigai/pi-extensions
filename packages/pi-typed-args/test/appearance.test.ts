@@ -58,7 +58,7 @@ function resolveAppearance(cwd: string = process.cwd(), projectTrusted = true) {
     return resolvePiTypedCommandsConfigSnapshot({ cwd, projectTrusted }).settings.appearance;
 }
 
-function withAgentDir<T>(agentDir: string, run: () => T): T {
+function withAgentDirSync<T>(agentDir: string, run: () => T): T {
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     try {
@@ -72,7 +72,7 @@ function withAgentDir<T>(agentDir: string, run: () => T): T {
     }
 }
 
-async function withAgentDirAsync<T>(agentDir: string, run: () => Promise<T>): Promise<T> {
+async function withAgentDir<T>(agentDir: string, run: () => Promise<T>): Promise<T> {
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
     try {
@@ -184,7 +184,7 @@ describe("global presentation config", () => {
     it("scaffolds missing global config and schema files", () => {
         const agentDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-agent-"));
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const appearance = resolveAppearance();
             const scaffoldedConfig: unknown = JSON.parse(
                 readFileSync(getPiTypedCommandsGlobalConfigPath(agentDir), "utf8"),
@@ -205,7 +205,7 @@ describe("global presentation config", () => {
         mkdirSync(join(configPath, ".."), { recursive: true });
         writeFileSync(configPath, "{not json");
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const snapshot = resolvePiTypedCommandsConfigSnapshot({
                 cwd: process.cwd(),
                 projectTrusted: true,
@@ -233,7 +233,7 @@ describe("global presentation config", () => {
         const agentDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-agent-"));
         writeGlobalConfig(agentDir, { helperPlacement: "besideEditor" });
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const snapshot = resolvePiTypedCommandsConfigSnapshot({
                 cwd: process.cwd(),
                 projectTrusted: true,
@@ -267,7 +267,7 @@ describe("global presentation config", () => {
             chmodSync(projectConfigPath, 0o000);
 
             try {
-                withAgentDir(agentDir, () => {
+                withAgentDirSync(agentDir, () => {
                     const snapshot = resolvePiTypedCommandsConfigSnapshot({
                         cwd: projectDir,
                         projectTrusted: true,
@@ -301,7 +301,7 @@ describe("global presentation config", () => {
         const blockedAgentDir = join(parent, "not-a-directory");
         writeFileSync(blockedAgentDir, "blocker");
 
-        withAgentDir(blockedAgentDir, () => {
+        withAgentDirSync(blockedAgentDir, () => {
             const snapshot = resolvePiTypedCommandsConfigSnapshot({
                 cwd: process.cwd(),
                 projectTrusted: true,
@@ -333,7 +333,7 @@ describe("global presentation config", () => {
         );
         writeProjectConfig(projectDir, prototypeConfig);
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const snapshot = resolvePiTypedCommandsConfigSnapshot({
                 cwd: projectDir,
                 projectTrusted: true,
@@ -356,7 +356,7 @@ describe("global presentation config", () => {
             appearance: { form: { symbols: { focusedField: "P" } } },
         });
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const snapshot = resolvePiTypedCommandsConfigSnapshot({
                 cwd: projectDir,
                 projectTrusted: false,
@@ -373,7 +373,7 @@ describe("global presentation config", () => {
         const projectDir = mkdtempSync(join(tmpdir(), "pi-typed-appearance-project-"));
         const projectConfigDir = join(projectDir, CONFIG_DIR_NAME, "pi-typed-args");
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const snapshot = resolvePiTypedCommandsConfigSnapshot({
                 cwd: projectDir,
                 projectTrusted: true,
@@ -419,7 +419,7 @@ describe("global presentation config", () => {
         });
 
         try {
-            await withAgentDirAsync(agentDir, async () => {
+            await withAgentDir(agentDir, async () => {
                 installTypedCommandUx(pi);
                 await firstHandler(handlers, "session_start")({}, ctx);
             });
@@ -444,7 +444,7 @@ describe("global presentation config", () => {
         writeFileSync(configPath, "{not json");
         writeFileSync(schemaPath, "{}\n");
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const appearance = resolveAppearance();
             const refreshedSchema: unknown = JSON.parse(readFileSync(schemaPath, "utf8"));
             assert.equal(appearance.inlineHelp.order, "active-required-available");
@@ -463,7 +463,7 @@ describe("global presentation config", () => {
                 },
             });
 
-            withAgentDir(agentDir, () => {
+            withAgentDirSync(agentDir, () => {
                 const snapshot = resolvePiTypedCommandsConfigSnapshot({
                     cwd: process.cwd(),
                     projectTrusted: false,
@@ -486,7 +486,7 @@ describe("global presentation config", () => {
         const agentDir = mkdtempSync(join(tmpdir(), "pi-typed-session-snapshot-agent-"));
         writeGlobalConfig(agentDir, { helperPlacement: "belowEditor" });
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const ctx = createTestExtensionContext({ isProjectTrusted: () => false });
             const first = resolveTypedCommandSessionOptions(ctx);
             writeGlobalConfig(agentDir, { helperPlacement: "aboveEditor" });
@@ -509,7 +509,7 @@ describe("global presentation config", () => {
             appearance: { form: { symbols: { focusedField: "P" } } },
         });
 
-        withAgentDir(agentDir, () => {
+        withAgentDirSync(agentDir, () => {
             const appearance = resolveAppearance(projectDir);
             assert.equal(appearance.form.symbols.focusedField, "P");
             assert.equal(appearance.form.symbols.selectedCheckbox, "X");
@@ -819,7 +819,7 @@ describe("global presentation config", () => {
             },
         });
 
-        await withAgentDirAsync(agentDir, async () =>
+        await withAgentDir(agentDir, async () =>
             openArgumentForm(command, parsed, "all", ctx, {
                 appearance: resolveAppearance(projectDir),
             }),
@@ -907,7 +907,7 @@ describe("global presentation config", () => {
         });
 
         try {
-            await withAgentDirAsync(agentDir, async () => {
+            await withAgentDir(agentDir, async () => {
                 installTypedCommandUx(pi);
                 await firstHandler(handlers, "session_start")({}, ctx);
                 getPiTypedCommandRegistry().register(command);
@@ -981,7 +981,7 @@ describe("global presentation config", () => {
         });
 
         try {
-            await withAgentDirAsync(agentDir, async () => {
+            await withAgentDir(agentDir, async () => {
                 if (registeredHandler === undefined) {
                     assert.fail("expected command handler to be registered");
                 }

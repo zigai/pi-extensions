@@ -207,13 +207,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function serializeJson<const TValue>(value: TValue): string {
+function serializeJson<const Value>(value: Value): string {
     return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function writeJsonFileIfMissing<const TValue>(
+function writeJsonFileIfMissing<const Value>(
     filePath: string,
-    value: TValue,
+    value: Value,
 ): PiTypedCommandsConfigWriteOutcome {
     if (existsSync(filePath)) return { status: "unchanged", fileRole: "global-config" };
 
@@ -238,9 +238,9 @@ function writeJsonFileIfMissing<const TValue>(
     }
 }
 
-function writeJsonFileIfChanged<const TValue>(
+function writeJsonFileIfChanged<const Value>(
     filePath: string,
-    value: TValue,
+    value: Value,
 ): PiTypedCommandsConfigWriteOutcome {
     const nextContent = serializeJson(value);
     const existed = existsSync(filePath);

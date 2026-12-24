@@ -2,8 +2,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ArgumentDefinitions } from "../types.ts";
 import type { RegisteredTypedCommand } from "./command-types.ts";
 
-export function resolveTypedCommandFormTitle<TDefinitions extends ArgumentDefinitions>(
-    command: RegisteredTypedCommand<TDefinitions>,
+export function resolveTypedCommandFormTitle<Definitions extends ArgumentDefinitions>(
+    command: RegisteredTypedCommand<Definitions>,
     ctx: ExtensionContext,
 ): string {
     const title = command.formTitle;

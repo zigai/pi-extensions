@@ -86,11 +86,11 @@ describe("registerEditorBackend", () => {
     test("restores the original after retiring a deep predecessor chain in reverse order", () => {
         const original: EditorFactory<FactoryArgs, Editor> = () => ["original"];
         const ui = new EditorUi(original);
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const predecessors = Array.from({ length: 20_000 }, (_, index) =>
-            registerEditorBackend(ctx, () => [`backend-${index}`]),
+            registerEditorBackend(context, () => [`backend-${index}`]),
         );
-        const top = registerEditorBackend(ctx, () => ["top"]);
+        const top = registerEditorBackend(context, () => ["top"]);
 
         for (const predecessor of predecessors.reverse()) predecessor.dispose();
         expect(renderEditor(ui)).toEqual(["top"]);
@@ -103,13 +103,13 @@ describe("registerEditorBackend", () => {
     test("prunes a retired predecessor from every externally restored successor branch", () => {
         const original: EditorFactory<FactoryArgs, Editor> = () => ["original"];
         const ui = new EditorUi(original);
-        const ctx = { hasUI: true, ui };
-        const first = registerEditorBackend(ctx, () => ["backend-a"]);
+        const context = { hasUI: true, ui };
+        const first = registerEditorBackend(context, () => ["backend-a"]);
         const firstFactory = ui.getEditorComponent();
-        const second = registerEditorBackend(ctx, () => ["backend-b"]);
+        const second = registerEditorBackend(context, () => ["backend-b"]);
         const secondFactory = ui.getEditorComponent();
         ui.setEditorComponent(firstFactory);
-        const third = registerEditorBackend(ctx, () => ["backend-c"]);
+        const third = registerEditorBackend(context, () => ["backend-c"]);
 
         first.dispose();
         expect(renderEditor(ui)).toEqual(["backend-c"]);
@@ -125,9 +125,9 @@ describe("registerEditorBackend", () => {
         const original: EditorFactory<FactoryArgs, Editor> = () => ["original"];
         const shared: EditorFactory<FactoryArgs, Editor> = () => ["shared"];
         const ui = new EditorUi(original);
-        const ctx = { hasUI: true, ui };
-        const first = registerEditorBackend(ctx, shared);
-        const second = registerEditorBackend(ctx, shared);
+        const context = { hasUI: true, ui };
+        const first = registerEditorBackend(context, shared);
+        const second = registerEditorBackend(context, shared);
 
         first.dispose();
         first.dispose();
@@ -145,9 +145,9 @@ describe("registerEditorBackend", () => {
         const original: EditorFactory<FactoryArgs, Editor> = () => ["original"];
         const external: EditorFactory<FactoryArgs, Editor> = () => ["external"];
         const ui = new EditorUi(original);
-        const ctx = { hasUI: true, ui };
-        const first = registerEditorBackend(ctx, () => ["backend-a"]);
-        const second = registerEditorBackend(ctx, () => ["backend-b"]);
+        const context = { hasUI: true, ui };
+        const first = registerEditorBackend(context, () => ["backend-a"]);
+        const second = registerEditorBackend(context, () => ["backend-b"]);
         ui.setEditorComponent(external);
 
         first.update(() => ["updated-a"]);
@@ -172,17 +172,17 @@ describe("registerEditorBackend", () => {
 
         const original: EditorFactory<FactoryArgs, Editor> = () => ["original"];
         const ui = new SynchronousFailingUi(original);
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const enhancer = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("backend-failed-setters"),
             () => ["fallback"],
             (editor) => [...editor, "enhanced"],
         );
-        const backend = registerEditorBackend(ctx, () => ["backend-a"]);
+        const backend = registerEditorBackend(context, () => ["backend-a"]);
         try {
             ui.failNextSet();
-            expect(() => registerEditorBackend(ctx, () => ["failed-registration"])).toThrow(
+            expect(() => registerEditorBackend(context, () => ["failed-registration"])).toThrow(
                 "set editor failed",
             );
 
@@ -219,19 +219,19 @@ describe("registerEditorBackend", () => {
             const backendA: EditorFactory<FactoryArgs, Editor> = () => ["backend-a"];
             const backendB: EditorFactory<FactoryArgs, Editor> = () => ["backend-b"];
             const ui = new EditorUi(original);
-            const ctx = { hasUI: true, ui };
+            const context = { hasUI: true, ui };
             let enhancer: EditorEnhancerHandle<FactoryArgs, Editor> | undefined;
             if (enhanced) {
                 enhancer = registerEditorEnhancer(
-                    ctx,
+                    context,
                     enhancerKey("backend-out-of-order-disposal"),
                     () => ["fallback"],
                     (editor) => [...editor, "enhanced"],
                 );
             }
 
-            const first = registerEditorBackend(ctx, backendA);
-            const second = registerEditorBackend(ctx, backendB);
+            const first = registerEditorBackend(context, backendA);
+            const second = registerEditorBackend(context, backendB);
             try {
                 expect(renderEditor(ui)).toEqual(["backend-b", ...suffix]);
 
@@ -266,16 +266,16 @@ describe("registerEditorEnhancer", () => {
         }
 
         const ui = new SynchronousUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("synchronous-first"),
             () => ["base"],
             (editor) => [...editor, "first"],
         );
         expect(ui.active).toEqual(["base", "first"]);
         const second = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("synchronous-second"),
             () => ["unused"],
             (editor) => [...editor, "second"],
@@ -291,23 +291,25 @@ describe("registerEditorEnhancer", () => {
 
     test("replaces keyed enhancers without reordering and forwards factory arguments", () => {
         const ui = new EditorUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const createDefault: EditorFactory<FactoryArgs, Editor> = (label, count) => [
             `default:${label}:${count}`,
         ];
 
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("replacement-first"),
             createDefault,
             (editor, label, count) => [...editor, `first:${label}:${count}`],
         );
-        registerEditorEnhancer(ctx, enhancerKey("replacement-second"), createDefault, (editor) => [
-            ...editor,
-            "second",
-        ]);
+        registerEditorEnhancer(
+            context,
+            enhancerKey("replacement-second"),
+            createDefault,
+            (editor) => [...editor, "second"],
+        );
         const replacement = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("replacement-first"),
             createDefault,
             (editor) => [...editor, "replacement"],
@@ -323,9 +325,9 @@ describe("registerEditorEnhancer", () => {
         const rebasedFactory: EditorFactory<FactoryArgs, Editor> = () => ["rebased"];
         const createDefault: EditorFactory<FactoryArgs, Editor> = () => ["default"];
         const ui = new EditorUi(originalBase);
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("rebase-first"),
             createDefault,
             (editor) => [...editor, "first"],
@@ -333,7 +335,7 @@ describe("registerEditorEnhancer", () => {
 
         ui.setEditorComponent(rebasedFactory);
         const second = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("rebase-second"),
             createDefault,
             (editor) => [...editor, "second"],
@@ -350,15 +352,15 @@ describe("registerEditorEnhancer", () => {
 
     test("failed live removal preserves enhancer ordering and can be retried", () => {
         const ui = new FailingEditorUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("remove-first"),
             () => ["base"],
             (editor) => [...editor, "first"],
         );
         const second = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("remove-second"),
             () => ["unused"],
             (editor) => [...editor, "second"],
@@ -373,15 +375,15 @@ describe("registerEditorEnhancer", () => {
 
     test("removal does not reclaim an editor installed by another owner", () => {
         const ui = new EditorUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("external-first"),
             () => ["base"],
             (editor) => [...editor, "first"],
         );
         const second = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("external-second"),
             () => ["unused"],
             (editor) => [...editor, "second"],
@@ -410,15 +412,15 @@ describe("registerEditorEnhancer", () => {
 
     test("keeps the first fallback factory when later extensions register", () => {
         const ui = new EditorUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("fallback-first"),
             () => ["first-default"],
             (editor) => [...editor, "first"],
         );
         const second = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("fallback-second"),
             () => ["second-default"],
             (editor) => [...editor, "second"],
@@ -443,9 +445,9 @@ describe("registerEditorEnhancer", () => {
 
     test("adopts a structurally valid legacy registry as protocol v1", () => {
         const ui = new EditorUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("legacy-first"),
             () => ["default"],
             (editor) => [...editor, "first"],
@@ -454,7 +456,7 @@ describe("registerEditorEnhancer", () => {
         Reflect.deleteProperty(registry, EDITOR_ENHANCER_PROTOCOL);
 
         const second = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("legacy-second"),
             () => ["ignored"],
             (editor) => [...editor, "second"],
@@ -484,29 +486,29 @@ describe("registerEditorEnhancer", () => {
 
     test("rejects malformed enhancer entries in a shared registry", () => {
         const ui = new EditorUi();
-        const ctx = { hasUI: true, ui };
+        const context = { hasUI: true, ui };
         const first = registerEditorEnhancer(
-            ctx,
+            context,
             enhancerKey("malformed-first"),
             () => ["default"],
             (editor) => [...editor, "first"],
         );
         const registry = installedRegistry(ui);
-        const enhancerMap = registry.enhancers;
+        const enhancers = registry.enhancers;
         const malformedKey = enhancerKey("malformed-entry");
-        enhancerMap.set(malformedKey, { enhancer: "not callable" });
+        enhancers.set(malformedKey, { enhancer: "not callable" });
 
         try {
             expect(() =>
                 registerEditorEnhancer(
-                    ctx,
+                    context,
                     enhancerKey("malformed-second"),
                     () => ["ignored"],
                     (editor) => editor,
                 ),
             ).toThrow("Incompatible editor enhancer registry");
         } finally {
-            enhancerMap.delete(malformedKey);
+            enhancers.delete(malformedKey);
             first.dispose();
         }
     });

@@ -2,15 +2,6 @@ import { createDefinitionDiagnostic } from "../diagnostics.ts";
 import type { DefinitionDiagnostic } from "../types.ts";
 import type { SkillArgumentDiagnostic, TypedSkillDiagnostics } from "./types.ts";
 
-export function skillArgumentDiagnostic(input: {
-    code: string;
-    message: string;
-    path?: readonly (string | number)[];
-    severity?: DefinitionDiagnostic["severity"];
-}): SkillArgumentDiagnostic {
-    return createDefinitionDiagnostic(input);
-}
-
 export function skillArgumentDiagnostics(
     diagnostics: readonly DefinitionDiagnostic[],
 ): SkillArgumentDiagnostic[] {

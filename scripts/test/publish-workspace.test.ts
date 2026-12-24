@@ -134,7 +134,7 @@ test("recovers a publication race only when the exact version now exists", async
 });
 
 test("waits for a staged prerequisite to become visible before publishing its consumer", async () => {
-    let elapsed = 0;
+    let elapsedMs = 0;
     let staged = false;
     const attempts: string[] = [];
     await publishWorkspace(
@@ -142,7 +142,7 @@ test("waits for a staged prerequisite to become visible before publishing its co
         anything.name,
         {
             isPublished: async (workspace) =>
-                workspace.name === internals.name && staged && elapsed >= 30_000,
+                workspace.name === internals.name && staged && elapsedMs >= 30_000,
             publish: async (workspace) => {
                 attempts.push(workspace.name);
 
@@ -151,11 +151,11 @@ test("waits for a staged prerequisite to become visible before publishing its co
                     throw new Error("Cannot publish over previously staged version");
                 }
 
-                expect(elapsed).toBeGreaterThanOrEqual(30_000);
+                expect(elapsedMs).toBeGreaterThanOrEqual(30_000);
             },
         },
         async (milliseconds) => {
-            elapsed += milliseconds;
+            elapsedMs += milliseconds;
         },
     );
     expect(attempts).toEqual([internals.name, anything.name]);
@@ -163,7 +163,7 @@ test("waits for a staged prerequisite to become visible before publishing its co
 
 test("stops waiting when the exact version never becomes visible", async () => {
     const error = new Error("publish failed");
-    let elapsed = 0;
+    let elapsedMs = 0;
     await expect(
         publishWorkspace(
             [internals],
@@ -175,12 +175,12 @@ test("stops waiting when the exact version never becomes visible", async () => {
                 },
             },
             async (milliseconds) => {
-                elapsed += milliseconds;
+                elapsedMs += milliseconds;
             },
         ),
     ).rejects.toBe(error);
-    expect(elapsed).toBeGreaterThan(0);
-    expect(elapsed).toBeLessThanOrEqual(300_000);
+    expect(elapsedMs).toBeGreaterThan(0);
+    expect(elapsedMs).toBeLessThanOrEqual(300_000);
 });
 
 test("propagates a genuine publish failure without publishing consumers", async () => {

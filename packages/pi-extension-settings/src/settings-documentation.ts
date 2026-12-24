@@ -118,145 +118,6 @@ function schemaTypeTitle(schema: JsonObject): string | undefined {
     return TYPE_NAME_PATTERN.test(title) ? title : undefined;
 }
 
-function schemaType(
-    schema: JsonObject,
-    types: Map<string, JsonObject>,
-    format: "plain" | "linked",
-): string {
-    if (schema.const !== undefined) return literalType(schema.const);
-
-    if (isJsonArray(schema.enum)) {
-        return schema.enum.map(literalType).join(" | ");
-    }
-
-    const alternatives = schema.anyOf ?? schema.oneOf;
-    if (isJsonArray(alternatives)) {
-        const schemas = alternatives.filter(isJsonObject);
-        const primitiveTypes = new Set(
-            schemas
-                .map(directPrimitiveType)
-                .filter((value): value is string => value !== undefined),
-        );
-        const numberSubsumesInteger = primitiveTypes.has("number");
-
-        return schemas
-            .filter((alternative) => {
-                const directType = directPrimitiveType(alternative);
-                if (directType !== undefined) {
-                    return !(directType === "integer" && numberSubsumesInteger);
-                }
-
-                return !schemaCoveredByPrimitiveTypes(alternative, primitiveTypes);
-            })
-            .map((alternative) => schemaType(alternative, types, format))
-            .filter((value, index, values) => values.indexOf(value) === index)
-            .join(" | ");
-    }
-
-    if (schema.type === "array") {
-        if (!isJsonObject(schema.items)) return "array";
-
-        const itemType = schemaType(schema.items, types, format);
-        if (itemType.includes(" | ")) return `(${itemType})[]`;
-        return `${itemType}[]`;
-    }
-
-    if (schema.type === "object") {
-        const title = schemaTypeTitle(schema);
-        if (title !== undefined) {
-            const previous = types.get(title);
-            if (previous !== undefined && JSON.stringify(previous) !== JSON.stringify(schema)) {
-                throw new TypeError(`Conflicting README structures named "${title}".`);
-            }
-
-            types.set(title, schema);
-
-            if (format === "linked") return `[${title}](#settings-type-${title})`;
-            return title;
-        }
-
-        if (isJsonObject(schema.properties)) {
-            const required = new Set(
-                isJsonArray(schema.required) ? schema.required.filter(isJsonString) : [],
-            );
-            const fields = Object.entries(schema.properties).map(([key, value]) => {
-                const optional = required.has(key) ? "" : "?";
-                let type = "JSON value";
-                if (isJsonObject(value)) type = schemaType(value, types, format);
-
-                return `${key}${optional}: ${type}`;
-            });
-
-            return `{ ${fields.join("; ")} }`;
-        }
-
-        if (isJsonObject(schema.patternProperties)) {
-            const valueTypes = Object.values(schema.patternProperties)
-                .map((value) => {
-                    if (isJsonObject(value)) return schemaType(value, types, format);
-                    return "JSON value";
-                })
-                .filter((value, index, values) => values.indexOf(value) === index);
-            if (valueTypes.length > 0) return `Record<string, ${valueTypes.join(" | ")}>`;
-        }
-
-        return "object";
-    }
-
-    if (isJsonArray(schema.type)) {
-        return schema.type
-            .filter(isJsonString)
-            .filter((value, index, values) => values.indexOf(value) === index)
-            .join(" | ");
-    }
-
-    if (isJsonString(schema.type)) return schema.type;
-
-    if (isJsonString(schema.$ref)) {
-        const segments = schema.$ref.split(/[/#]/).filter((segment) => segment !== "");
-        return segments.at(-1) ?? "referenced value";
-    }
-
-    return "JSON value";
-}
-
-function documentedType(schema: JsonObject, types: Map<string, JsonObject>, path: string): string {
-    if (schemaType(schema, types, "plain").length > MAX_INLINE_TYPE_CHARACTERS) {
-        throw new TypeError(
-            `Generated README type for "${path}" is too long; add a concise PascalCase title to the complex item or record-value schema.`,
-        );
-    }
-
-    return schemaType(schema, types, "linked");
-}
-
-function collectRows(
-    properties: JsonObject,
-    defaults: JsonObject,
-    types: Map<string, JsonObject>,
-    prefix: readonly string[] = [],
-): readonly SettingsRow[] {
-    const rows: SettingsRow[] = [];
-    for (const [key, value] of Object.entries(properties)) {
-        if (key === "$schema" || !isJsonObject(value)) continue;
-
-        const path = [...prefix, key];
-        if (value.type === "object" && isJsonObject(value.properties)) {
-            rows.push(...collectRows(value.properties, defaults, types, path));
-            continue;
-        }
-
-        rows.push({
-            path: path.join("."),
-            type: documentedType(value, types, path.join(".")),
-            defaultValue: valueAtPath(defaults, path),
-            description: isJsonString(value.description) ? value.description : "",
-        });
-    }
-
-    return rows;
-}
-
 function markdownCell(value: string): string {
     return value.replaceAll("|", "\\|").replaceAll("\n", " ");
 }
@@ -275,53 +136,191 @@ function markdownTable(header: readonly string[], rows: readonly (readonly strin
     return [line(header), line(widths.map((width) => "-".repeat(width))), ...rows.map(line)];
 }
 
-function renderStructuralTypes(types: Map<string, JsonObject>): string[] {
-    if (types.size === 0) return [];
+class StructuralTypeRegistry {
+    private readonly types = new Map<string, JsonObject>();
 
-    const lines = ["", "### Structural types"];
-    for (const [name, schema] of types) {
-        lines.push("", `<a id="settings-type-${name}"></a>`, "", `#### ${name}`, "");
+    private formatType(schema: JsonObject, format: "plain" | "linked"): string {
+        if (schema.const !== undefined) return literalType(schema.const);
 
-        if (isJsonString(schema.description)) lines.push(schema.description, "");
-        if (schema.additionalProperties === false)
-            lines.push("Additional fields are not allowed.", "");
+        if (isJsonArray(schema.enum)) {
+            return schema.enum.map(literalType).join(" | ");
+        }
 
-        const fieldRows: string[][] = [];
-        const required = new Set<string>();
-        if (isJsonArray(schema.required)) {
-            for (const field of schema.required) {
-                if (isJsonString(field)) required.add(field);
+        const alternatives = schema.anyOf ?? schema.oneOf;
+        if (isJsonArray(alternatives)) {
+            const schemas = alternatives.filter(isJsonObject);
+            const primitiveTypes = new Set(
+                schemas
+                    .map(directPrimitiveType)
+                    .filter((value): value is string => value !== undefined),
+            );
+            const numberSubsumesInteger = primitiveTypes.has("number");
+
+            return schemas
+                .filter((alternative) => {
+                    const directType = directPrimitiveType(alternative);
+                    if (directType !== undefined) {
+                        return !(directType === "integer" && numberSubsumesInteger);
+                    }
+
+                    return !schemaCoveredByPrimitiveTypes(alternative, primitiveTypes);
+                })
+                .map((alternative) => this.formatType(alternative, format))
+                .filter((value, index, values) => values.indexOf(value) === index)
+                .join(" | ");
+        }
+
+        if (schema.type === "array") {
+            if (!isJsonObject(schema.items)) return "array";
+
+            const itemType = this.formatType(schema.items, format);
+            if (itemType.includes(" | ")) return `(${itemType})[]`;
+            return `${itemType}[]`;
+        }
+
+        if (schema.type === "object") {
+            const title = schemaTypeTitle(schema);
+            if (title !== undefined) {
+                const previous = this.types.get(title);
+                if (previous !== undefined && JSON.stringify(previous) !== JSON.stringify(schema)) {
+                    throw new TypeError(`Conflicting README structures named "${title}".`);
+                }
+
+                this.types.set(title, schema);
+
+                if (format === "linked") return `[${title}](#settings-type-${title})`;
+                return title;
             }
+
+            if (isJsonObject(schema.properties)) {
+                const required = new Set(
+                    isJsonArray(schema.required) ? schema.required.filter(isJsonString) : [],
+                );
+                const fields = Object.entries(schema.properties).map(([key, value]) => {
+                    const optional = required.has(key) ? "" : "?";
+                    let type = "JSON value";
+                    if (isJsonObject(value)) type = this.formatType(value, format);
+
+                    return `${key}${optional}: ${type}`;
+                });
+
+                return `{ ${fields.join("; ")} }`;
+            }
+
+            if (isJsonObject(schema.patternProperties)) {
+                const valueTypes = Object.values(schema.patternProperties)
+                    .map((value) => {
+                        if (isJsonObject(value)) return this.formatType(value, format);
+                        return "JSON value";
+                    })
+                    .filter((value, index, values) => values.indexOf(value) === index);
+                if (valueTypes.length > 0) return `Record<string, ${valueTypes.join(" | ")}>`;
+            }
+
+            return "object";
         }
 
-        const header = ["Field", "Type", "Required", "Description"];
-        const properties = schema.properties ?? schema.patternProperties;
-        if (!isJsonObject(properties)) {
-            lines.push(...markdownTable(header, fieldRows));
-            continue;
+        if (isJsonArray(schema.type)) {
+            return schema.type
+                .filter(isJsonString)
+                .filter((value, index, values) => values.indexOf(value) === index)
+                .join(" | ");
         }
 
-        for (const [field, value] of Object.entries(properties)) {
-            if (!isJsonObject(value)) continue;
+        if (isJsonString(schema.type)) return schema.type;
 
-            let requiredLabel = "No";
-            if (required.has(field)) requiredLabel = "Yes";
-
-            let description = "";
-            if (isJsonString(value.description)) description = value.description;
-
-            fieldRows.push([
-                markdownCell(markdownCode(field)),
-                markdownCell(documentedType(value, types, `${name}.${field}`)),
-                requiredLabel,
-                markdownCell(description),
-            ]);
+        if (isJsonString(schema.$ref)) {
+            const segments = schema.$ref.split(/[/#]/).filter((segment) => segment !== "");
+            return segments.at(-1) ?? "referenced value";
         }
 
-        lines.push(...markdownTable(header, fieldRows));
+        return "JSON value";
     }
 
-    return lines;
+    private describeType(schema: JsonObject, path: string): string {
+        if (this.formatType(schema, "plain").length > MAX_INLINE_TYPE_CHARACTERS) {
+            throw new TypeError(
+                `Generated README type for "${path}" is too long; add a concise PascalCase title to the complex item or record-value schema.`,
+            );
+        }
+
+        return this.formatType(schema, "linked");
+    }
+
+    collectRows(
+        properties: JsonObject,
+        defaults: JsonObject,
+        prefix: readonly string[] = [],
+    ): readonly SettingsRow[] {
+        const rows: SettingsRow[] = [];
+        for (const [key, value] of Object.entries(properties)) {
+            if (key === "$schema" || !isJsonObject(value)) continue;
+
+            const path = [...prefix, key];
+            if (value.type === "object" && isJsonObject(value.properties)) {
+                rows.push(...this.collectRows(value.properties, defaults, path));
+                continue;
+            }
+
+            rows.push({
+                path: path.join("."),
+                type: this.describeType(value, path.join(".")),
+                defaultValue: valueAtPath(defaults, path),
+                description: isJsonString(value.description) ? value.description : "",
+            });
+        }
+
+        return rows;
+    }
+
+    render(): string[] {
+        if (this.types.size === 0) return [];
+
+        const lines = ["", "### Structural types"];
+        for (const [name, schema] of this.types) {
+            lines.push("", `<a id="settings-type-${name}"></a>`, "", `#### ${name}`, "");
+
+            if (isJsonString(schema.description)) lines.push(schema.description, "");
+            if (schema.additionalProperties === false)
+                lines.push("Additional fields are not allowed.", "");
+
+            const fieldRows: string[][] = [];
+            const required = new Set<string>();
+            if (isJsonArray(schema.required)) {
+                for (const field of schema.required) {
+                    if (isJsonString(field)) required.add(field);
+                }
+            }
+
+            const header = ["Field", "Type", "Required", "Description"];
+            const properties = schema.properties ?? schema.patternProperties;
+            if (!isJsonObject(properties)) {
+                lines.push(...markdownTable(header, fieldRows));
+                continue;
+            }
+
+            for (const [field, value] of Object.entries(properties)) {
+                if (!isJsonObject(value)) continue;
+
+                let requiredLabel = "No";
+                if (required.has(field)) requiredLabel = "Yes";
+
+                let description = "";
+                if (isJsonString(value.description)) description = value.description;
+
+                fieldRows.push([
+                    markdownCell(markdownCode(field)),
+                    markdownCell(this.describeType(value, `${name}.${field}`)),
+                    requiredLabel,
+                    markdownCell(description),
+                ]);
+            }
+
+            lines.push(...markdownTable(header, fieldRows));
+        }
+
+        return lines;
+    }
 }
 
 function canRenderDefaultInline(value: JsonValue): boolean {
@@ -356,8 +355,8 @@ export function renderReadmeSettingsSection(
         throw new TypeError("Generated settings schema does not contain properties.");
     }
 
-    const types = new Map<string, JsonObject>();
-    const rows = collectRows(schema.properties, definition.defaultSettings, types);
+    const registry = new StructuralTypeRegistry();
+    const rows = registry.collectRows(schema.properties, definition.defaultSettings);
     const tableRows = rows.map((row) => [
         markdownCell(markdownCode(row.path)),
         markdownCell(row.type),
@@ -394,7 +393,7 @@ export function renderReadmeSettingsSection(
         );
     }
 
-    documentation.push(...renderStructuralTypes(types));
+    documentation.push(...registry.render());
 
     return documentation.join("\n");
 }

@@ -22,7 +22,7 @@ function errorCode(cause: Error): string | undefined {
     return undefined;
 }
 
-export function readTextIfPresent(path: string): string | undefined {
+export function readTextIfPresentSync(path: string): string | undefined {
     try {
         return readFileSync(path, "utf8");
     } catch (cause: unknown) {
@@ -31,7 +31,7 @@ export function readTextIfPresent(path: string): string | undefined {
     }
 }
 
-export async function readTextIfPresentAsync(path: string): Promise<string | undefined> {
+export async function readTextIfPresent(path: string): Promise<string | undefined> {
     try {
         return await readFile(path, "utf8");
     } catch (cause: unknown) {
@@ -73,8 +73,8 @@ export function writeTextIfMissing(
     }
 }
 
-export function writeTextAtomically(path: string, content: string, mode = 0o644): WriteStatus {
-    const current = readTextIfPresent(path);
+export function writeTextAtomicallySync(path: string, content: string, mode = 0o644): WriteStatus {
+    const current = readTextIfPresentSync(path);
     if (current === content) return "unchanged";
 
     const directory = dirname(path);
@@ -96,7 +96,7 @@ export function writeTextAtomically(path: string, content: string, mode = 0o644)
 }
 
 /** Atomically replace complete content while preserving an existing file's permission mode. */
-export async function writeTextAtomicallyAsync(
+export async function writeTextAtomically(
     path: string,
     content: string,
     defaultMode = 0o600,

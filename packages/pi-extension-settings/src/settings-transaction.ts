@@ -5,7 +5,7 @@ import type { TObject, TSchema } from "typebox";
 
 import type { ExtensionSettingsDefinition, ExtensionSettingsLayer } from "./definition.ts";
 import { decodeSettings, definitionSchemas } from "./definition-schemas.ts";
-import { readTextIfPresentAsync, writeTextAtomicallyAsync } from "./file-system.ts";
+import { readTextIfPresent, writeTextAtomically } from "./file-system.ts";
 import {
     cloneJson,
     formatJson,
@@ -243,7 +243,7 @@ async function runSettingsTransaction<Schema extends TObject>(
 ): Promise<UpdatePiExtensionSettingsResult> {
     const { layerSchema, layerSchemaText } = definitionSchemas(definition);
     const installedSchema = await persistently(async () =>
-        readTextIfPresentAsync(options.paths.global.schemaPath),
+        readTextIfPresent(options.paths.global.schemaPath),
     );
     if (installedSchema !== layerSchemaText) {
         return {
@@ -254,13 +254,11 @@ async function runSettingsTransaction<Schema extends TObject>(
     }
 
     const globalText = await persistently(async () =>
-        readTextIfPresentAsync(options.paths.global.configPath),
+        readTextIfPresent(options.paths.global.configPath),
     );
     const projectText =
         options.scope === "project"
-            ? await persistently(async () =>
-                  readTextIfPresentAsync(options.paths.project.configPath),
-              )
+            ? await persistently(async () => readTextIfPresent(options.paths.project.configPath))
             : undefined;
     const revision =
         options.scope === "global"
@@ -422,7 +420,7 @@ async function runSettingsTransaction<Schema extends TObject>(
         };
     }
 
-    await persistently(async () => writeTextAtomicallyAsync(targetPaths.configPath, content));
+    await persistently(async () => writeTextAtomically(targetPaths.configPath, content));
 
     const nextRevision =
         options.scope === "global"

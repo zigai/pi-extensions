@@ -44,12 +44,6 @@ export type HelperRenderState = {
     submittedInvalidEditorText?: string | undefined;
 };
 
-export function commandArgumentEntries(
-    command: RegisteredTypedCommand,
-): Array<[string, ArgumentDefinition]> {
-    return orderedCommandArgumentEntries(command);
-}
-
 export type ChoiceArgumentDefinition = EnumArgumentDefinition | MultiEnumArgumentDefinition;
 
 export type ActiveChoiceContext = {
@@ -64,44 +58,6 @@ function isChoiceArgumentDefinition(
     definition: ArgumentDefinition,
 ): definition is ChoiceArgumentDefinition {
     return definition.type === "enum" || definition.type === "multi-enum";
-}
-
-function helperValueHint(
-    name: string,
-    definition: ArgumentDefinition,
-    appearance: ResolvedInlineHelpAppearance,
-): string {
-    if (isChoiceArgumentDefinition(definition) && definition.placeholder === undefined) {
-        if (!appearance.metadata.enumValues) {
-            return argumentTypeHint(definition);
-        }
-
-        if (appearance.choiceDisplay === "contextual") {
-            return "value";
-        }
-    }
-
-    return argumentValueHint(definition, name);
-}
-
-function helperAvailableToken(
-    name: string,
-    definition: ArgumentDefinition,
-    appearance: ResolvedInlineHelpAppearance,
-): string {
-    if (isPositionalArgument(definition)) {
-        return name;
-    }
-
-    if (definition.type === "boolean") {
-        return formatArgumentFlagName(name, definition);
-    }
-
-    return `${formatArgumentFlagName(name, definition)} <${helperValueHint(
-        name,
-        definition,
-        appearance,
-    )}>`;
 }
 
 function helperHasNamedFlag(rawArgs: string): boolean {
@@ -328,14 +284,22 @@ function positionalChoiceContext(
     return choiceContextForName(command, entry[0], query, replacementStart, replacementEnd);
 }
 
+function resolveActiveChoiceContext(
+    command: RegisteredTypedCommand,
+    rawArgs: string,
+    tokens: readonly Token[],
+): ActiveChoiceContext | undefined {
+    return (
+        namedChoiceContext(command, rawArgs, tokens) ??
+        positionalChoiceContext(command, rawArgs, tokens)
+    );
+}
+
 export function activeChoiceContext(
     invocation: EditorTypedCommandInvocation,
 ): ActiveChoiceContext | undefined {
     const tokens = lexTypedArgumentString(invocation.rawArgs).tokens;
-    return (
-        namedChoiceContext(invocation.command, invocation.rawArgs, tokens) ??
-        positionalChoiceContext(invocation.command, invocation.rawArgs, tokens)
-    );
+    return resolveActiveChoiceContext(invocation.command, invocation.rawArgs, tokens);
 }
 
 function isHelperMultiValue(value: ArgumentValue): value is readonly string[] {
@@ -461,58 +425,42 @@ function defaultHelperToken(
     return `${flag}${valueSeparator}${formatHelperValue(value)}`;
 }
 
-function collectInlineHelperItems(
-    invocation: EditorTypedCommandInvocation,
+function helperValueHint(
+    name: string,
+    definition: ArgumentDefinition,
     appearance: ResolvedInlineHelpAppearance,
-): InlineHelpItem[] {
-    const parsed = parseTypedCommandArgs(invocation.command, invocation.rawArgs);
-    const hasNamedFlag = helperHasNamedFlag(invocation.rawArgs);
-    const items: InlineHelpItem[] = [];
-    const entries = commandArgumentEntries(invocation.command);
-
-    for (let index = 0; index < entries.length; index += 1) {
-        const entry = entries[index];
-        if (entry === undefined) {
-            continue;
+): string {
+    if (isChoiceArgumentDefinition(definition) && definition.placeholder === undefined) {
+        if (!appearance.metadata.enumValues) {
+            return argumentTypeHint(definition);
         }
 
-        const [name, definition] = entry;
-        const value = parsed.values[name];
-        const source = parsed.sources?.get(name);
-
-        if (parsed.provided.has(name)) {
-            items.push({
-                name,
-                definition,
-                state: "active",
-                value,
-                valueSource: "provided",
-                index,
-            });
-            continue;
-        }
-
-        if (
-            source === "default" &&
-            appearance.metadata.defaults &&
-            shouldDisplayDefaultToken(definition, value)
-        ) {
-            items.push({ name, definition, state: "active", value, valueSource: "default", index });
-            continue;
-        }
-
-        if (hasNamedFlag && isPositionalArgument(definition)) {
-            continue;
-        }
-
-        if (definition.required === true) {
-            items.push({ name, definition, state: "required", index });
-        } else {
-            items.push({ name, definition, state: "available", index });
+        if (appearance.choiceDisplay === "contextual") {
+            return "value";
         }
     }
 
-    return items;
+    return argumentValueHint(definition, name);
+}
+
+function helperAvailableToken(
+    name: string,
+    definition: ArgumentDefinition,
+    appearance: ResolvedInlineHelpAppearance,
+): string {
+    if (isPositionalArgument(definition)) {
+        return name;
+    }
+
+    if (definition.type === "boolean") {
+        return formatArgumentFlagName(name, definition);
+    }
+
+    return `${formatArgumentFlagName(name, definition)} <${helperValueHint(
+        name,
+        definition,
+        appearance,
+    )}>`;
 }
 
 function inlineHelpLabel(name: string, definition: ArgumentDefinition): string {
@@ -584,159 +532,12 @@ function inlineTokenSegments(
     return { beforeType, typeSuffix, afterType };
 }
 
-function inlineTokenCoreSegments(
-    item: InlineHelpItem,
-    appearance: ResolvedInlineHelpAppearance,
-    choiceContext?: ActiveChoiceContext,
-): InlineTokenCoreSegments {
-    if (choiceContext?.name === item.name && item.value === undefined) {
-        const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
-            item.definition,
-            appearance,
-        )}`;
-        return inlineTokenSegments(
-            label,
-            helperTypeSuffix(item.definition, appearance),
-            `${appearance.format.valueSeparator}<${helperValueHint(
-                item.name,
-                item.definition,
-                appearance,
-            )}>`,
-        );
-    }
-
-    if (item.valueSource === "provided") {
-        if (!appearance.metadata.types && !appearance.metadata.required) {
-            return inlineTokenSegments(
-                providedHelperToken(
-                    item.name,
-                    item.definition,
-                    item.value,
-                    appearance.format.valueSeparator,
-                ),
-            );
-        }
-
-        const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
-            item.definition,
-            appearance,
-        )}`;
-        const typeSuffix = helperTypeSuffix(item.definition, appearance);
-        if (item.definition.type === "boolean") {
-            if (item.value === true && !appearance.metadata.types) {
-                return inlineTokenSegments(label, typeSuffix);
-            }
-
-            return inlineTokenSegments(
-                label,
-                typeSuffix,
-                `${appearance.format.valueSeparator}${formatArgumentHelperValue(item.definition, item.value)}`,
-            );
-        }
-
-        return inlineTokenSegments(
-            label,
-            typeSuffix,
-            `${appearance.format.valueSeparator}${formatArgumentHelperValue(item.definition, item.value)}`,
-        );
-    }
-
-    if (item.valueSource === "default") {
-        if (!appearance.metadata.types && !appearance.metadata.required) {
-            return inlineTokenSegments(
-                defaultHelperToken(
-                    item.name,
-                    item.definition,
-                    item.value,
-                    appearance.format.valueSeparator,
-                ),
-            );
-        }
-
-        const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
-            item.definition,
-            appearance,
-        )}`;
-        return inlineTokenSegments(
-            label,
-            helperTypeSuffix(item.definition, appearance),
-            `${appearance.format.valueSeparator}${formatArgumentHelperValue(item.definition, item.value)}`,
-        );
-    }
-
-    if (!appearance.metadata.types && !appearance.metadata.required) {
-        return inlineTokenSegments(helperAvailableToken(item.name, item.definition, appearance));
-    }
-
-    const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
-        item.definition,
-        appearance,
-    )}`;
-    const typeSuffix = helperTypeSuffix(item.definition, appearance);
-    if (isPositionalArgument(item.definition) || item.definition.type === "boolean") {
-        return inlineTokenSegments(label, typeSuffix);
-    }
-
-    return inlineTokenSegments(
-        label,
-        typeSuffix,
-        ` <${helperValueHint(item.name, item.definition, appearance)}>`,
-    );
-}
-
 function renderColoredPart(theme: HelperTheme, color: string, text: string): string {
     if (text.length === 0) {
         return "";
     }
 
     return theme.fg(color, text);
-}
-
-function renderInlineHelpToken(
-    item: InlineHelpItem,
-    theme: HelperTheme,
-    appearance: ResolvedInlineHelpAppearance,
-    choiceContext?: ActiveChoiceContext,
-): string {
-    const metadataParts: string[] = [];
-    if (
-        appearance.metadata.defaults &&
-        appearance.metadata.types &&
-        item.valueSource !== "default"
-    ) {
-        const defaultMetadata = helperDefaultMetadata(item.definition);
-        if (defaultMetadata !== undefined) {
-            metadataParts.push(defaultMetadata);
-        }
-    }
-
-    if (appearance.metadata.aliases) {
-        const aliases = helperAliasesMetadata(item.name, item.definition);
-        if (aliases !== undefined) {
-            metadataParts.push(aliases);
-        }
-    }
-
-    if (appearance.metadata.descriptions && item.definition.description !== undefined) {
-        metadataParts.push(item.definition.description);
-    }
-
-    const metadata = renderInlineMetadata(metadataParts);
-    let renderedMetadata = "";
-    if (metadata.length > 0) {
-        renderedMetadata = theme.fg(appearance.colors.metadata, metadata);
-    }
-
-    const segments = inlineTokenCoreSegments(item, appearance, choiceContext);
-    const stateColor = appearance.colors[item.state];
-
-    return (
-        renderColoredPart(theme, stateColor, appearance.format.tokenPrefix + segments.beforeType) +
-        renderColoredPart(theme, appearance.colors.type, segments.typeSuffix ?? "") +
-        renderColoredPart(theme, stateColor, segments.afterType) +
-        renderedMetadata +
-        renderColoredPart(theme, stateColor, appearance.format.tokenSuffix)
-    );
 }
 
 function orderGroups(order: InlineHelpOrder): InlineHelpDisplayState[] {
@@ -780,48 +581,8 @@ function orderedInlineHelpItems(
 
 type ArgumentToken = { raw: string; value: string };
 
-function lastArgumentToken(rawArgs: string): ArgumentToken | undefined {
-    const tokens = lexTypedArgumentString(rawArgs).tokens;
-    const token = tokens[tokens.length - 1];
-    if (token === undefined) {
-        return undefined;
-    }
-
-    return { raw: token.raw, value: token.value };
-}
-
 function issueMatchesArgumentToken(issue: ParseIssue, token: ArgumentToken): boolean {
     return issue.token === token.raw || issue.token === token.value;
-}
-
-function shouldShowInlineIssue(
-    invocation: EditorTypedCommandInvocation,
-    issue: ParseIssue,
-    state: HelperRenderState,
-): boolean {
-    if (editorTextForInvocation(invocation) === state.submittedInvalidEditorText) {
-        return true;
-    }
-
-    const lastToken = lastArgumentToken(invocation.rawArgs);
-    if (lastToken === undefined) {
-        return false;
-    }
-
-    const issueIsForLastToken = issueMatchesArgumentToken(issue, lastToken);
-    if (issue.kind === "missing-value") {
-        return !issueIsForLastToken;
-    }
-
-    if (issue.kind === "unterminated-quote") {
-        return false;
-    }
-
-    if (issueIsForLastToken) {
-        return /\s$/.test(invocation.rawArgs);
-    }
-
-    return true;
 }
 
 function quoteInlineArgumentLabel(label: string): string {
@@ -851,212 +612,530 @@ function uniqueStrings(values: string[]): string[] {
     return result;
 }
 
-function formatInlineIssueMessage(
-    invocation: EditorTypedCommandInvocation,
-    issue: ParseIssue,
-): string {
-    if (issue.name !== undefined) {
-        const definition = invocation.command.args[issue.name];
-        const label = bareInlineArgumentLabel(issue.name, definition);
-        const quoted = quoteInlineArgumentLabel(label);
-        const candidates = [issue.token ?? ""];
-        if (definition !== undefined) {
-            candidates.push(formatArgumentFlagName(issue.name, definition));
-        }
-
-        candidates.push(`--${label}`, label);
-
-        const sortedCandidates = uniqueStrings(candidates).sort(
-            (left, right) => right.length - left.length,
-        );
-        for (const candidate of sortedCandidates) {
-            if (issue.message.startsWith(candidate)) {
-                return `${quoted}${issue.message.slice(candidate.length)}`;
-            }
-        }
-    }
-
-    if (issue.kind === "unknown-argument" && issue.token !== undefined) {
-        const label = quoteInlineArgumentLabel(issue.token.replace(/^-+/, ""));
-        return issue.message.replace(issue.token, label);
-    }
-
-    return issue.message;
-}
-
-function inlineIssueLine(
-    invocation: EditorTypedCommandInvocation,
-    state: HelperRenderState,
-    choiceContext?: ActiveChoiceContext,
-): string | undefined {
-    const parsed = parseTypedCommandArgs(invocation.command, invocation.rawArgs);
-    const submitted = editorTextForInvocation(invocation) === state.submittedInvalidEditorText;
-    const issue = parsed.issues.find((item) => {
-        if (item.kind === "missing-required") {
-            return false;
-        }
-
-        if (!submitted && choiceContext?.name === item.name) {
-            return false;
-        }
-
-        return shouldShowInlineIssue(invocation, item, state);
-    });
-    if (issue === undefined) {
-        return undefined;
-    }
-
-    return `✕ ${formatInlineIssueMessage(invocation, issue)}`;
-}
-
 type HelperTheme = {
     fg(color: string, text: string): string;
 };
 
-function renderContextualChoiceLines(
-    context: ActiveChoiceContext,
-    helperIndent: string,
-    width: number,
-    theme: HelperTheme,
-    appearance: ResolvedInlineHelpAppearance,
-): string[] {
-    const label = bareInlineArgumentLabel(context.name, context.definition);
-    const firstPrefix = `${helperIndent}${label}: `;
-    const continuationPrefix = " ".repeat(firstPrefix.length);
-    const separator = appearance.format.groupSeparator;
-    const rows: Array<{ prefix: string; values: string[] }> = [];
-    let prefix = firstPrefix;
-    let values: string[] = [];
-    let rowWidth = prefix.length;
+class InlineHelperRenderer {
+    private readonly invocation: EditorTypedCommandInvocation;
+    private readonly theme: HelperTheme;
+    private readonly state: HelperRenderState;
+    private readonly appearance: ResolvedInlineHelpAppearance;
+    private readonly helperIndent: string;
+    private cachedTokens: readonly Token[] | undefined;
+    private cachedParsed: ReturnType<typeof parseTypedCommandArgs> | undefined;
+    private cachedChoiceContext: ActiveChoiceContext | undefined;
+    private choiceContextComputed = false;
 
-    for (const value of context.definition.values) {
-        let separatorWidth = 0;
-        if (values.length > 0) {
-            separatorWidth = separator.length;
+    constructor(
+        invocation: EditorTypedCommandInvocation,
+        theme: HelperTheme,
+        state: HelperRenderState,
+        appearance: ResolvedInlineHelpAppearance,
+    ) {
+        this.invocation = invocation;
+        this.theme = theme;
+        this.state = state;
+        this.appearance = appearance;
+
+        const commandPrefix = `/${commandDisplayName(invocation.command)}`;
+
+        if (appearance.style === "contextual") {
+            this.helperIndent = "  ";
+        } else {
+            this.helperIndent = " ".repeat(commandPrefix.length + 2);
         }
-
-        if (values.length > 0 && rowWidth + separatorWidth + value.length > width) {
-            rows.push({ prefix, values });
-            prefix = continuationPrefix;
-            values = [];
-            rowWidth = prefix.length;
-        }
-
-        if (values.length > 0) {
-            rowWidth += separator.length;
-        }
-
-        values.push(value);
-        rowWidth += value.length;
     }
 
-    if (values.length > 0) {
-        rows.push({ prefix, values });
+    private tokens(): readonly Token[] {
+        this.cachedTokens ??= lexTypedArgumentString(this.invocation.rawArgs).tokens;
+        return this.cachedTokens;
     }
 
-    return rows.map((row) => {
-        const renderedValues = row.values
-            .map((value) => {
-                let color = appearance.colors.type;
-                if (context.query.length > 0 && value.startsWith(context.query)) {
-                    color = appearance.colors.active;
+    private parsed(): ReturnType<typeof parseTypedCommandArgs> {
+        this.cachedParsed ??= parseTypedCommandArgs(
+            this.invocation.command,
+            this.invocation.rawArgs,
+        );
+        return this.cachedParsed;
+    }
+
+    private choiceContext(): ActiveChoiceContext | undefined {
+        if (!this.choiceContextComputed) {
+            this.cachedChoiceContext = resolveActiveChoiceContext(
+                this.invocation.command,
+                this.invocation.rawArgs,
+                this.tokens(),
+            );
+            this.choiceContextComputed = true;
+        }
+
+        return this.cachedChoiceContext;
+    }
+
+    private collectItems(): InlineHelpItem[] {
+        const parsed = this.parsed();
+        const hasNamedFlag = helperHasNamedFlag(this.invocation.rawArgs);
+        const items: InlineHelpItem[] = [];
+        const entries = orderedCommandArgumentEntries(this.invocation.command);
+
+        for (let index = 0; index < entries.length; index += 1) {
+            const entry = entries[index];
+            if (entry === undefined) {
+                continue;
+            }
+
+            const [name, definition] = entry;
+            const value = parsed.values[name];
+            const source = parsed.sources?.get(name);
+
+            if (parsed.provided.has(name)) {
+                items.push({
+                    name,
+                    definition,
+                    state: "active",
+                    value,
+                    valueSource: "provided",
+                    index,
+                });
+                continue;
+            }
+
+            if (
+                source === "default" &&
+                this.appearance.metadata.defaults &&
+                shouldDisplayDefaultToken(definition, value)
+            ) {
+                items.push({
+                    name,
+                    definition,
+                    state: "active",
+                    value,
+                    valueSource: "default",
+                    index,
+                });
+                continue;
+            }
+
+            if (hasNamedFlag && isPositionalArgument(definition)) {
+                continue;
+            }
+
+            if (definition.required === true) {
+                items.push({ name, definition, state: "required", index });
+            } else {
+                items.push({ name, definition, state: "available", index });
+            }
+        }
+
+        return items;
+    }
+
+    private tokenCoreSegments(item: InlineHelpItem): InlineTokenCoreSegments {
+        const appearance = this.appearance;
+        const choiceContext = this.choiceContext();
+        if (choiceContext?.name === item.name && item.value === undefined) {
+            const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
+                item.definition,
+                appearance,
+            )}`;
+            return inlineTokenSegments(
+                label,
+                helperTypeSuffix(item.definition, appearance),
+                `${appearance.format.valueSeparator}<${helperValueHint(
+                    item.name,
+                    item.definition,
+                    appearance,
+                )}>`,
+            );
+        }
+
+        if (item.valueSource === "provided") {
+            if (!appearance.metadata.types && !appearance.metadata.required) {
+                return inlineTokenSegments(
+                    providedHelperToken(
+                        item.name,
+                        item.definition,
+                        item.value,
+                        appearance.format.valueSeparator,
+                    ),
+                );
+            }
+
+            const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
+                item.definition,
+                appearance,
+            )}`;
+            const typeSuffix = helperTypeSuffix(item.definition, appearance);
+            if (item.definition.type === "boolean") {
+                if (item.value === true && !appearance.metadata.types) {
+                    return inlineTokenSegments(label, typeSuffix);
                 }
 
-                return theme.fg(color, value);
-            })
-            .join(separator);
+                return inlineTokenSegments(
+                    label,
+                    typeSuffix,
+                    `${appearance.format.valueSeparator}${formatArgumentHelperValue(item.definition, item.value)}`,
+                );
+            }
 
-        return truncateToWidth(
-            `${theme.fg(appearance.colors.active, row.prefix)}${renderedValues}`,
-            width,
-            "",
-        );
-    });
-}
-
-function renderInvocationHeading(
-    invocation: EditorTypedCommandInvocation,
-    width: number,
-    theme: HelperTheme,
-    appearance: ResolvedInlineHelpAppearance,
-): string[] {
-    if (appearance.style !== "contextual") return [];
-
-    const heading = theme.fg(
-        appearance.colors.active,
-        `Arguments  /${commandDisplayName(invocation.command)}`,
-    );
-    const description = theme.fg(appearance.colors.metadata, invocation.command.description);
-    return [...wrapTextWithAnsi(heading, width), ...wrapTextWithAnsi(description, width)];
-}
-
-function renderCompactInlineHelper(
-    invocation: EditorTypedCommandInvocation,
-    width: number,
-    theme: HelperTheme,
-    state: HelperRenderState,
-    appearance: ResolvedInlineHelpAppearance,
-): string[] {
-    const commandPrefix = `/${commandDisplayName(invocation.command)}`;
-    let helperIndent = " ".repeat(commandPrefix.length + 2);
-    if (appearance.style === "contextual") helperIndent = "  ";
-
-    const choiceContext = activeChoiceContext(invocation);
-    const items = collectInlineHelperItems(invocation, appearance);
-    const tokenGroups = orderedInlineHelpItems(items, appearance).map((group) =>
-        group
-            .map((item) => renderInlineHelpToken(item, theme, appearance, choiceContext))
-            .join(appearance.format.itemSeparator),
-    );
-    const commandLine = `${helperIndent}${tokenGroups.join(appearance.format.groupSeparator)}`;
-    const rendered = renderInvocationHeading(invocation, width, theme, appearance);
-    if (commandLine.trim().length > 0) {
-        rendered.push(...wrapTextWithAnsi(commandLine, width));
-    }
-
-    const formOnlyCount = Object.values(invocation.command.args).filter(
-        (definition) => definition.formOnly === true,
-    ).length;
-    if (formOnlyCount > 0) {
-        let fieldSuffix = "s";
-        if (formOnlyCount === 1) {
-            fieldSuffix = "";
+            return inlineTokenSegments(
+                label,
+                typeSuffix,
+                `${appearance.format.valueSeparator}${formatArgumentHelperValue(item.definition, item.value)}`,
+            );
         }
 
-        rendered.push(
+        if (item.valueSource === "default") {
+            if (!appearance.metadata.types && !appearance.metadata.required) {
+                return inlineTokenSegments(
+                    defaultHelperToken(
+                        item.name,
+                        item.definition,
+                        item.value,
+                        appearance.format.valueSeparator,
+                    ),
+                );
+            }
+
+            const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
+                item.definition,
+                appearance,
+            )}`;
+            return inlineTokenSegments(
+                label,
+                helperTypeSuffix(item.definition, appearance),
+                `${appearance.format.valueSeparator}${formatArgumentHelperValue(item.definition, item.value)}`,
+            );
+        }
+
+        if (!appearance.metadata.types && !appearance.metadata.required) {
+            return inlineTokenSegments(
+                helperAvailableToken(item.name, item.definition, appearance),
+            );
+        }
+
+        const label = `${inlineHelpLabel(item.name, item.definition)}${helperRequiredMarker(
+            item.definition,
+            appearance,
+        )}`;
+        const typeSuffix = helperTypeSuffix(item.definition, appearance);
+        if (isPositionalArgument(item.definition) || item.definition.type === "boolean") {
+            return inlineTokenSegments(label, typeSuffix);
+        }
+
+        return inlineTokenSegments(
+            label,
+            typeSuffix,
+            ` <${helperValueHint(item.name, item.definition, appearance)}>`,
+        );
+    }
+
+    private renderToken(item: InlineHelpItem): string {
+        const appearance = this.appearance;
+        const metadataParts: string[] = [];
+        if (
+            appearance.metadata.defaults &&
+            appearance.metadata.types &&
+            item.valueSource !== "default"
+        ) {
+            const defaultMetadata = helperDefaultMetadata(item.definition);
+            if (defaultMetadata !== undefined) {
+                metadataParts.push(defaultMetadata);
+            }
+        }
+
+        if (appearance.metadata.aliases) {
+            const aliases = helperAliasesMetadata(item.name, item.definition);
+            if (aliases !== undefined) {
+                metadataParts.push(aliases);
+            }
+        }
+
+        if (appearance.metadata.descriptions && item.definition.description !== undefined) {
+            metadataParts.push(item.definition.description);
+        }
+
+        const metadata = renderInlineMetadata(metadataParts);
+        let renderedMetadata = "";
+        if (metadata.length > 0) {
+            renderedMetadata = this.theme.fg(appearance.colors.metadata, metadata);
+        }
+
+        const segments = this.tokenCoreSegments(item);
+        const stateColor = appearance.colors[item.state];
+
+        return (
+            renderColoredPart(
+                this.theme,
+                stateColor,
+                appearance.format.tokenPrefix + segments.beforeType,
+            ) +
+            renderColoredPart(this.theme, appearance.colors.type, segments.typeSuffix ?? "") +
+            renderColoredPart(this.theme, stateColor, segments.afterType) +
+            renderedMetadata +
+            renderColoredPart(this.theme, stateColor, appearance.format.tokenSuffix)
+        );
+    }
+
+    private lastArgumentToken(): ArgumentToken | undefined {
+        const tokens = this.tokens();
+        const token = tokens[tokens.length - 1];
+        if (token === undefined) {
+            return undefined;
+        }
+
+        return { raw: token.raw, value: token.value };
+    }
+
+    private shouldShowInlineIssue(issue: ParseIssue): boolean {
+        if (editorTextForInvocation(this.invocation) === this.state.submittedInvalidEditorText) {
+            return true;
+        }
+
+        const lastToken = this.lastArgumentToken();
+        if (lastToken === undefined) {
+            return false;
+        }
+
+        const issueIsForLastToken = issueMatchesArgumentToken(issue, lastToken);
+        if (issue.kind === "missing-value") {
+            return !issueIsForLastToken;
+        }
+
+        if (issue.kind === "unterminated-quote") {
+            return false;
+        }
+
+        if (issueIsForLastToken) {
+            return /\s$/.test(this.invocation.rawArgs);
+        }
+
+        return true;
+    }
+
+    private formatInlineIssueMessage(issue: ParseIssue): string {
+        if (issue.name !== undefined) {
+            const definition = this.invocation.command.args[issue.name];
+            const label = bareInlineArgumentLabel(issue.name, definition);
+            const quoted = quoteInlineArgumentLabel(label);
+            const candidates = [issue.token ?? ""];
+            if (definition !== undefined) {
+                candidates.push(formatArgumentFlagName(issue.name, definition));
+            }
+
+            candidates.push(`--${label}`, label);
+
+            const sortedCandidates = uniqueStrings(candidates).sort(
+                (left, right) => right.length - left.length,
+            );
+            for (const candidate of sortedCandidates) {
+                if (issue.message.startsWith(candidate)) {
+                    return `${quoted}${issue.message.slice(candidate.length)}`;
+                }
+            }
+        }
+
+        if (issue.kind === "unknown-argument" && issue.token !== undefined) {
+            const label = quoteInlineArgumentLabel(issue.token.replace(/^-+/, ""));
+            return issue.message.replace(issue.token, label);
+        }
+
+        return issue.message;
+    }
+
+    private inlineIssueLine(): string | undefined {
+        const submitted =
+            editorTextForInvocation(this.invocation) === this.state.submittedInvalidEditorText;
+        const choiceContext = this.choiceContext();
+        const issue = this.parsed().issues.find((item) => {
+            if (item.kind === "missing-required") {
+                return false;
+            }
+
+            if (!submitted && choiceContext?.name === item.name) {
+                return false;
+            }
+
+            return this.shouldShowInlineIssue(item);
+        });
+        if (issue === undefined) {
+            return undefined;
+        }
+
+        return `✕ ${this.formatInlineIssueMessage(issue)}`;
+    }
+
+    private renderContextualChoiceLines(context: ActiveChoiceContext, width: number): string[] {
+        const label = bareInlineArgumentLabel(context.name, context.definition);
+        const firstPrefix = `${this.helperIndent}${label}: `;
+        const continuationPrefix = " ".repeat(firstPrefix.length);
+        const separator = this.appearance.format.groupSeparator;
+        const rows: Array<{ prefix: string; values: string[] }> = [];
+        let prefix = firstPrefix;
+        let values: string[] = [];
+        let rowWidth = prefix.length;
+
+        for (const value of context.definition.values) {
+            let separatorWidth = 0;
+            if (values.length > 0) {
+                separatorWidth = separator.length;
+            }
+
+            if (values.length > 0 && rowWidth + separatorWidth + value.length > width) {
+                rows.push({ prefix, values });
+                prefix = continuationPrefix;
+                values = [];
+                rowWidth = prefix.length;
+            }
+
+            if (values.length > 0) {
+                rowWidth += separator.length;
+            }
+
+            values.push(value);
+            rowWidth += value.length;
+        }
+
+        if (values.length > 0) {
+            rows.push({ prefix, values });
+        }
+
+        return rows.map((row) => {
+            const renderedValues = row.values
+                .map((value) => {
+                    let color = this.appearance.colors.type;
+                    if (context.query.length > 0 && value.startsWith(context.query)) {
+                        color = this.appearance.colors.active;
+                    }
+
+                    return this.theme.fg(color, value);
+                })
+                .join(separator);
+
+            return truncateToWidth(
+                `${this.theme.fg(this.appearance.colors.active, row.prefix)}${renderedValues}`,
+                width,
+                "",
+            );
+        });
+    }
+
+    renderInvocationHeading(width: number): string[] {
+        if (this.appearance.style !== "contextual") return [];
+
+        const heading = this.theme.fg(
+            this.appearance.colors.active,
+            `Arguments  /${commandDisplayName(this.invocation.command)}`,
+        );
+        const description = this.theme.fg(
+            this.appearance.colors.metadata,
+            this.invocation.command.description,
+        );
+        return [...wrapTextWithAnsi(heading, width), ...wrapTextWithAnsi(description, width)];
+    }
+
+    renderCompact(width: number): string[] {
+        const items = this.collectItems();
+        const tokenGroups = orderedInlineHelpItems(items, this.appearance).map((group) =>
+            group.map((item) => this.renderToken(item)).join(this.appearance.format.itemSeparator),
+        );
+        const commandLine = `${this.helperIndent}${tokenGroups.join(this.appearance.format.groupSeparator)}`;
+        const rendered = this.renderInvocationHeading(width);
+        if (commandLine.trim().length > 0) {
+            rendered.push(...wrapTextWithAnsi(commandLine, width));
+        }
+
+        const formOnlyCount = Object.values(this.invocation.command.args).filter(
+            (definition) => definition.formOnly === true,
+        ).length;
+        if (formOnlyCount > 0) {
+            let fieldSuffix = "s";
+            if (formOnlyCount === 1) {
+                fieldSuffix = "";
+            }
+
+            rendered.push(
+                truncateToWidth(
+                    `${this.helperIndent}${this.theme.fg(
+                        this.appearance.colors.metadata,
+                        `↳ form: ${formOnlyCount} additional field${fieldSuffix}`,
+                    )}`,
+                    width,
+                    "…",
+                ),
+            );
+        }
+
+        const choiceContext = this.choiceContext();
+        if (
+            this.appearance.choiceDisplay === "contextual" &&
+            this.appearance.metadata.enumValues &&
+            choiceContext !== undefined
+        ) {
+            rendered.push(...this.renderContextualChoiceLines(choiceContext, width));
+        }
+
+        const issueLine = this.inlineIssueLine();
+        if (issueLine !== undefined) {
+            rendered.push(
+                truncateToWidth(
+                    `${this.helperIndent}${this.theme.fg(this.appearance.colors.issue, issueLine)}`,
+                    width,
+                    "",
+                ),
+            );
+        }
+
+        return rendered;
+    }
+
+    renderSubcommands(width: number, route: ReturnType<typeof resolveTypedCommandRoute>): string[] {
+        const subcommands = this.invocation.command.subcommands;
+        if (subcommands === undefined) {
+            return [];
+        }
+
+        const tokens = Object.entries(subcommands).map(([name, subcommand]) => {
+            let aliases = "";
+            if (this.appearance.metadata.aliases) {
+                let aliasMetadata: string[] = [];
+                if ((subcommand.aliases?.length ?? 0) > 0) {
+                    aliasMetadata = [`aliases ${subcommand.aliases?.join(",") ?? ""}`];
+                }
+
+                aliases = renderInlineMetadata(aliasMetadata);
+            }
+
+            return this.theme.fg(
+                this.appearance.colors.required,
+                `${this.appearance.format.tokenPrefix}${name}${aliases}${this.appearance.format.tokenSuffix}`,
+            );
+        });
+
+        const lines = [
+            ...this.renderInvocationHeading(width),
             truncateToWidth(
-                `${helperIndent}${theme.fg(
-                    appearance.colors.metadata,
-                    `↳ form: ${formOnlyCount} additional field${fieldSuffix}`,
-                )}`,
+                `${this.helperIndent}${tokens.join(this.appearance.format.itemSeparator)}`,
                 width,
                 "…",
             ),
-        );
-    }
+        ];
+        if (route.status === "unknown") {
+            lines.push(
+                truncateToWidth(
+                    `${this.helperIndent}${this.theme.fg(
+                        this.appearance.colors.issue,
+                        `✕ Unknown subcommand '${route.token ?? ""}'`,
+                    )}`,
+                    width,
+                    "…",
+                ),
+            );
+        }
 
-    if (
-        appearance.choiceDisplay === "contextual" &&
-        appearance.metadata.enumValues &&
-        choiceContext !== undefined
-    ) {
-        rendered.push(
-            ...renderContextualChoiceLines(choiceContext, helperIndent, width, theme, appearance),
-        );
+        return lines;
     }
-
-    const issueLine = inlineIssueLine(invocation, state, choiceContext);
-    if (issueLine !== undefined) {
-        rendered.push(
-            truncateToWidth(
-                `${helperIndent}${theme.fg(appearance.colors.issue, issueLine)}`,
-                width,
-                "",
-            ),
-        );
-    }
-
-    return rendered;
 }
 
 export function renderInlineHelper(
@@ -1088,56 +1167,19 @@ export function renderInlineHelper(
         }
     }
 
+    const renderer = new InlineHelperRenderer(invocation, theme, state, appearance);
     if (
         invocation.command.subcommands !== undefined &&
         (route.status === "missing" ||
             route.status === "unknown" ||
             invocation.rawArgs.trim().length === 0)
     ) {
-        const commandPrefix = `/${commandDisplayName(invocation.command)}`;
-        let indent = " ".repeat(commandPrefix.length + 2);
-        if (appearance.style === "contextual") indent = "  ";
-
-        const tokens = Object.entries(invocation.command.subcommands).map(([name, subcommand]) => {
-            let aliases = "";
-            if (appearance.metadata.aliases) {
-                let aliasMetadata: string[] = [];
-                if ((subcommand.aliases?.length ?? 0) > 0) {
-                    aliasMetadata = [`aliases ${subcommand.aliases?.join(",") ?? ""}`];
-                }
-
-                aliases = renderInlineMetadata(aliasMetadata);
-            }
-
-            return theme.fg(
-                appearance.colors.required,
-                `${appearance.format.tokenPrefix}${name}${aliases}${appearance.format.tokenSuffix}`,
-            );
-        });
-
-        const lines = [
-            ...renderInvocationHeading(invocation, width, theme, appearance),
-            truncateToWidth(`${indent}${tokens.join(appearance.format.itemSeparator)}`, width, "…"),
-        ];
-        if (route.status === "unknown") {
-            lines.push(
-                truncateToWidth(
-                    `${indent}${theme.fg(
-                        appearance.colors.issue,
-                        `✕ Unknown subcommand '${route.token ?? ""}'`,
-                    )}`,
-                    width,
-                    "…",
-                ),
-            );
-        }
-
-        return lines;
+        return renderer.renderSubcommands(width, route);
     }
 
     switch (appearance.layout) {
         case "compact":
-            return renderCompactInlineHelper(invocation, width, theme, state, appearance);
+            return renderer.renderCompact(width);
         default:
             return casesHandled(appearance.layout);
     }

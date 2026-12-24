@@ -65,7 +65,7 @@ export function hasChromeItemAction(action: ChromeItemAction | undefined): boole
     return action.component !== undefined || action.onActivate !== undefined;
 }
 
-class AnchoredOverlayWrapper implements Component {
+class AnchoredOverlay implements Component {
     private readonly inner: Component & { dispose?(): void };
     private readonly unsubscribeInput: () => void;
     private readonly closeOverlay: () => void;
@@ -151,7 +151,7 @@ export async function openAnchoredOverlay(
     trigger: ChromeItemTriggerContext,
 ): Promise<void> {
     const dismissOnOutsideClick = options?.dismissOnOutsideClick ?? true;
-    let wrapper: AnchoredOverlayWrapper | undefined;
+    let wrapper: AnchoredOverlay | undefined;
     let activeTui: TUI | undefined;
 
     const resolveOverlayOptions = (): OverlayOptions => {
@@ -191,7 +191,7 @@ export async function openAnchoredOverlay(
 
             const inner = await factory(tui, theme, keybindings, close, trigger);
 
-            wrapper = new AnchoredOverlayWrapper(tui, inner, dismissOnOutsideClick, () => {
+            wrapper = new AnchoredOverlay(tui, inner, dismissOnOutsideClick, () => {
                 done();
             });
             if (state.closedBeforeReady) {

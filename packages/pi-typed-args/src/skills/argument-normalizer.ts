@@ -21,7 +21,8 @@ import {
     type SkillArgumentYaml,
     type StringSkillArgumentYaml,
 } from "./schema.ts";
-import { skillArgumentDiagnostic, skillArgumentDiagnostics } from "./diagnostics.ts";
+import { createDefinitionDiagnostic } from "../diagnostics.ts";
+import { skillArgumentDiagnostics } from "./diagnostics.ts";
 import type { DefinitionDiagnostic } from "../types.ts";
 import type {
     ArgumentDefinition,
@@ -79,33 +80,6 @@ const SUPPORTED_WIDGETS: ReadonlySet<string> = new Set([
 ]);
 
 type SkillDiagnosticInput = string | DefinitionDiagnostic;
-
-type SkillDiagnosticSink = {
-    diagnostics: SkillArgumentDiagnostic[];
-    push(...items: SkillDiagnosticInput[]): void;
-};
-
-function createSkillDiagnosticSink(): SkillDiagnosticSink {
-    const diagnostics: SkillArgumentDiagnostic[] = [];
-
-    return {
-        diagnostics,
-        push(...items) {
-            for (const item of items) {
-                if (typeof item === "string") {
-                    diagnostics.push(
-                        skillArgumentDiagnostic({
-                            code: "skill.argument.invalid",
-                            message: item,
-                        }),
-                    );
-                } else {
-                    diagnostics.push(...skillArgumentDiagnostics([item]));
-                }
-            }
-        },
-    };
-}
 
 function pointerSegments(pointer: string): string[] {
     if (pointer.length === 0) {
@@ -327,30 +301,6 @@ function schemaErrorMessages(
     return [fieldTypeMessage(name, type, raw, baseSegments)];
 }
 
-function parseSkillArgumentYaml(
-    name: string,
-    raw: Record<string, unknown>,
-    warnings: SkillDiagnosticSink,
-): SkillArgumentYaml | undefined {
-    const type = normalizeArgumentType(raw.type);
-    if (type === undefined) {
-        warnings.push(`${name}.type must be one of: string, number, boolean, enum, multi_enum`);
-        return undefined;
-    }
-
-    const schema = schemaForArgumentType(type);
-    if (Schema.Check(schema, raw)) {
-        return raw;
-    }
-
-    const [, errors] = Schema.Errors(schema, raw);
-    for (const error of errors) {
-        warnings.push(...schemaErrorMessages(name, type, raw, error));
-    }
-
-    return undefined;
-}
-
 function normalizeUi(raw: SkillArgumentUiYaml | undefined): ArgumentUi | undefined {
     if (raw === undefined) {
         return undefined;
@@ -404,10 +354,10 @@ function normalizeUi(raw: SkillArgumentUiYaml | undefined): ArgumentUi | undefin
     return undefined;
 }
 
-function applySharedFields<TDefinition extends ArgumentDefinition>(
-    definition: TDefinition,
+function applySharedFields<Definition extends ArgumentDefinition>(
+    definition: Definition,
     raw: SkillArgumentYaml,
-): TDefinition {
+): Definition {
     if (raw.description !== undefined) {
         definition.description = raw.description;
     }
@@ -448,284 +398,343 @@ function applySharedFields<TDefinition extends ArgumentDefinition>(
     return definition;
 }
 
-function validateDefault(
-    name: string,
-    definition: ArgumentDefinition,
-    warnings: SkillDiagnosticSink,
-): void {
-    if (definition.default === undefined) {
-        return;
-    }
+class SkillArgumentNormalizer {
+    private readonly diagnostics: SkillArgumentDiagnostic[] = [];
 
-    const validation = validateArgumentValue(name, definition, definition.default);
-    if (!validation.ok) {
-        warnings.push(`${name}.default ${validation.message}`);
-    }
-}
-
-function assignStringConstraints(
-    name: string,
-    definition: StringArgumentDefinition,
-    raw: StringSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): void {
-    if (raw.min_length !== undefined) {
-        definition.minLength = raw.min_length;
-    }
-
-    if (raw.max_length !== undefined) {
-        definition.maxLength = raw.max_length;
-    }
-
-    if (
-        definition.minLength !== undefined &&
-        definition.maxLength !== undefined &&
-        definition.minLength > definition.maxLength
-    ) {
-        warnings.push(`${name}.min_length must be less than or equal to max_length`);
-    }
-
-    if (raw.pattern !== undefined) {
-        try {
-            new RegExp(raw.pattern);
-            definition.pattern = raw.pattern;
-        } catch {
-            warnings.push(`${name}.pattern must be a valid regular expression`);
+    private push(...items: SkillDiagnosticInput[]): void {
+        for (const item of items) {
+            if (typeof item === "string") {
+                this.diagnostics.push(
+                    createDefinitionDiagnostic({
+                        code: "skill.argument.invalid",
+                        message: item,
+                    }),
+                );
+            } else {
+                this.diagnostics.push(...skillArgumentDiagnostics([item]));
+            }
         }
     }
 
-    if (raw.format !== undefined) {
-        definition.format = raw.format;
-    }
-
-    if (raw.sensitive !== undefined) {
-        definition.sensitive = raw.sensitive;
-    }
-}
-
-function assignMultiEnumConstraints(
-    name: string,
-    definition: MultiEnumArgumentDefinition,
-    raw: MultiEnumSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): void {
-    if (raw.min_items !== undefined) {
-        definition.minItems = raw.min_items;
-    }
-
-    if (raw.max_items !== undefined) {
-        definition.maxItems = raw.max_items;
-    }
-
-    if (
-        definition.minItems !== undefined &&
-        definition.maxItems !== undefined &&
-        definition.minItems > definition.maxItems
-    ) {
-        warnings.push(`${name}.min_items must be less than or equal to max_items`);
-    }
-}
-
-function normalizeStringArgument(
-    name: string,
-    raw: StringSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): StringArgumentDefinition {
-    const definition: StringArgumentDefinition = applySharedFields({ type: "string" }, raw);
-    assignStringConstraints(name, definition, raw, warnings);
-
-    if (raw.default !== undefined) {
-        definition.default = raw.default;
-    }
-
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeBooleanArgument(
-    name: string,
-    raw: BooleanSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): BooleanArgumentDefinition {
-    const definition: BooleanArgumentDefinition = applySharedFields({ type: "boolean" }, raw);
-    if (raw.default !== undefined) {
-        definition.default = raw.default;
-    }
-
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeNumberArgument(
-    name: string,
-    raw: NumberSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): NumberArgumentDefinition {
-    const definition: NumberArgumentDefinition = applySharedFields({ type: "number" }, raw);
-    if (raw.integer !== undefined) {
-        definition.integer = raw.integer;
-    }
-
-    if (raw.min !== undefined) {
-        definition.min = raw.min;
-    }
-
-    if (raw.max !== undefined) {
-        definition.max = raw.max;
-    }
-
-    if (raw.step !== undefined) {
-        definition.step = raw.step;
-    }
-
-    if (raw.unit !== undefined) {
-        definition.unit = raw.unit;
-    }
-
-    if (
-        definition.min !== undefined &&
-        definition.max !== undefined &&
-        definition.min > definition.max
-    ) {
-        warnings.push(`${name}.min must be less than or equal to max`);
-    }
-
-    if (raw.default !== undefined) {
-        definition.default = raw.default;
-    }
-
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeEnumArgument(
-    name: string,
-    raw: EnumSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): EnumArgumentDefinition {
-    const definition: EnumArgumentDefinition = applySharedFields(
-        { type: "enum", values: raw.values },
-        raw,
-    );
-    if (raw.option_descriptions !== undefined) {
-        definition.optionDescriptions = raw.option_descriptions;
-    }
-
-    if (raw.default !== undefined) {
-        definition.default = raw.default;
-    }
-
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeMultiEnumArgument(
-    name: string,
-    raw: MultiEnumSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): MultiEnumArgumentDefinition {
-    const definition: MultiEnumArgumentDefinition = applySharedFields(
-        { type: "multi-enum", values: raw.values },
-        raw,
-    );
-    assignMultiEnumConstraints(name, definition, raw, warnings);
-
-    if (raw.default !== undefined) {
-        definition.default = raw.default;
-    }
-
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeStringListArgument(
-    name: string,
-    raw: StringListSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): StringListArgumentDefinition {
-    const definition: StringListArgumentDefinition = applySharedFields(
-        { type: "string-list" },
-        raw,
-    );
-    if (raw.min_items !== undefined) definition.minItems = raw.min_items;
-    if (raw.max_items !== undefined) definition.maxItems = raw.max_items;
-    if (raw.default !== undefined) definition.default = raw.default;
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeKeyValueArgument(
-    name: string,
-    raw: KeyValueSkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): KeyValueArgumentDefinition {
-    const definition: KeyValueArgumentDefinition = applySharedFields({ type: "key-value" }, raw);
-    if (raw.min_items !== undefined) definition.minItems = raw.min_items;
-    if (raw.max_items !== undefined) definition.maxItems = raw.max_items;
-    if (raw.default !== undefined) definition.default = raw.default;
-    validateDefault(name, definition, warnings);
-
-    return definition;
-}
-
-function normalizeParsedArgument(
-    name: string,
-    raw: SkillArgumentYaml,
-    warnings: SkillDiagnosticSink,
-): ArgumentDefinition {
-    switch (raw.type) {
-        case "string":
-            return normalizeStringArgument(name, raw, warnings);
-        case "boolean":
-            return normalizeBooleanArgument(name, raw, warnings);
-        case "number":
-            return normalizeNumberArgument(name, raw, warnings);
-        case "enum":
-            return normalizeEnumArgument(name, raw, warnings);
-        case "multi_enum":
-        case "multi-enum":
-            return normalizeMultiEnumArgument(name, raw, warnings);
-        case "string_list":
-        case "string-list":
-            return normalizeStringListArgument(name, raw, warnings);
-        case "key_value":
-        case "key-value":
-            return normalizeKeyValueArgument(name, raw, warnings);
-    }
-}
-
-function flattenRawArguments(
-    rawArguments: RawSkillArguments,
-    warnings: SkillDiagnosticSink,
-    prefix = "",
-): Array<[string, Record<string, unknown>]> {
-    const entries: Array<[string, Record<string, unknown>]> = [];
-    for (const [key, value] of Object.entries(rawArguments)) {
-        let name = key;
-        if (prefix.length > 0) {
-            name = `${prefix}.${key}`;
+    private parseSkillArgumentYaml(
+        name: string,
+        raw: Record<string, unknown>,
+    ): SkillArgumentYaml | undefined {
+        const type = normalizeArgumentType(raw.type);
+        if (type === undefined) {
+            this.push(`${name}.type must be one of: string, number, boolean, enum, multi_enum`);
+            return undefined;
         }
 
-        if (!Schema.Check(UnknownRecordYamlSchema, value)) {
-            warnings.push(`${name}: argument definition must be an object`);
-            continue;
+        const schema = schemaForArgumentType(type);
+        if (Schema.Check(schema, raw)) {
+            return raw;
         }
 
-        if (hasTypeKey(value)) {
-            entries.push([name, value]);
-            continue;
+        const [, errors] = Schema.Errors(schema, raw);
+        for (const error of errors) {
+            this.push(...schemaErrorMessages(name, type, raw, error));
         }
 
-        entries.push(...flattenRawArguments(value, warnings, name));
+        return undefined;
     }
 
-    return entries;
+    private validateDefault(name: string, definition: ArgumentDefinition): void {
+        if (definition.default === undefined) {
+            return;
+        }
+
+        const validation = validateArgumentValue(name, definition, definition.default);
+        if (!validation.ok) {
+            this.push(`${name}.default ${validation.message}`);
+        }
+    }
+
+    private assignStringConstraints(
+        name: string,
+        definition: StringArgumentDefinition,
+        raw: StringSkillArgumentYaml,
+    ): void {
+        if (raw.min_length !== undefined) {
+            definition.minLength = raw.min_length;
+        }
+
+        if (raw.max_length !== undefined) {
+            definition.maxLength = raw.max_length;
+        }
+
+        if (
+            definition.minLength !== undefined &&
+            definition.maxLength !== undefined &&
+            definition.minLength > definition.maxLength
+        ) {
+            this.push(`${name}.min_length must be less than or equal to max_length`);
+        }
+
+        if (raw.pattern !== undefined) {
+            try {
+                new RegExp(raw.pattern);
+                definition.pattern = raw.pattern;
+            } catch {
+                this.push(`${name}.pattern must be a valid regular expression`);
+            }
+        }
+
+        if (raw.format !== undefined) {
+            definition.format = raw.format;
+        }
+
+        if (raw.sensitive !== undefined) {
+            definition.sensitive = raw.sensitive;
+        }
+    }
+
+    private assignMultiEnumConstraints(
+        name: string,
+        definition: MultiEnumArgumentDefinition,
+        raw: MultiEnumSkillArgumentYaml,
+    ): void {
+        if (raw.min_items !== undefined) {
+            definition.minItems = raw.min_items;
+        }
+
+        if (raw.max_items !== undefined) {
+            definition.maxItems = raw.max_items;
+        }
+
+        if (
+            definition.minItems !== undefined &&
+            definition.maxItems !== undefined &&
+            definition.minItems > definition.maxItems
+        ) {
+            this.push(`${name}.min_items must be less than or equal to max_items`);
+        }
+    }
+
+    private normalizeStringArgument(
+        name: string,
+        raw: StringSkillArgumentYaml,
+    ): StringArgumentDefinition {
+        const definition: StringArgumentDefinition = applySharedFields({ type: "string" }, raw);
+        this.assignStringConstraints(name, definition, raw);
+
+        if (raw.default !== undefined) {
+            definition.default = raw.default;
+        }
+
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeBooleanArgument(
+        name: string,
+        raw: BooleanSkillArgumentYaml,
+    ): BooleanArgumentDefinition {
+        const definition: BooleanArgumentDefinition = applySharedFields({ type: "boolean" }, raw);
+        if (raw.default !== undefined) {
+            definition.default = raw.default;
+        }
+
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeNumberArgument(
+        name: string,
+        raw: NumberSkillArgumentYaml,
+    ): NumberArgumentDefinition {
+        const definition: NumberArgumentDefinition = applySharedFields({ type: "number" }, raw);
+        if (raw.integer !== undefined) {
+            definition.integer = raw.integer;
+        }
+
+        if (raw.min !== undefined) {
+            definition.min = raw.min;
+        }
+
+        if (raw.max !== undefined) {
+            definition.max = raw.max;
+        }
+
+        if (raw.step !== undefined) {
+            definition.step = raw.step;
+        }
+
+        if (raw.unit !== undefined) {
+            definition.unit = raw.unit;
+        }
+
+        if (
+            definition.min !== undefined &&
+            definition.max !== undefined &&
+            definition.min > definition.max
+        ) {
+            this.push(`${name}.min must be less than or equal to max`);
+        }
+
+        if (raw.default !== undefined) {
+            definition.default = raw.default;
+        }
+
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeEnumArgument(
+        name: string,
+        raw: EnumSkillArgumentYaml,
+    ): EnumArgumentDefinition {
+        const definition: EnumArgumentDefinition = applySharedFields(
+            { type: "enum", values: raw.values },
+            raw,
+        );
+        if (raw.option_descriptions !== undefined) {
+            definition.optionDescriptions = raw.option_descriptions;
+        }
+
+        if (raw.default !== undefined) {
+            definition.default = raw.default;
+        }
+
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeMultiEnumArgument(
+        name: string,
+        raw: MultiEnumSkillArgumentYaml,
+    ): MultiEnumArgumentDefinition {
+        const definition: MultiEnumArgumentDefinition = applySharedFields(
+            { type: "multi-enum", values: raw.values },
+            raw,
+        );
+        this.assignMultiEnumConstraints(name, definition, raw);
+
+        if (raw.default !== undefined) {
+            definition.default = raw.default;
+        }
+
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeStringListArgument(
+        name: string,
+        raw: StringListSkillArgumentYaml,
+    ): StringListArgumentDefinition {
+        const definition: StringListArgumentDefinition = applySharedFields(
+            { type: "string-list" },
+            raw,
+        );
+        if (raw.min_items !== undefined) definition.minItems = raw.min_items;
+        if (raw.max_items !== undefined) definition.maxItems = raw.max_items;
+        if (raw.default !== undefined) definition.default = raw.default;
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeKeyValueArgument(
+        name: string,
+        raw: KeyValueSkillArgumentYaml,
+    ): KeyValueArgumentDefinition {
+        const definition: KeyValueArgumentDefinition = applySharedFields(
+            { type: "key-value" },
+            raw,
+        );
+        if (raw.min_items !== undefined) definition.minItems = raw.min_items;
+        if (raw.max_items !== undefined) definition.maxItems = raw.max_items;
+        if (raw.default !== undefined) definition.default = raw.default;
+        this.validateDefault(name, definition);
+
+        return definition;
+    }
+
+    private normalizeParsedArgument(name: string, raw: SkillArgumentYaml): ArgumentDefinition {
+        switch (raw.type) {
+            case "string":
+                return this.normalizeStringArgument(name, raw);
+            case "boolean":
+                return this.normalizeBooleanArgument(name, raw);
+            case "number":
+                return this.normalizeNumberArgument(name, raw);
+            case "enum":
+                return this.normalizeEnumArgument(name, raw);
+            case "multi_enum":
+            case "multi-enum":
+                return this.normalizeMultiEnumArgument(name, raw);
+            case "string_list":
+            case "string-list":
+                return this.normalizeStringListArgument(name, raw);
+            case "key_value":
+            case "key-value":
+                return this.normalizeKeyValueArgument(name, raw);
+        }
+    }
+
+    private flattenRawArguments(
+        rawArguments: RawSkillArguments,
+        prefix = "",
+    ): Array<[string, Record<string, unknown>]> {
+        const entries: Array<[string, Record<string, unknown>]> = [];
+        for (const [key, value] of Object.entries(rawArguments)) {
+            let name = key;
+            if (prefix.length > 0) {
+                name = `${prefix}.${key}`;
+            }
+
+            if (!Schema.Check(UnknownRecordYamlSchema, value)) {
+                this.push(`${name}: argument definition must be an object`);
+                continue;
+            }
+
+            if (hasTypeKey(value)) {
+                entries.push([name, value]);
+                continue;
+            }
+
+            entries.push(...this.flattenRawArguments(value, name));
+        }
+
+        return entries;
+    }
+
+    normalize(rawArguments: unknown): SkillArgumentNormalizationResult {
+        if (!Schema.Check(UnknownRecordYamlSchema, rawArguments)) {
+            const messages = ["arguments must be an object"];
+
+            return {
+                args: createSafeRecord<ArgumentDefinition>(),
+                diagnostics: messages.map((message) =>
+                    createDefinitionDiagnostic({ code: "skill.argument.invalid", message }),
+                ),
+            };
+        }
+
+        const normalizedEntries: Array<readonly [string, ArgumentDefinition]> = [];
+        for (const [name, raw] of this.flattenRawArguments(rawArguments)) {
+            const parsed = this.parseSkillArgumentYaml(name, raw);
+            if (parsed === undefined) {
+                continue;
+            }
+
+            normalizedEntries.push([name, this.normalizeParsedArgument(name, parsed)]);
+        }
+
+        const args = createSafeRecord<ArgumentDefinition>();
+        for (const [name, definition] of normalizedEntries) {
+            args[name] = definition;
+        }
+
+        this.push(...validateArgumentDefinitions(args));
+
+        return { args, diagnostics: this.diagnostics };
+    }
 }
 
 /**
@@ -735,35 +744,5 @@ function flattenRawArguments(
  * single descriptive schema error for the skill.
  */
 export function normalizeSkillArguments(rawArguments: unknown): SkillArgumentNormalizationResult {
-    const warnings = createSkillDiagnosticSink();
-
-    if (!Schema.Check(UnknownRecordYamlSchema, rawArguments)) {
-        const messages = ["arguments must be an object"];
-
-        return {
-            args: createSafeRecord<ArgumentDefinition>(),
-            diagnostics: messages.map((message) =>
-                skillArgumentDiagnostic({ code: "skill.argument.invalid", message }),
-            ),
-        };
-    }
-
-    const normalizedEntries: Array<readonly [string, ArgumentDefinition]> = [];
-    for (const [name, raw] of flattenRawArguments(rawArguments, warnings)) {
-        const parsed = parseSkillArgumentYaml(name, raw, warnings);
-        if (parsed === undefined) {
-            continue;
-        }
-
-        normalizedEntries.push([name, normalizeParsedArgument(name, parsed, warnings)]);
-    }
-
-    const args = createSafeRecord<ArgumentDefinition>();
-    for (const [name, definition] of normalizedEntries) {
-        args[name] = definition;
-    }
-
-    warnings.push(...validateArgumentDefinitions(args));
-
-    return { args, diagnostics: warnings.diagnostics };
+    return new SkillArgumentNormalizer().normalize(rawArguments);
 }
