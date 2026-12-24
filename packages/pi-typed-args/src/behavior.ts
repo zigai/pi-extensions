@@ -142,6 +142,10 @@ function decodeOccurrences(
     const policy = occurrencePolicy(definition);
 
     for (const occurrence of occurrences) {
+        if (value !== undefined && policy === "first") {
+            continue;
+        }
+
         let next: ArgumentValue;
         if (occurrence.negated === true) {
             if (occurrence.raw !== undefined) {
@@ -289,10 +293,8 @@ function serializeValue(definition: ArgumentDefinition, name: string, value: unk
                 return [`${formatArgumentFlagName(name, definition)}=""`];
             }
 
-            return entries.map(
-                ([key, entryValue]) =>
-                    `${formatArgumentFlagName(name, definition)}=${quoteSerializedValue(`${key}=${entryValue}`)}`,
-            );
+            const pairs = entries.map(([key, entryValue]) => `${key}=${entryValue}`).join(",");
+            return [`${formatArgumentFlagName(name, definition)}=${quoteSerializedValue(pairs)}`];
         }
         case "string":
         case "enum":

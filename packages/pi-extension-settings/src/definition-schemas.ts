@@ -54,10 +54,16 @@ function schemaAllowsDirectMerge(schemaNode: JsonObject, defaultNode: JsonObject
             return false;
         }
 
-        if (propertySchema.type === "object" && isJsonObject(propertySchema.properties)) {
-            const defaultChild = defaultNode[key];
-            if (defaultChild === undefined || !isJsonObject(defaultChild)) return false;
-            if (!schemaAllowsDirectMerge(propertySchema, defaultChild)) return false;
+        if (propertySchema.type === "object") {
+            for (const keyword of CROSS_FIELD_OBJECT_KEYWORDS) {
+                if (keyword in propertySchema) return false;
+            }
+
+            if (isJsonObject(propertySchema.properties)) {
+                const defaultChild = defaultNode[key];
+                if (defaultChild === undefined || !isJsonObject(defaultChild)) return false;
+                if (!schemaAllowsDirectMerge(propertySchema, defaultChild)) return false;
+            }
         }
     }
 

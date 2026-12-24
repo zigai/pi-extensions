@@ -112,8 +112,8 @@ function coordinator(pi: ExtensionAPI): Coordinator {
                     if (disposed) return;
 
                     disposed = true;
-                    entry.lifetime.abort();
                     handlers.delete(name);
+                    entry.lifetime.abort();
                     release();
                 },
             };

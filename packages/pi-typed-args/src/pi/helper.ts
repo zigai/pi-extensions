@@ -60,8 +60,18 @@ function isChoiceArgumentDefinition(
     return definition.type === "enum" || definition.type === "multi-enum";
 }
 
-function helperHasNamedFlag(rawArgs: string): boolean {
-    return /(?:^|\s)--?[^\s-]/.test(rawArgs);
+function helperHasNamedFlag(tokens: readonly Token[]): boolean {
+    for (const token of tokens) {
+        if (token.quote === undefined && token.value === "--") {
+            return false;
+        }
+
+        if (token.quote === undefined && /^--?[^\s-]/.test(token.value)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 function choiceContextForName(
@@ -99,6 +109,14 @@ function namedChoiceContext(
 
     const endsWithWhitespace = /\s$/.test(rawArgs);
     const lookup = createArgumentLookup(command.args);
+    let earlierTokens = tokens;
+    if (!endsWithWhitespace) {
+        earlierTokens = tokens.slice(0, -1);
+    }
+    if (earlierTokens.some((token) => token.quote === undefined && token.value === "--")) {
+        return undefined;
+    }
+
     if (lastToken.quote === undefined && lastToken.value.startsWith("-")) {
         const equalsIndex = lastToken.value.indexOf("=");
         if (equalsIndex >= 0) {
@@ -221,6 +239,7 @@ function positionalChoiceContext(
         query = tokens[tokens.length - 1]?.value ?? "";
     }
 
+    const positionalEntries = positionalArgumentEntries(command.args);
     let positionalIndex = 0;
     let skipNextFlagValue = false;
     let optionsEnded = false;
@@ -263,10 +282,12 @@ function positionalChoiceContext(
             continue;
         }
 
-        positionalIndex += 1;
+        if (positionalEntries[positionalIndex]?.[1].rest !== true) {
+            positionalIndex += 1;
+        }
     }
 
-    const entry = positionalArgumentEntries(command.args)[positionalIndex];
+    const entry = positionalEntries[positionalIndex];
     if (entry === undefined) {
         return undefined;
     }
@@ -675,7 +696,7 @@ class InlineHelperRenderer {
 
     private collectItems(): InlineHelpItem[] {
         const parsed = this.parsed();
-        const hasNamedFlag = helperHasNamedFlag(this.invocation.rawArgs);
+        const hasNamedFlag = helperHasNamedFlag(this.tokens());
         const items: InlineHelpItem[] = [];
         const entries = orderedCommandArgumentEntries(this.invocation.command);
 
@@ -1153,17 +1174,22 @@ export function renderInlineHelper(
     if (route.status === "subcommand" && route.subcommand !== undefined) {
         const selected = invocation.command.subcommands?.[route.subcommand];
         if (selected !== undefined) {
-            return renderInlineHelper(
-                {
-                    command: selected,
-                    rawArgs: route.rawArgs,
-                    trailingBody: invocation.trailingBody,
-                },
-                width,
-                theme,
-                state,
-                appearance,
-            );
+            const subInvocation: EditorTypedCommandInvocation = {
+                command: selected,
+                rawArgs: route.rawArgs,
+                trailingBody: invocation.trailingBody,
+            };
+            let nextState = state;
+            if (state.submittedInvalidEditorText !== undefined) {
+                let submittedInvalidEditorText: string | undefined;
+                if (editorTextForInvocation(invocation) === state.submittedInvalidEditorText) {
+                    submittedInvalidEditorText = editorTextForInvocation(subInvocation);
+                }
+
+                nextState = { ...state, submittedInvalidEditorText };
+            }
+
+            return renderInlineHelper(subInvocation, width, theme, nextState, appearance);
         }
     }
 

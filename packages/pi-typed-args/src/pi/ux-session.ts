@@ -343,6 +343,7 @@ export class TypedCommandUxSession {
     private refreshTimer: NodeJS.Timeout | undefined;
     private openingForm = false;
     private active = false;
+    private sessionGeneration = 0;
     private formRunId = 0;
 
     private formTask:
@@ -379,8 +380,13 @@ export class TypedCommandUxSession {
     }
 
     async start(ctx: ExtensionContext): Promise<void> {
+        const generation = ++this.sessionGeneration;
         this.clearWidget(ctx);
-        await this.stop();
+        await this.stopInternal();
+        if (generation !== this.sessionGeneration) {
+            return;
+        }
+
         this.helperWidgetSignature = undefined;
         this.active = true;
         this.configSnapshot = resolvePiTypedCommandsConfigSnapshot({
@@ -421,14 +427,25 @@ export class TypedCommandUxSession {
     }
 
     async stop(): Promise<void> {
+        this.sessionGeneration += 1;
+        await this.stopInternal();
+    }
+
+    private async stopInternal(): Promise<void> {
         this.clearRefreshTimer();
         this.uninstallEditorUx();
 
-        for (const callback of this.cleanup) {
-            callback();
+        const cleanups = this.cleanup;
+        this.cleanup = [];
+        let firstCleanupError: { value: unknown } | undefined;
+        for (const callback of cleanups) {
+            try {
+                callback();
+            } catch (cause) {
+                firstCleanupError ??= { value: cause };
+            }
         }
 
-        this.cleanup = [];
         this.openingForm = false;
         this.active = false;
         this.formRunId += 1;
@@ -450,6 +467,10 @@ export class TypedCommandUxSession {
             }
         } finally {
             diagnosticsBinding?.dispose();
+        }
+
+        if (firstCleanupError !== undefined) {
+            throw firstCleanupError.value;
         }
     }
 

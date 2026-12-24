@@ -993,6 +993,19 @@ class ArgumentDefinitionValidator {
             valid = false;
         }
 
+        if (
+            definition.completeAsync !== undefined &&
+            typeof definition.completeAsync !== "function"
+        ) {
+            this.addArgumentDiagnostic(
+                name,
+                "completeAsync",
+                "argument.complete-async.invalid",
+                `${name}.completeAsync must be a function`,
+            );
+            valid = false;
+        }
+
         if (definition.type === "string") {
             const pattern = definition.pattern;
             if (pattern !== undefined && typeof pattern !== "string" && !isRegExp(pattern)) {
@@ -1357,7 +1370,7 @@ class ArgumentDefinitionValidator {
                     name,
                     "rest",
                     "argument.rest.type-mismatch",
-                    `${name}.rest is only valid for string or multi-enum arguments`,
+                    `${name}.rest is only valid for string, multi-enum, or string-list arguments`,
                 );
             }
         }

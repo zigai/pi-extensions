@@ -19,6 +19,7 @@ import {
     hitTest,
     isShortcutId,
     isTerminalFocusOut,
+    observeTerminalInput,
     parseSgrMousePacket,
     styleHoverSegment,
     type HitRect,
@@ -369,10 +370,10 @@ test("HoverController clears hover even when a built-in viewport listener consum
     const tui = {
         inputListeners,
         addInputListener(listener: TuiInputListener) {
-            inputListeners.add(listener);
+            this.inputListeners.add(listener);
 
             return () => {
-                inputListeners.delete(listener);
+                this.inputListeners.delete(listener);
             };
         },
         requestRender() {
@@ -385,7 +386,7 @@ test("HoverController clears hover even when a built-in viewport listener consum
     controller.handleMove(makeMouseEvent({ x: 2, screenX: 2, screenY: 44 }), zones);
     assert.equal(controller.hoveredId, "branch");
 
-    for (const listener of inputListeners) {
+    for (const listener of tui.inputListeners) {
         const result = listener("\u001b[<35;20;10M");
         if (result?.consume === true) break;
     }
@@ -394,7 +395,7 @@ test("HoverController clears hover even when a built-in viewport listener consum
     assert.equal(renders, 1);
     assert.deepEqual(order, ["viewport"]);
     controller.dispose();
-    assert.equal(inputListeners.size, 1);
+    assert.equal(tui.inputListeners.size, 1);
 });
 
 test("AnchoredPopoverComponent renders headerLines above a divider and offsets item hit rows", () => {
@@ -466,4 +467,30 @@ test("isShortcutId and hasChromeItemAction validate shortcut chords and interact
         }),
         true,
     );
+});
+
+test("observeTerminalInput does not re-dispatch during live Set iteration", () => {
+    const inputListeners = new Set<TuiInputListener>();
+    const tui: HoverTui & { inputListeners: Set<TuiInputListener> } = {
+        inputListeners,
+        requestRender() {},
+    };
+    const calls: string[] = [];
+
+    inputListeners.add((data) => {
+        calls.push(`existing:${data}`);
+        observeTerminalInput(tui, (innerData) => {
+            calls.push(`added:${innerData}`);
+            return undefined;
+        });
+        return undefined;
+    });
+
+    for (const listener of tui.inputListeners) {
+        listener("pkt");
+        if (calls.length > 5) break;
+    }
+
+    assert.deepEqual(calls, ["existing:pkt"]);
+    assert.equal(tui.inputListeners.size, 2);
 });

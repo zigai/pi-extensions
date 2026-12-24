@@ -26,14 +26,14 @@ export function observeTerminalInput(
 
     const listeners = getInputListeners(tui);
     if (listeners !== undefined) {
-        const existing = Array.from(listeners);
-        listeners.clear();
-        listeners.add(listener);
-
-        for (const entry of existing) {
-            listeners.add(entry);
+        const nextListeners = new Set<TuiInputListener>([listener, ...listeners]);
+        if (Reflect.set(tui, "inputListeners", nextListeners)) {
+            return () => {
+                getInputListeners(tui)?.delete(listener);
+            };
         }
 
+        listeners.add(listener);
         return () => {
             listeners.delete(listener);
         };

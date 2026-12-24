@@ -373,6 +373,23 @@ function readInstalledKeyedPatchHandle<
     return handle as KeyedLinkedMethodPatchHandle<Policy, Instance, Args, Result>;
 }
 
+function isLinkedPatchActive<Target extends object, Instance, Args extends unknown[], Result>(
+    target: Target,
+    key: keyof Target,
+    patched: LinkedMethod<Instance, Args, Result>,
+): boolean {
+    let current: unknown = getOwnDataDescriptor(target, key)?.value;
+    const visited = new Set<object>();
+    while (typeof current === "function" && !visited.has(current)) {
+        if (current === patched) return true;
+
+        visited.add(current);
+        current = getOwnDataDescriptor(current, PATCH_PREDECESSOR)?.value;
+    }
+
+    return false;
+}
+
 /**
  * Installs or updates one globally keyed linked method patch.
  *
@@ -412,8 +429,12 @@ export function installKeyedLinkedMethodPatch<
         key,
     );
     if (installedHandle !== undefined) {
-        installedHandle.update(initialPolicy);
-        return installedHandle;
+        if (isLinkedPatchActive(target, key, installedHandle.patched)) {
+            installedHandle.update(initialPolicy);
+            return installedHandle;
+        }
+
+        installedHandle.dispose();
     }
 
     let currentPolicy = initialPolicy;

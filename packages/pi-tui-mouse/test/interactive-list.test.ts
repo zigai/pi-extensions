@@ -651,4 +651,27 @@ describe("installInteractiveListMouse lifecycle", () => {
         harness.handle.dispose();
         assert.equal(list.render(40), list.lines);
     });
+
+    test("ignores out-of-bounds or stale pressedItemIndex after list shrink or disable", () => {
+        const prototype = createPrototype();
+        let itemCount = 4;
+        const harness = installList(prototype, {
+            adapter: { ...createAdapter(), getItemCount: () => itemCount },
+        });
+        const list = new FakeList();
+        Object.setPrototypeOf(list, prototype);
+
+        list.handleMouse(makeMouseEvent({ type: "press", button: "left", y: ROW_OFFSET + 3 }));
+        itemCount = 2;
+        list.handleMouse(makeMouseEvent({ type: "click", button: "left", y: ROW_OFFSET + 1 }));
+        assert.deepEqual(list.confirmed, []);
+
+        itemCount = 4;
+        list.handleMouse(makeMouseEvent({ type: "press", button: "left", y: ROW_OFFSET + 2 }));
+        harness.state.enabled = false;
+        list.handleMouse(makeMouseEvent({ type: "click", button: "left", y: ROW_OFFSET + 1 }));
+        harness.state.enabled = true;
+        list.handleMouse(makeMouseEvent({ type: "click", button: "left", y: 0 }));
+        assert.deepEqual(list.confirmed, []);
+    });
 });

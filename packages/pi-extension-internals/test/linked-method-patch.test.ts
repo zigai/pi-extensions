@@ -339,4 +339,34 @@ describe("linked method patches", () => {
         second.dispose();
         expect(new Renderer().render(3)).toEqual(["base:3"]);
     });
+
+    test("reinstalls a keyed patch when an external replacement severed its marker", () => {
+        const target = new Renderer();
+        const marker = Symbol.for("test.linked-method-patch.severed");
+        const first = installKeyedLinkedMethodPatch(
+            target,
+            "render",
+            marker,
+            "v1",
+            (predecessor, getPolicy) =>
+                function (width: number): string[] {
+                    return [...predecessor.call(this, width), getPolicy()];
+                },
+        );
+        expect(target.render(2)).toEqual(["base:2", "v1"]);
+        target.render = () => ["external"];
+        const second = installKeyedLinkedMethodPatch(
+            target,
+            "render",
+            marker,
+            "v2",
+            (predecessor, getPolicy) =>
+                function (width: number): string[] {
+                    return [...predecessor.call(this, width), getPolicy()];
+                },
+        );
+        expect(target.render(2)).toEqual(["external", "v2"]);
+        first.dispose();
+        second.dispose();
+    });
 });

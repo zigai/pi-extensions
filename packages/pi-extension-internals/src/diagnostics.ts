@@ -145,13 +145,24 @@ export function registerExtensionDiagnostics(pi: ExtensionDiagnosticsApi): void 
     state.registered.add(pi);
 
     let binding: ReturnType<typeof bindExtensionDiagnostics> | undefined;
+    let sessionToken = 0;
 
     pi.on("session_start", (_event, ctx) => {
         binding?.dispose();
-        binding = bindExtensionDiagnostics(ctx);
+        binding = undefined;
+        const token = ++sessionToken;
+        const next = bindExtensionDiagnostics(ctx);
+
+        if (token !== sessionToken) {
+            next.dispose();
+            return;
+        }
+
+        binding = next;
     });
 
     pi.on("session_shutdown", () => {
+        sessionToken += 1;
         binding?.dispose();
         binding = undefined;
     });

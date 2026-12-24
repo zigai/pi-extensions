@@ -4,13 +4,10 @@ import {
     withFileMutationQueue,
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
 import type { TObject } from "typebox";
 
-import { Type, Value } from "./typebox-runtime.ts";
-
 import type { ExtensionSettingsDefinition } from "./definition.ts";
+import { resolveFileIdentity } from "./file-system.ts";
 import { resolveGlobalSettingsPaths, resolveProjectSettingsPaths } from "./paths.ts";
 import {
     loadSettings,
@@ -123,27 +120,6 @@ export function loadPiExtensionSettings<const Schema extends TObject>(
     });
 }
 
-const FileSystemErrorSchema = Type.Object({ code: Type.String() }, { additionalProperties: true });
-
-async function mutationQueueIdentity(path: string): Promise<string> {
-    const resolved = resolve(path);
-
-    try {
-        return await realpath(resolved);
-    } catch (cause: unknown) {
-        let code: string;
-        try {
-            code = Value.Parse(FileSystemErrorSchema, cause).code;
-        } catch {
-            throw cause;
-        }
-
-        if (code === "ENOENT" || code === "ENOTDIR") return resolved;
-
-        throw cause;
-    }
-}
-
 class QueuedOperationError extends Error {
     readonly operationCause: Error;
 
@@ -208,26 +184,27 @@ export async function updatePiExtensionSettings<const Schema extends TObject>(
             ? [global.configPath]
             : [global.configPath, project.configPath].sort();
 
-    if (options.scope === "project") {
-        try {
-            const identities = await Promise.all(paths.map(mutationQueueIdentity));
-            if (new Set(identities).size !== identities.length) {
-                return {
-                    status: "failed",
-                    message: "The project and global settings resolve to the same file.",
-                };
-            }
-        } catch {
+    let queuePaths: string[];
+    try {
+        const identities = await Promise.all(paths.map(resolveFileIdentity));
+        if (options.scope === "project" && new Set(identities).size !== identities.length) {
             return {
                 status: "failed",
-                message: "The project settings transaction could not resolve its file paths.",
+                message: "The project and global settings resolve to the same file.",
             };
         }
+
+        queuePaths = [...new Set(identities)].sort();
+    } catch {
+        return {
+            status: "failed",
+            message: `The ${options.scope} settings transaction could not resolve its file paths.`,
+        };
     }
 
     try {
         return await withFileMutationQueues(
-            paths,
+            queuePaths,
             async () => {
                 try {
                     return await updateSettingsTransaction(definition, {

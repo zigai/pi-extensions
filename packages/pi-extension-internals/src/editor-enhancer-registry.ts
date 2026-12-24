@@ -499,7 +499,9 @@ export function registerEditorEnhancer<Args extends readonly unknown[], Editor>(
             entry.enhancer = nextEnhancer;
 
             try {
-                activateRegistry(ctx.ui, registry);
+                if (isCurrentSharedFactory(ctx.ui.getEditorComponent(), registry)) {
+                    activateRegistry(ctx.ui, registry);
+                }
             } catch (cause: unknown) {
                 entry.enhancer = previousEnhancer;
                 registry.baseFactory = previousBase;

@@ -81,7 +81,7 @@ function findSpanAt(
 ): InteractiveListRowSpan | undefined {
     for (const span of spans) {
         if (row < span.startRow || row >= span.startRow + span.height) continue;
-        if (span.maxWidth !== undefined && column >= span.maxWidth) continue;
+        if (span.maxWidth !== undefined && (column < 0 || column >= span.maxWidth)) continue;
 
         return span;
     }
@@ -286,6 +286,9 @@ export function installInteractiveListMouse<Instance extends object>(
         state.pressedItemIndex = undefined;
 
         if (targetIndex === undefined) return delegate(instance, event);
+        if (targetIndex < 0 || targetIndex >= policy.adapter.getItemCount(instance)) {
+            return { handled: true, render: false };
+        }
 
         state.hoverController?.clear();
         policy.adapter.setSelectedIndex(instance, targetIndex);
@@ -336,13 +339,25 @@ export function installInteractiveListMouse<Instance extends object>(
         return output ?? lines;
     };
 
+    const clearPressedItem = (instance: Instance): void => {
+        const state = states.get(instance);
+        if (state !== undefined) state.pressedItemIndex = undefined;
+    };
+
     const patchedHandleMouse = function (
         this: Instance,
         event: TuiMouseEvent,
     ): TuiMouseEventResult | undefined {
-        if (!isHandling(this)) return delegate(this, event);
+        if (!isHandling(this)) {
+            clearPressedItem(this);
+            return delegate(this, event);
+        }
+
         if (event.type === "move") return handleMove(this, event);
-        if (policy.options.hoverOnly === true) return handleHoverOnlyEvent(this, event);
+        if (policy.options.hoverOnly === true) {
+            clearPressedItem(this);
+            return handleHoverOnlyEvent(this, event);
+        }
 
         if (event.type === "wheel" && event.wheelDelta !== undefined && event.wheelDelta !== 0) {
             return handleWheel(this, event, event.wheelDelta);
@@ -350,6 +365,7 @@ export function installInteractiveListMouse<Instance extends object>(
 
         if (event.type === "press" && event.button === "left") return handlePress(this, event);
         if (event.type === "click" && event.button === "left") return handleClick(this, event);
+        if (event.type === "press" || event.type === "click") clearPressedItem(this);
 
         return delegate(this, event);
     };
@@ -383,7 +399,13 @@ export function installInteractiveListMouse<Instance extends object>(
                 prototype.handleMouse === patchedHandleMouse,
             );
 
-            Reflect.deleteProperty(prototype, options.patchKey);
+            const current: unknown = Object.getOwnPropertyDescriptor(
+                prototype,
+                options.patchKey,
+            )?.value;
+            if (isPatchRecord(current) && current.handle === handle) {
+                Reflect.deleteProperty(prototype, options.patchKey);
+            }
         },
     };
 

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ExtensionSettingsDefinition } from "./definition.ts";
 import {
     isJsonArray,
@@ -33,7 +34,7 @@ function valueAtPath(root: JsonObject, path: readonly string[]): JsonValue | und
     let current: JsonValue = root;
 
     for (const segment of path) {
-        if (!isJsonObject(current)) return undefined;
+        if (!isJsonObject(current) || !Object.hasOwn(current, segment)) return undefined;
 
         const next: JsonValue | undefined = current[segment];
         if (next === undefined) return undefined;
@@ -136,6 +137,25 @@ function markdownTable(header: readonly string[], rows: readonly (readonly strin
     return [line(header), line(widths.map((width) => "-".repeat(width))), ...rows.map(line)];
 }
 
+function normalizeSchemaForComparison(value: JsonValue): JsonValue {
+    if (isJsonArray(value)) return value.map(normalizeSchemaForComparison);
+    if (!isJsonObject(value)) return value;
+
+    const normalized: Record<string, JsonValue> = {};
+    for (const key of Object.keys(value).sort()) {
+        const entry = value[key];
+        if (entry === undefined) continue;
+
+        if (key === "required" && isJsonArray(entry) && entry.every(isJsonString)) {
+            normalized[key] = [...entry].sort();
+        } else {
+            normalized[key] = normalizeSchemaForComparison(entry);
+        }
+    }
+
+    return normalized;
+}
+
 class StructuralTypeRegistry {
     private readonly types = new Map<string, JsonObject>();
 
@@ -182,7 +202,13 @@ class StructuralTypeRegistry {
             const title = schemaTypeTitle(schema);
             if (title !== undefined) {
                 const previous = this.types.get(title);
-                if (previous !== undefined && JSON.stringify(previous) !== JSON.stringify(schema)) {
+                if (
+                    previous !== undefined &&
+                    !isDeepStrictEqual(
+                        normalizeSchemaForComparison(previous),
+                        normalizeSchemaForComparison(schema),
+                    )
+                ) {
                     throw new TypeError(`Conflicting README structures named "${title}".`);
                 }
 

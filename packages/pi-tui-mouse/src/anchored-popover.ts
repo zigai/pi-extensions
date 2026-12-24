@@ -519,15 +519,29 @@ export async function openAnchoredPopover<Value>(
     let popover: AnchoredPopoverComponent<Value> | undefined;
     let activeTui: TUI | undefined;
 
+    const resolveHeaderRows = (): number => {
+        if (options.headerLines !== undefined && options.headerLines.length > 0) {
+            return options.headerLines.length + 1;
+        }
+
+        return 0;
+    };
+
+    const resolveAvailHeight = (): number => {
+        const termHeight = activeTui?.terminal.rows ?? 45;
+        const marginBottom = Math.max(1, termHeight - options.anchor.row);
+        return Math.max(1, termHeight - 1 - marginBottom);
+    };
+
     const resolveOverlayOptions = (): OverlayOptions => {
         const termHeight = activeTui?.terminal.rows ?? 45;
         const marginBottom = Math.max(1, termHeight - options.anchor.row);
-        let headerRows = 0;
-        if (options.headerLines !== undefined && options.headerLines.length > 0) {
-            headerRows = options.headerLines.length + 1;
-        }
-
-        const maxHeight = Math.max(4, Math.min(maxVisible + 2 + headerRows, termHeight - 2));
+        const headerRows = resolveHeaderRows();
+        const availHeight = Math.max(1, termHeight - 1 - marginBottom);
+        const maxHeight = Math.max(
+            1,
+            Math.min(maxVisible + 2 + headerRows, termHeight - 2, availHeight),
+        );
 
         return {
             anchor: "bottom-left",
@@ -546,7 +560,12 @@ export async function openAnchoredPopover<Value>(
     return ui.custom<Value | undefined>(
         (tui, theme, keybindings, done) => {
             activeTui = tui;
-            popover = new AnchoredPopoverComponent(tui, theme, keybindings, options, done);
+            const availVisible = Math.max(1, resolveAvailHeight() - 2 - resolveHeaderRows());
+            const effectiveOptions = {
+                ...options,
+                maxVisible: Math.min(maxVisible, availVisible),
+            };
+            popover = new AnchoredPopoverComponent(tui, theme, keybindings, effectiveOptions, done);
             return popover;
         },
         {

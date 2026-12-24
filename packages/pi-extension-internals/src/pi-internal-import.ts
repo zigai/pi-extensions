@@ -20,7 +20,9 @@ function findEntrypointPackageDirectory(): string | undefined {
     if (process.env.PI_CODING_AGENT !== "true") return undefined;
 
     const entrypoint = process.argv.at(1);
-    if (entrypoint === undefined || entrypoint.length === 0) return undefined;
+    if (entrypoint === undefined || entrypoint.length === 0 || !existsSync(entrypoint)) {
+        return undefined;
+    }
 
     let directory = dirname(realpathSync(entrypoint));
     for (;;) {
@@ -61,7 +63,9 @@ async function resolvePiEntrypointModuleUrls(): Promise<string[]> {
     const entrypoint = process.argv.at(1);
     if (entrypoint === undefined || entrypoint.length === 0 || !existsSync(entrypoint)) return [];
 
-    const packageDirectory = resolve(await resolveRunningPiPackageDirectory());
+    const rawPackageDirectory = await resolveRunningPiPackageDirectory();
+    let packageDirectory = resolve(rawPackageDirectory);
+    if (existsSync(rawPackageDirectory)) packageDirectory = realpathSync(rawPackageDirectory);
     const entrypointPath = realpathSync(entrypoint);
     const entrypointWithinPackage = relative(packageDirectory, entrypointPath);
     if (
@@ -167,8 +171,13 @@ export async function loadPiRuntimeModule<T>(
 ): Promise<T | undefined> {
     try {
         for (const moduleUrl of await resolvePiEntrypointModuleUrls()) {
-            const parsed = await parseImportedModule(moduleUrl, options);
-            if (parsed !== undefined) return parsed;
+            try {
+                const parsed = await parseImportedModule(moduleUrl, options);
+                if (parsed !== undefined) return parsed;
+            } catch {
+                // Entrypoint regex candidates can include non-module literals or missing files.
+                continue;
+            }
         }
 
         const fallback = await parseImportedModule(

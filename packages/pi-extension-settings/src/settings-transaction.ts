@@ -5,7 +5,7 @@ import type { TObject, TSchema } from "typebox";
 
 import type { ExtensionSettingsDefinition, ExtensionSettingsLayer } from "./definition.ts";
 import { decodeSettings, definitionSchemas } from "./definition-schemas.ts";
-import { readTextIfPresent, writeTextAtomically } from "./file-system.ts";
+import { readTextIfPresent, resolveFileIdentity, writeTextAtomically } from "./file-system.ts";
 import {
     cloneJson,
     formatJson,
@@ -129,6 +129,8 @@ type ExistingLayerResult =
           readonly status: "invalid";
           readonly diagnostics: readonly SettingsDiagnostic[];
       };
+
+class LockLostError extends Error {}
 
 class SettingsPersistenceError extends Error {
     constructor(cause: unknown) {
@@ -420,7 +422,20 @@ async function runSettingsTransaction<Schema extends TObject>(
         };
     }
 
-    await persistently(async () => writeTextAtomically(targetPaths.configPath, content));
+    try {
+        await writeTextAtomically(targetPaths.configPath, content, 0o600, () => {
+            if (lockState.compromised) throw new LockLostError();
+        });
+    } catch (cause: unknown) {
+        if (cause instanceof LockLostError) {
+            return {
+                status: "failed",
+                message: `The ${options.scope} settings lock was lost before publication.`,
+            };
+        }
+
+        throw new SettingsPersistenceError(cause);
+    }
 
     const nextRevision =
         options.scope === "global"
@@ -441,10 +456,28 @@ export async function updateSettingsTransaction<Schema extends TObject>(
         };
     }
 
-    const lockPaths =
+    const rawLockPaths =
         options.scope === "global"
             ? [options.paths.global.configPath]
-            : [options.paths.global.configPath, options.paths.project.configPath].sort();
+            : [options.paths.global.configPath, options.paths.project.configPath];
+
+    let lockPaths: string[];
+    try {
+        const identities = await Promise.all(rawLockPaths.map(resolveFileIdentity));
+        if (options.scope === "project" && new Set(identities).size !== identities.length) {
+            return {
+                status: "failed",
+                message: "The project and global settings resolve to the same file.",
+            };
+        }
+
+        lockPaths = [...new Set(identities)].sort();
+    } catch {
+        return {
+            status: "failed",
+            message: `The ${options.scope} settings transaction could not resolve its file paths.`,
+        };
+    }
 
     try {
         return await withInterprocessLocks(lockPaths, async (lockState) =>

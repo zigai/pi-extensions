@@ -71,6 +71,7 @@ class AnchoredOverlay implements Component {
     private readonly closeOverlay: () => void;
     private overlayHandle: OverlayHandle | undefined;
     private closed = false;
+    private disposed = false;
 
     constructor(
         tui: TUI,
@@ -122,22 +123,29 @@ class AnchoredOverlay implements Component {
     }
 
     render(width: number): readonly string[] {
+        if (this.closed || this.disposed) return [];
         return this.inner.render(width);
     }
 
     handleInput(data: string): void {
+        if (this.closed || this.disposed) return;
         this.inner.handleInput?.(data);
     }
 
     handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+        if (this.closed || this.disposed) return undefined;
         return this.inner.handleMouse?.(event);
     }
 
     invalidate(): void {
+        if (this.closed || this.disposed) return;
         this.inner.invalidate();
     }
 
     dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.closed = true;
         this.unsubscribeInput();
         this.inner.dispose?.();
     }
@@ -190,13 +198,17 @@ export async function openAnchoredOverlay(
             };
 
             const inner = await factory(tui, theme, keybindings, close, trigger);
+            if (state.closedBeforeReady) {
+                inner.dispose?.();
+                return {
+                    render: () => [],
+                    invalidate() {},
+                };
+            }
 
             wrapper = new AnchoredOverlay(tui, inner, dismissOnOutsideClick, () => {
                 done();
             });
-            if (state.closedBeforeReady) {
-                wrapper.close();
-            }
 
             return wrapper;
         },

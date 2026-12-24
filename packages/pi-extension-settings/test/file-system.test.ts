@@ -135,6 +135,12 @@ describe("file operations", () => {
         expect(writeTextAtomicallySync(path, "first\n")).toBe("unchanged");
         expect(writeTextAtomicallySync(path, "second\n")).toBe("updated");
         expect(readFileSync(path, "utf8")).toBe("second\n");
+
+        if (process.platform !== "win32") {
+            chmodSync(path, 0o600);
+            expect(writeTextAtomicallySync(path, "third\n")).toBe("updated");
+            expect(statSync(path).mode & 0o777).toBe(0o600);
+        }
     });
 
     it("throws for invalid parent paths", () => {

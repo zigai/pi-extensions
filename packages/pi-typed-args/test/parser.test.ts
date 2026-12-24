@@ -865,6 +865,30 @@ describe("parseTypedCommandArgs", () => {
         assert.deepEqual(parsedSetting, setting);
     });
 
+    it("round-trips multi-entry key-value values under occurrence: error", () => {
+        const keyValueCommand: RegisteredTypedCommand = {
+            ...command,
+            args: { setting: { type: "key-value", occurrence: "error" } },
+        };
+        const raw = serializeTypedCommandArgs(keyValueCommand, {
+            setting: { a: "1", b: "2" },
+        });
+        assert.equal(raw, "--setting=a=1,b=2");
+        const parsed = parseTypedCommandArgs(keyValueCommand, raw);
+        assert.deepEqual(parsed.issues, []);
+        assert.deepEqual(parsed.values.setting, { a: "1", b: "2" });
+    });
+
+    it("ignores invalid duplicate values under occurrence: first", () => {
+        const firstCommand: RegisteredTypedCommand = {
+            ...command,
+            args: { count: { type: "number", occurrence: "first" } },
+        };
+        const parsed = parseTypedCommandArgs(firstCommand, "--count=5 --count=invalid");
+        assert.deepEqual(parsed.issues, []);
+        assert.equal(parsed.values.count, 5);
+    });
+
     it("rejects collection values that the CLI representation cannot preserve", () => {
         const collectionCommand: RegisteredTypedCommand = {
             ...command,

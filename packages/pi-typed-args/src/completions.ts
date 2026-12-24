@@ -566,6 +566,10 @@ class CommandLineCompleter {
     private inlineFlagValueCompletion(
         mode: "async" | "sync",
     ): TypedCompletionItem[] | Promise<TypedCompletionItem[] | undefined> | undefined {
+        if (this.hasEndOfOptionsBeforeCurrentToken()) {
+            return undefined;
+        }
+
         if (!this.currentPrefix.startsWith("-")) {
             return undefined;
         }
@@ -622,6 +626,10 @@ class CommandLineCompleter {
     private valueCompletionForPreviousFlag(
         mode: "async" | "sync",
     ): TypedCompletionItem[] | Promise<TypedCompletionItem[] | undefined> | undefined {
+        if (this.hasEndOfOptionsBeforeCurrentToken()) {
+            return undefined;
+        }
+
         if (this.previousToken === undefined) {
             return undefined;
         }
@@ -648,15 +656,32 @@ class CommandLineCompleter {
             return undefined;
         }
 
+        let query = this.currentPrefix;
+        let valuePrefix = "";
+        if (supportsRepeatedCompletion(definition)) {
+            const commaIndex = this.currentPrefix.lastIndexOf(",");
+            if (commaIndex >= 0) {
+                query = this.currentPrefix.slice(commaIndex + 1);
+                valuePrefix = this.currentPrefix.slice(0, commaIndex + 1);
+            }
+        }
+
         const mapItems = (items: TypedCompletionItem[]): TypedCompletionItem[] | undefined => {
             if (items.length === 0) {
                 return undefined;
             }
 
-            return mapValueItemsForInsertion(items);
+            if (valuePrefix.length === 0) {
+                return mapValueItemsForInsertion(items);
+            }
+
+            return items.map((item) => ({
+                ...item,
+                value: `${valuePrefix}${completionInsertionValue(item.value)}`,
+            }));
         };
 
-        const items = this.argumentValueItemsForMode(definition, this.currentPrefix, mode);
+        const items = this.argumentValueItemsForMode(definition, query, mode);
         if (isPromiseLike(items)) {
             return items.then(mapItems);
         }
@@ -666,6 +691,15 @@ class CommandLineCompleter {
 
     private hasEndOfOptions(): boolean {
         return this.tokens.some((token) => token.quote === undefined && token.value === "--");
+    }
+
+    private hasEndOfOptionsBeforeCurrentToken(): boolean {
+        let earlier = this.tokens;
+        if (!endsWithWhitespace(this.argsBeforeCursor)) {
+            earlier = this.tokens.slice(0, -1);
+        }
+
+        return earlier.some((token) => token.quote === undefined && token.value === "--");
     }
 
     private providedArgumentNames(): Set<string> {
@@ -721,6 +755,10 @@ class CommandLineCompleter {
     }
 
     private currentTokenIsFlagValue(): boolean {
+        if (this.hasEndOfOptionsBeforeCurrentToken()) {
+            return false;
+        }
+
         const previousDefinition = this.flagDefinitionForToken(this.previousToken);
         return (
             previousDefinition !== undefined &&
@@ -817,7 +855,7 @@ class CommandLineCompleter {
     }
 
     private flagCompletionDecision(): CompletionDecision | undefined {
-        if (this.hasEndOfOptions()) {
+        if (this.hasEndOfOptionsBeforeCurrentToken()) {
             return undefined;
         }
 
