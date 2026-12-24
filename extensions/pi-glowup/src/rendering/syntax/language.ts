@@ -197,10 +197,10 @@ export function syntaxLanguageFromShebang(content: string | undefined): SyntaxLa
     return language === "text" ? undefined : language;
 }
 
-function environmentShebangCommand(arguments_: ReadonlyArray<string>): ReadonlyArray<string> {
+function environmentShebangCommand(words: ReadonlyArray<string>): ReadonlyArray<string> {
     let commandIndex = 0;
-    while (commandIndex < arguments_.length) {
-        const argument = arguments_[commandIndex];
+    while (commandIndex < words.length) {
+        const argument = words[commandIndex];
         if (argument === undefined) {
             return [];
         }
@@ -223,7 +223,7 @@ function environmentShebangCommand(arguments_: ReadonlyArray<string>): ReadonlyA
         break;
     }
 
-    return arguments_.slice(commandIndex);
+    return words.slice(commandIndex);
 }
 
 /** Infers syntax from a path first, then an extensionless file's shebang. */

@@ -54,8 +54,10 @@ type ChatTransitionPatchState = {
     enabled: boolean;
     readonly originalRender: ChatContainerPrototype["render"];
     readonly wrapperRender?: NonNullable<ChatContainerPrototype["render"]>;
-    readonly originalPrepare: ChatContainerPrototype[typeof TRANSCRIPT_PRESENTATION];
-    readonly wrapperPrepare: NonNullable<ChatContainerPrototype[typeof TRANSCRIPT_PRESENTATION]>;
+    readonly originalTranscriptPresentation: ChatContainerPrototype[typeof TRANSCRIPT_PRESENTATION];
+    readonly wrapperTranscriptPresentation: NonNullable<
+        ChatContainerPrototype[typeof TRANSCRIPT_PRESENTATION]
+    >;
 };
 
 type ChatContainerPrototype = {
@@ -380,10 +382,10 @@ function installChatPrototypePatch(container: ChatContainerPrototype): void {
     }
 
     const originalRender = container.render;
-    const originalPrepare = container[TRANSCRIPT_PRESENTATION];
+    const originalTranscriptPresentation = container[TRANSCRIPT_PRESENTATION];
     let nextState: ChatTransitionPatchState;
-    const wrapperPrepare = function (this: ChatContainerInstance): void {
-        originalPrepare?.call(this);
+    const wrapperTranscriptPresentation = function (this: ChatContainerInstance): void {
+        originalTranscriptPresentation?.call(this);
 
         if (!nextState.enabled) return;
 
@@ -398,10 +400,10 @@ function installChatPrototypePatch(container: ChatContainerPrototype): void {
     };
     const wrapperRender =
         originalRender !== undefined
-            ? createChatTransitionSeparatorWrapper(originalRender, wrapperPrepare)
+            ? createChatTransitionSeparatorWrapper(originalRender, wrapperTranscriptPresentation)
             : undefined;
 
-    container[TRANSCRIPT_PRESENTATION] = wrapperPrepare;
+    container[TRANSCRIPT_PRESENTATION] = wrapperTranscriptPresentation;
     if (wrapperRender !== undefined) {
         container.render = wrapperRender;
     }
@@ -409,8 +411,8 @@ function installChatPrototypePatch(container: ChatContainerPrototype): void {
     nextState = {
         enabled: true,
         originalRender,
-        originalPrepare,
-        wrapperPrepare,
+        originalTranscriptPresentation,
+        wrapperTranscriptPresentation,
     };
     if (wrapperRender !== undefined) {
         nextState = { ...nextState, wrapperRender };
@@ -452,13 +454,14 @@ function restoreChatTransitionPatch(container: ChatContainerPrototype): void {
 
     state.enabled = false;
     if (
-        container[TRANSCRIPT_PRESENTATION] !== state.wrapperPrepare ||
+        container[TRANSCRIPT_PRESENTATION] !== state.wrapperTranscriptPresentation ||
         (state.wrapperRender !== undefined && container.render !== state.wrapperRender)
     )
         return;
 
-    if (state.originalPrepare === undefined) delete container[TRANSCRIPT_PRESENTATION];
-    else container[TRANSCRIPT_PRESENTATION] = state.originalPrepare;
+    if (state.originalTranscriptPresentation === undefined)
+        delete container[TRANSCRIPT_PRESENTATION];
+    else container[TRANSCRIPT_PRESENTATION] = state.originalTranscriptPresentation;
 
     if (state.wrapperRender !== undefined) {
         if (state.originalRender === undefined) {
@@ -471,10 +474,10 @@ function restoreChatTransitionPatch(container: ChatContainerPrototype): void {
     delete container[CHAT_TRANSITION_PATCH_STATE_KEY];
 }
 
-function restoreAssistantMethod<TName extends "render" | "updateContent">(
+function restoreAssistantMethod<Name extends "render" | "updateContent">(
     prototype: AssistantRenderPrototype,
-    methodName: TName,
-    method: AssistantRenderPrototype[TName],
+    methodName: Name,
+    method: AssistantRenderPrototype[Name],
 ): void {
     if (method === undefined) {
         delete prototype[methodName];

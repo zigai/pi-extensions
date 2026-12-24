@@ -1,6 +1,6 @@
 import ansiStyles from "ansi-styles";
 import type { ThemedToken } from "shiki";
-import { colorBracketPairsInTokenRows } from "./brackets.ts";
+import { enhanceSyntaxTokenRows } from "./brackets.ts";
 
 type AnsiTokenStyle = {
     readonly color: string | undefined;
@@ -22,7 +22,7 @@ export function tokensToAnsiLines(
     tokenRows: ReadonlyArray<ReadonlyArray<ThemedToken>>,
     language?: string,
 ): string[] {
-    return colorBracketPairsInTokenRows(tokenRows, language).map(tokensToAnsiLine);
+    return enhanceSyntaxTokenRows(tokenRows, language).map(tokensToAnsiLine);
 }
 
 function tokensToAnsiLine(tokens: ReadonlyArray<ThemedToken>): string {

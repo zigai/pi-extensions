@@ -83,29 +83,29 @@ type Owner = {
 export type HighlightJob = {
     readonly id: string;
     readonly epoch: string;
-    readonly proven: boolean;
+    readonly submissionObserved: boolean;
     state?: "queued" | "running" | "waiting-capacity";
     readonly requests: Set<HighlightRequest>;
 };
 
 let epoch: string | undefined;
-let seq = 0;
-let nextRequest = 0;
-let nextOwner = 0;
-let nextJob = 0;
+let nextSequence = 0;
+let nextRequestId = 0;
+let nextOwnerId = 0;
+let nextJobId = 0;
 let generation = 0;
 let owners = new WeakMap<() => void, Owner>();
 let jobs = new WeakMap<Promise<string[]>, HighlightJob>();
-const pending = new Map<string, HighlightRequest>();
-const pendingStates = new Map<RequestState, number>();
+const pendingRequests = new Map<string, HighlightRequest>();
+const pendingCountsByState = new Map<RequestState, number>();
 let releasedOwners: FinalizationRegistry<{ epoch: string; ownerId: string }> | undefined;
-let componentRender: ComponentRender | undefined;
+let activeComponentRender: ComponentRender | undefined;
 
 function registerOwner(invalidate: () => void, ownerId: string): void {
     releasedOwners ??= new FinalizationRegistry((released) => {
         if (released.epoch !== epoch) return;
 
-        for (const request of pending.values()) {
+        for (const request of pendingRequests.values()) {
             if (request.ownerId === released.ownerId)
                 transitionHighlightRequest(request, "cancelled", "owner-released");
         }
@@ -145,15 +145,15 @@ function fields(request: HighlightRequest): DebugLogFields {
  * on every admission (readiness/capacity intentions need not fit in the work queue).
  * A complete observation starts at seq 1; a missing sequence is not proof of absence.
  */
-function ledger(): void {
-    if (!renderDiagnosticsEnabled() || nextRequest === 0) return;
+function publishLedger(): void {
+    if (!renderDiagnosticsEnabled() || nextRequestId === 0) return;
 
-    const throughSeq = seq;
-    const count = pending.size;
-    const states = Object.fromEntries(
-        [...pendingStates].sort(([first], [second]) => first.localeCompare(second)),
+    const throughSeq = nextSequence;
+    const count = pendingRequests.size;
+    const countsByState = Object.fromEntries(
+        [...pendingCountsByState].sort(([first], [second]) => first.localeCompare(second)),
     );
-    const sequence = ++seq;
+    const sequence = ++nextSequence;
 
     recordRenderEvent("syntax_request_ledger", () => ({
         schemaVersion: 1,
@@ -162,25 +162,25 @@ function ledger(): void {
         throughSeq,
         scope: "observed-requests",
         pendingCount: count,
-        pendingByState: states,
+        pendingByState: countsByState,
     }));
 }
 
-function countPending(state: RequestState, delta: number): void {
-    const count = (pendingStates.get(state) ?? 0) + delta;
-    if (count === 0) pendingStates.delete(state);
-    else pendingStates.set(state, count);
+function adjustPendingCount(state: RequestState, delta: number): void {
+    const count = (pendingCountsByState.get(state) ?? 0) + delta;
+    if (count === 0) pendingCountsByState.delete(state);
+    else pendingCountsByState.set(state, count);
 }
 
 function publish(request: HighlightRequest, reason?: string): void {
     const snapshot = fields(request);
-    const sequence = ++seq;
+    const sequence = ++nextSequence;
 
     recordRenderEvent("syntax_request", () => ({ ...snapshot, seq: sequence, reason }));
-    ledger();
+    publishLedger();
 }
 
-function live(request: HighlightRequest | undefined): request is HighlightRequest {
+function isLiveRequest(request: HighlightRequest | undefined): request is HighlightRequest {
     return request !== undefined && request.epoch === epoch && renderDiagnosticsEnabled();
 }
 
@@ -189,9 +189,9 @@ export function transitionHighlightRequest(
     state: RequestState,
     reason?: string,
 ): void {
-    if (!live(request) || request.terminal || request.state === state) return;
+    if (!isLiveRequest(request) || request.terminal || request.state === state) return;
 
-    countPending(request.state, -1);
+    adjustPendingCount(request.state, -1);
     request.state = state;
     request.terminal =
         state === "completed" ||
@@ -201,18 +201,18 @@ export function transitionHighlightRequest(
         state === "failed" ||
         state === "unsupported";
     if (request.terminal) {
-        pending.delete(request.requestId);
+        pendingRequests.delete(request.requestId);
         request.detach?.();
         delete request.detach;
-    } else countPending(state, 1);
+    } else adjustPendingCount(state, 1);
 
     publish(request, reason);
 }
 
-function ownerFor(invalidate: () => void): Owner {
+function ensureOwner(invalidate: () => void): Owner {
     let owner = owners.get(invalidate);
     if (owner === undefined) {
-        owner = { id: `o${++nextOwner}`, revision: 0, generation, requests: new Map() };
+        owner = { id: `o${++nextOwnerId}`, revision: 0, generation, requests: new Map() };
         owners.set(invalidate, owner);
         registerOwner(invalidate, owner.id);
     }
@@ -231,7 +231,7 @@ function ownerFor(invalidate: () => void): Owner {
 export function observeHighlightRevision(invalidate: () => void): void {
     if (!renderDiagnosticsEnabled()) return;
 
-    const owner = ownerFor(invalidate);
+    const owner = ensureOwner(invalidate);
     for (const request of owner.requests.values())
         transitionHighlightRequest(request, "superseded", "source-replaced");
 
@@ -251,7 +251,7 @@ export function beginHighlightRequest(
     if (!renderDiagnosticsEnabled() || code.length === 0) return undefined;
 
     let owner: Owner | undefined;
-    if (invalidate !== undefined) owner = ownerFor(invalidate);
+    if (invalidate !== undefined) owner = ensureOwner(invalidate);
 
     const codeHash = diagnosticCodeHash(code);
     const bytes = utf8Bytes(code);
@@ -273,7 +273,7 @@ export function beginHighlightRequest(
 
     const request: HighlightRequest = {
         epoch: currentEpoch(),
-        requestId: `r${++nextRequest}`,
+        requestId: `r${++nextRequestId}`,
         ownerId: owner?.id ?? null,
         revision: owner?.revision ?? 0,
         generation,
@@ -288,8 +288,8 @@ export function beginHighlightRequest(
     };
 
     owner?.requests.set(key, request);
-    pending.set(request.requestId, request);
-    countPending(request.state, 1);
+    pendingRequests.set(request.requestId, request);
+    adjustPendingCount(request.state, 1);
 
     let reason: string | undefined;
     if (existing?.terminal === true) reason = "resubmitted";
@@ -301,7 +301,7 @@ export function beginHighlightRequest(
 }
 
 export function observeComponentFormat(invalidate: () => void, observation: ComponentFormat): void {
-    if (componentRender === undefined || !renderDiagnosticsEnabled()) return;
+    if (activeComponentRender === undefined || !renderDiagnosticsEnabled()) return;
 
     const owner = owners.get(invalidate);
     const sourceHash = createHash("sha256").update(observation.source).digest("hex").slice(0, 16);
@@ -319,7 +319,7 @@ export function observeComponentFormat(invalidate: () => void, observation: Comp
         record = { ...record, outputHash };
     }
 
-    let current: ComponentRender | undefined = componentRender;
+    let current: ComponentRender | undefined = activeComponentRender;
     while (current !== undefined) {
         current.formats.push(record);
         current = current.previous;
@@ -327,7 +327,7 @@ export function observeComponentFormat(invalidate: () => void, observation: Comp
 }
 
 function observeRenderedRequest(request: HighlightRequest): void {
-    let current = componentRender;
+    let current = activeComponentRender;
     while (current !== undefined) {
         current.requests.add(request);
         current = current.previous;
@@ -346,17 +346,17 @@ export function observeHighlightComponentRender(
     const initialOwnerId = initialOwner?.id;
     const initialRevision = initialOwner?.revision;
     const observation: ComponentRender = {
-        previous: componentRender,
+        previous: activeComponentRender,
         requests: new Set(),
         formats: [],
     };
-    componentRender = observation;
+    activeComponentRender = observation;
 
     let lines: readonly string[];
     try {
         lines = component.render(width);
     } finally {
-        if (componentRender === observation) componentRender = observation.previous;
+        if (activeComponentRender === observation) activeComponentRender = observation.previous;
     }
 
     const owner = owners.get(invalidate);
@@ -373,7 +373,7 @@ export function observeHighlightComponentRender(
     const ownerId = owner.id;
     const revision = owner.revision;
     const currentGeneration = generation;
-    const sequence = ++seq;
+    const sequence = ++nextSequence;
     const monotonicNs = process.hrtime.bigint().toString();
     const lineHashes = lines.map((line) =>
         createHash("sha256").update(stripVTControlCharacters(line)).digest("hex").slice(0, 16),
@@ -426,7 +426,7 @@ export function useHighlightRequest(
     request: HighlightRequest | undefined,
     reason: "cache" | "invalidation",
 ): void {
-    if (!live(request)) return;
+    if (!isLiveRequest(request)) return;
     if (reason === "cache") transitionHighlightRequest(request, "cached-adopted", "cache");
 
     // A later cache return is a fresh availability fact, not a rewrite of an earlier
@@ -439,7 +439,7 @@ export function useHighlightRequest(
         return;
 
     const snapshot = fields(request);
-    const sequence = ++seq;
+    const sequence = ++nextSequence;
 
     recordRenderEvent("syntax_request_use", () => ({ ...snapshot, seq: sequence, reason }));
 }
@@ -452,8 +452,8 @@ export function cancelHighlightRequests(reason: string, preserveReady = false): 
 
     const currentGeneration = generation;
 
-    if (nextRequest > 0) {
-        const sequence = ++seq;
+    if (nextRequestId > 0) {
+        const sequence = ++nextSequence;
         const observationEpoch = currentEpoch();
 
         recordRenderEvent("syntax_generation", () => ({
@@ -467,7 +467,7 @@ export function cancelHighlightRequests(reason: string, preserveReady = false): 
         }));
     }
 
-    for (const request of pending.values()) {
+    for (const request of pendingRequests.values()) {
         if (preserveReady && request.state === "waiting-ready") continue;
 
         let state: TerminalState = "cancelled";
@@ -475,8 +475,8 @@ export function cancelHighlightRequests(reason: string, preserveReady = false): 
         transitionHighlightRequest(request, state, reason);
     }
 
-    // Keep callback IDs/revisions stable; ownerFor prunes old results lazily.
-    ledger();
+    // Keep callback IDs/revisions stable; ensureOwner prunes old results lazily.
+    publishLedger();
 }
 
 export function observedHighlightJob(
@@ -488,14 +488,14 @@ export function observedHighlightJob(
 
 export function createHighlightJob(
     request: HighlightRequest | undefined,
-    proven = true,
+    submissionObserved = true,
 ): HighlightJob | undefined {
-    if (!live(request) || request.terminal) return undefined;
+    if (!isLiveRequest(request) || request.terminal) return undefined;
 
     const job: HighlightJob = {
-        id: `j${++nextJob}`,
+        id: `j${++nextJobId}`,
         epoch: currentEpoch(),
-        proven,
+        submissionObserved,
         requests: new Set(),
     };
     joinHighlightJob(job, request);
@@ -509,7 +509,7 @@ export function joinHighlightJob(
 ): void {
     if (
         job === undefined ||
-        !live(request) ||
+        !isLiveRequest(request) ||
         request.terminal ||
         job.epoch !== epoch ||
         job.requests.has(request)
@@ -519,7 +519,7 @@ export function joinHighlightJob(
     job.requests.add(request);
     request.jobId = job.id;
     request.jobObservation = "late";
-    if (job.proven) {
+    if (job.submissionObserved) {
         request.jobObservation = "submission";
         request.attempt += 1;
     }
@@ -539,7 +539,7 @@ export function highlightJobState(
 
     job.state = state;
     for (const request of job.requests) {
-        if (live(request) && !request.terminal && request.state === state)
+        if (isLiveRequest(request) && !request.terminal && request.state === state)
             publish(request, "retry");
         else transitionHighlightRequest(request, state);
     }
@@ -554,7 +554,7 @@ export function finishHighlightJob(
     if (job === undefined || job.epoch !== epoch) return;
 
     for (const request of job.requests) {
-        if (state === "completed" && !job.proven)
+        if (state === "completed" && !job.submissionObserved)
             transitionHighlightRequest(request, "completed", "late-result-available");
         else transitionHighlightRequest(request, state, reason);
 
@@ -567,7 +567,7 @@ export function finishHighlightJob(
 export function failHighlightReadiness(language: string | undefined, reason: string): void {
     if (!renderDiagnosticsEnabled()) return;
 
-    for (const request of pending.values()) {
+    for (const request of pendingRequests.values()) {
         if (
             request.state === "waiting-ready" &&
             (language === undefined || request.language === language)
@@ -581,13 +581,13 @@ onRenderDiagnosticsReset(() => {
     owners = new WeakMap();
     releasedOwners = undefined;
     jobs = new WeakMap();
-    pending.clear();
-    pendingStates.clear();
+    pendingRequests.clear();
+    pendingCountsByState.clear();
     epoch = undefined;
-    seq = 0;
-    nextOwner = 0;
-    nextRequest = 0;
-    nextJob = 0;
+    nextSequence = 0;
+    nextOwnerId = 0;
+    nextRequestId = 0;
+    nextJobId = 0;
     generation = 0;
-    componentRender = undefined;
+    activeComponentRender = undefined;
 });

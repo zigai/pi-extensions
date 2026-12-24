@@ -14,9 +14,9 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {
-    createDefaultGlowupConfig,
+    defaultGlowupConfig,
     getGlowupDiagnosticsDirectory,
-    readGlowupConfig,
+    loadGlowupConfig,
     getGlowupFormatterCacheDirectory,
 } from "../config/load.ts";
 import { type GlowupConfig } from "../config/normalize.ts";
@@ -32,7 +32,7 @@ import {
 } from "../diagnostics/render-events.ts";
 import {
     configDiagnostics,
-    createDiagnosticSnapshot,
+    createDiagnosticRecorder,
     detailsDiagnostics,
     textByteLength,
     valueKind,
@@ -83,10 +83,8 @@ import {
 } from "./patches/tool-execution-patch.ts";
 import { configureWorkingWidgetSpacingPatch } from "./patches/working-widget-spacing.ts";
 import {
-    clearToolRows,
+    ToolRowRegistry,
     installExplorationSession,
-    observeToolRow,
-    refreshToolRows,
     restoreExplorationSession,
 } from "./session.ts";
 import { createSyntaxLifecycle } from "./syntax-lifecycle.ts";
@@ -156,15 +154,15 @@ function scriptBlockFormatter(
 type SessionResources = {
     readonly phase: "owned";
     formatter: ScriptBlockFormatter | undefined;
-    assistantStreaming: Awaited<ReturnType<typeof installAssistantStreaming>> | undefined;
-    streamingPolicy: { dispose(): void } | undefined;
-    restoreAbort: AbortController | undefined;
+    assistantStreamingHandle: Awaited<ReturnType<typeof installAssistantStreaming>> | undefined;
+    streamingPolicyHandle: { dispose(): void } | undefined;
+    restoreAbortController: AbortController | undefined;
     stopObservingRendering: (() => void) | undefined;
 };
 
 type SessionOwner = {
     readonly generation: number;
-    readonly controller: AbortController;
+    readonly sessionAbortController: AbortController;
     readonly codeStreams: CodeStreamStore;
 
     resources:
@@ -223,47 +221,45 @@ function attemptSessionCleanup(action: () => void, failures: Set<unknown>): void
 function createSessionOwner(generation: number): SessionOwner {
     return {
         generation,
-        controller: new AbortController(),
+        sessionAbortController: new AbortController(),
         codeStreams: createCodeStreamStore(),
         resources: {
             phase: "owned",
             formatter: undefined,
-            assistantStreaming: undefined,
-            streamingPolicy: undefined,
-            restoreAbort: undefined,
+            assistantStreamingHandle: undefined,
+            streamingPolicyHandle: undefined,
+            restoreAbortController: undefined,
             stopObservingRendering: undefined,
         },
     };
 }
 
-export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
-    if (Object.getOwnPropertyDescriptor(pi, EXTENSION_LOADED_KEY)?.value === true) {
-        return;
-    }
-
-    Reflect.set(pi, EXTENSION_LOADED_KEY, true);
-
-    let session: SessionLifecycle = { phase: "registered", owner: createSessionOwner(0) };
+class SessionLifecycleController {
+    private session: SessionLifecycle = { phase: "registered", owner: createSessionOwner(0) };
 
     // Assistant patch installation is serialized independently of session ownership.
     // A retired attempt may finish installing, but can only dispose its late handle.
-    let assistantActivation: Promise<void> = Promise.resolve();
-    let shutdownBarrier: Promise<void> = Promise.resolve();
-    const retiringSessions = new Set<Promise<void>>();
+    private assistantActivation: Promise<void> = Promise.resolve();
+    private shutdownBarrier: Promise<void> = Promise.resolve();
+    private readonly retiringSessions = new Set<Promise<void>>();
 
-    function sessionGeneration(): number {
-        if (session.phase === "shutting-down" || session.phase === "stopped")
-            return session.generation;
-
-        return session.owner.generation;
+    currentOwner(): SessionOwner {
+        return this.session.owner;
     }
 
-    function currentSessionResources(owner: SessionOwner): SessionResources | undefined {
+    generation(): number {
+        if (this.session.phase === "shutting-down" || this.session.phase === "stopped")
+            return this.session.generation;
+
+        return this.session.owner.generation;
+    }
+
+    resources(owner: SessionOwner): SessionResources | undefined {
         if (
-            session.phase === "shutting-down" ||
-            session.phase === "stopped" ||
-            session.owner !== owner ||
-            owner.controller.signal.aborted ||
+            this.session.phase === "shutting-down" ||
+            this.session.phase === "stopped" ||
+            this.session.owner !== owner ||
+            owner.sessionAbortController.signal.aborted ||
             owner.resources.phase !== "owned"
         )
             return undefined;
@@ -271,33 +267,65 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         return owner.resources;
     }
 
-    function isCurrentSession(owner: SessionOwner): boolean {
-        return currentSessionResources(owner) !== undefined;
+    isCurrent(owner: SessionOwner): boolean {
+        return this.resources(owner) !== undefined;
     }
 
-    async function retireSession(owner: SessionOwner): Promise<void> {
+    beginReset() {
+        const predecessor = this.session.owner;
+        const owner = createSessionOwner(this.generation() + 1);
+        this.session = { phase: "resetting", owner };
+        return { predecessor, owner };
+    }
+
+    markActivating(owner: SessionOwner): void {
+        this.session = { phase: "activating", owner };
+    }
+
+    markActive(owner: SessionOwner): void {
+        this.session = { phase: "active", owner };
+    }
+
+    async awaitShutdownBarrier(): Promise<void> {
+        await this.shutdownBarrier;
+    }
+
+    enqueueAssistantActivation(task: () => Promise<void>, onError: () => void): Promise<void> {
+        this.assistantActivation = this.assistantActivation.then(task).catch(onError);
+        return this.assistantActivation;
+    }
+
+    pendingAssistantActivation(): Promise<void> {
+        return this.assistantActivation;
+    }
+
+    pendingRetirements(): ReadonlyArray<Promise<void>> {
+        return [...this.retiringSessions];
+    }
+
+    async retire(owner: SessionOwner): Promise<void> {
         const resources = owner.resources;
         if (resources.phase === "retiring") return resources.completion;
         if (resources.phase === "retired") return;
 
         const retirement = createSessionCleanup("Session resource retirement failed");
         owner.resources = { phase: "retiring", completion: retirement.completion };
-        retiringSessions.add(retirement.completion);
+        this.retiringSessions.add(retirement.completion);
 
         const failures = new Set<unknown>();
         for (const release of [
-            () => owner.controller.abort(),
+            () => owner.sessionAbortController.abort(),
             () => resources.stopObservingRendering?.(),
-            () => resources.restoreAbort?.abort(),
-            () => resources.streamingPolicy?.dispose(),
-            () => resources.assistantStreaming?.dispose(),
+            () => resources.restoreAbortController?.abort(),
+            () => resources.streamingPolicyHandle?.dispose(),
+            () => resources.assistantStreamingHandle?.dispose(),
             () => owner.codeStreams.clear(),
         ])
             attemptSessionCleanup(release, failures);
 
         const retired = (): void => {
             owner.resources = { phase: "retired" };
-            retiringSessions.delete(retirement.completion);
+            this.retiringSessions.delete(retirement.completion);
             retirement.finish(failures);
         };
 
@@ -318,6 +346,71 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         return retirement.completion;
     }
 
+    beginShutdown():
+        | { readonly status: "already-shutting-down"; readonly completion: Promise<void> }
+        | { readonly status: "already-stopped" }
+        | {
+              readonly status: "started";
+              readonly owner: SessionOwner;
+              readonly generation: number;
+              readonly previousShutdown: Promise<void>;
+              readonly shutdown: SessionCleanup;
+          } {
+        if (this.session.phase === "shutting-down")
+            return { status: "already-shutting-down", completion: this.session.completion };
+        if (this.session.phase === "stopped") return { status: "already-stopped" };
+
+        const owner = this.session.owner;
+        const generation = this.generation() + 1;
+        const previousShutdown = this.shutdownBarrier;
+        const shutdown = createSessionCleanup("Session shutdown failed");
+        this.session = {
+            phase: "shutting-down",
+            generation,
+            owner,
+            completion: shutdown.completion,
+        };
+
+        // Callers still receive cleanup failures, but later activations wait on a
+        // non-rejecting ordering barrier rather than inheriting an old failure.
+        this.shutdownBarrier = shutdown.completion.then(
+            () => {},
+            () => {},
+        );
+
+        return { status: "started", owner, generation, previousShutdown, shutdown };
+    }
+
+    matchingShutdown(owner: SessionOwner, generation: number): SessionLifecycle | undefined {
+        if (
+            this.session.phase !== "shutting-down" ||
+            this.session.owner !== owner ||
+            this.session.generation !== generation
+        )
+            return undefined;
+
+        return this.session;
+    }
+
+    isSameLifecycle(expected: SessionLifecycle): boolean {
+        return this.session === expected;
+    }
+
+    markStopped(owner: SessionOwner, generation: number): void {
+        this.session = { phase: "stopped", generation, owner };
+    }
+}
+
+export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
+    if (Object.getOwnPropertyDescriptor(pi, EXTENSION_LOADED_KEY)?.value === true) {
+        return;
+    }
+
+    Reflect.set(pi, EXTENSION_LOADED_KEY, true);
+
+    const lifecycle = new SessionLifecycleController();
+
+    const toolRows = new ToolRowRegistry();
     const streamCode: CodePreview = (input) => presentGlowupContent({ ...input, kind: "code" });
     const streamingToolCallIds = new Set<string>();
     const isStreamingCall = (toolCallId: string): boolean => streamingToolCallIds.has(toolCallId);
@@ -326,14 +419,14 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         completed = [...streamingToolCallIds],
     ): void => {
         for (const toolCallId of completed) streamingToolCallIds.delete(toolCallId);
-        for (const toolCallId of completed) refreshToolRows(ctx, toolCallId);
+        for (const toolCallId of completed) toolRows.refresh(ctx, toolCallId);
     };
 
     const edit = createNativeEditFeature();
     const bash = createNativeBashFeature(
         () => formatter,
         async (input, backend, options) =>
-            session.owner.codeStreams.formatEmbedded(input, backend, options),
+            lifecycle.currentOwner().codeStreams.formatEmbedded(input, backend, options),
     );
     const codemode = createCodemodePreview(() => formatter);
     const deletion = createNativeDeleteFeature();
@@ -352,20 +445,20 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         exploration,
     });
 
-    const { diagnosticSnapshot, recordBuiltInRender } = createDiagnosticSnapshot({
+    const { diagnosticSnapshot, recordBuiltInRender } = createDiagnosticRecorder({
         edit,
         bash,
         exploration,
     });
 
     const clearSessionState = async (owner: SessionOwner): Promise<void> => {
-        const retirement = retireSession(owner);
+        const retirement = lifecycle.retire(owner);
         const failures = new Set<unknown>();
         for (const clear of [
             () => configureRetainedOutputDiagnostics(undefined),
             () => syntax.cancel(),
             clearProtocolRenderingState,
-            clearToolRows,
+            () => toolRows.clear(),
             () => streamingToolCallIds.clear(),
             () => edit.clear(),
             () => bash.clear(),
@@ -380,7 +473,7 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         // Overlapping resets must drain all retired stores, even after one fails.
         const outcomes = await Promise.allSettled([
             retirement,
-            ...retiringSessions,
+            ...lifecycle.pendingRetirements(),
             bash.settled(),
         ]);
         for (const outcome of outcomes)
@@ -390,9 +483,9 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     };
 
     const reportWarning = (message: string): void => reportExtensionDiagnostic(message);
-    let config = createDefaultGlowupConfig(reportWarning);
+    let config = defaultGlowupConfig(reportWarning);
     const debugLogger = new DebugFileLogger({
-        extensionDirectory: getGlowupDiagnosticsDirectory(),
+        diagnosticsDirectory: getGlowupDiagnosticsDirectory(),
         reportWarning,
     });
     const configureDebugLog = (nextConfig: GlowupConfig): void => {
@@ -414,10 +507,11 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     let extensionLoadedRecorded = false;
 
     const syntax = createSyntaxLifecycle({
-        generation: sessionGeneration,
+        generation: () => lifecycle.generation(),
         debugLogger,
         diagnosticSnapshot,
         reportWarning,
+        toolRows,
     });
     const { startPendingSyntaxHighlighting, scheduleSyntaxHighlighting } = syntax;
 
@@ -428,15 +522,15 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         configureToolCallIndicator(config.toolCallIndicator);
         configureDebugLog(config);
         configureRetainedOutputDiagnostics((diagnostic) => {
-            const owner = session.owner;
+            const owner = lifecycle.currentOwner();
 
             queueMicrotask(() => {
-                if (isCurrentSession(owner)) debugLogger.record("retained_output", diagnostic);
+                if (lifecycle.isCurrent(owner)) debugLogger.record("retained_output", diagnostic);
             });
         });
         formatter = scriptBlockFormatter(config, reportWarning);
 
-        const resources = currentSessionResources(session.owner);
+        const resources = lifecycle.resources(lifecycle.currentOwner());
         if (resources !== undefined) resources.formatter = formatter;
 
         configureAssistantSeparatorPatch(config.patches.assistantSeparator);
@@ -479,7 +573,7 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         configureBuiltInToolRendererPatch(true, {
             isStreamingCall,
             observeRow: (row, toolCallId, toolName) => {
-                observeToolRow(row);
+                toolRows.observe(row);
 
                 // Boundaries must follow completed argument order, not constructor order.
                 // Still retain incomplete rows so message/turn end can release held previews.
@@ -553,7 +647,7 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     };
 
     const restoreBashPreviews = (ctx: ExtensionContext, owner: SessionOwner): void => {
-        const resources = currentSessionResources(owner);
+        const resources = lifecycle.resources(owner);
         if (resources === undefined || formatter === undefined || config.streaming.code !== "token")
             return;
 
@@ -584,15 +678,15 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
 
         const controller = new AbortController();
 
-        resources.restoreAbort?.abort();
-        resources.restoreAbort = controller;
+        resources.restoreAbortController?.abort();
+        resources.restoreAbortController = controller;
 
         void bash.restore({
             calls: calls(),
             formatter,
             signal: controller.signal,
-            isCurrent: () => isCurrentSession(owner) && !controller.signal.aborted,
-            invalidate: (toolCallId) => refreshToolRows(ctx, toolCallId),
+            isCurrent: () => lifecycle.isCurrent(owner) && !controller.signal.aborted,
+            invalidate: (toolCallId) => toolRows.refresh(ctx, toolCallId),
         });
     };
 
@@ -625,20 +719,20 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     });
 
     pi.on("agent_end", async (_event, ctx) => {
-        const owner = session.owner;
+        const owner = lifecycle.currentOwner();
         const completed = [...streamingToolCallIds];
 
         // Final publication may still be queued from the last argument render.
         // Rebuild after that microtask batch, not inside its pending completion.
         await setImmediate();
 
-        if (isCurrentSession(owner)) finishToolArguments(ctx, completed);
+        if (lifecycle.isCurrent(owner)) finishToolArguments(ctx, completed);
     });
 
     // Only mutation calls wait for asynchronous preimage capture.
     pi.on("tool_call", (event, ctx): Promise<void> | undefined => {
-        const owner = session.owner;
-        if (!isCurrentSession(owner)) return undefined;
+        const owner = lifecycle.currentOwner();
+        if (!lifecycle.isCurrent(owner)) return undefined;
 
         startPendingSyntaxHighlighting();
 
@@ -679,8 +773,8 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                     toolCallId: event.toolCallId,
                     code,
                     formatter,
-                    isCurrent: () => isCurrentSession(owner),
-                    invalidate: () => refreshToolRows(ctx, event.toolCallId),
+                    isCurrent: () => lifecycle.isCurrent(owner),
+                    invalidate: () => toolRows.refresh(ctx, event.toolCallId),
                 });
             }
         }
@@ -698,8 +792,8 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                 command,
                 formatter,
                 signal: ctx.signal,
-                isCurrent: () => isCurrentSession(owner),
-                invalidate: () => refreshToolRows(ctx, event.toolCallId),
+                isCurrent: () => lifecycle.isCurrent(owner),
+                invalidate: () => toolRows.refresh(ctx, event.toolCallId),
             });
 
             debugLogger.record("script_preview_remembered", () => ({
@@ -713,8 +807,8 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     });
 
     pi.on("tool_result", async (event, ctx) => {
-        const owner = session.owner;
-        if (!isCurrentSession(owner)) return undefined;
+        const owner = lifecycle.currentOwner();
+        if (!lifecycle.isCurrent(owner)) return undefined;
 
         let scheduledFormattedPreview = false;
         let storedEditPreview = false;
@@ -730,8 +824,8 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                     code,
                     formatter,
                     completed: true,
-                    isCurrent: () => isCurrentSession(owner),
-                    invalidate: () => refreshToolRows(ctx, event.toolCallId),
+                    isCurrent: () => lifecycle.isCurrent(owner),
+                    invalidate: () => toolRows.refresh(ctx, event.toolCallId),
                 });
             }
         }
@@ -747,8 +841,8 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                     command,
                     formatter,
                     signal: ctx.signal,
-                    isCurrent: () => isCurrentSession(owner),
-                    invalidate: () => refreshToolRows(ctx, event.toolCallId),
+                    isCurrent: () => lifecycle.isCurrent(owner),
+                    invalidate: () => toolRows.refresh(ctx, event.toolCallId),
                 });
             }
         }
@@ -763,7 +857,7 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                 diffDetailsParser.parse(event.details),
             );
 
-            if (!isCurrentSession(owner)) return undefined;
+            if (!lifecycle.isCurrent(owner)) return undefined;
         }
 
         const completedDiff =
@@ -800,11 +894,9 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     });
 
     pi.on("session_start", async (_event, ctx) => {
-        const predecessor = session.owner;
-        const owner = createSessionOwner(sessionGeneration() + 1);
-        session = { phase: "resetting", owner };
+        const { predecessor, owner } = lifecycle.beginReset();
 
-        const nextConfig = readGlowupConfig(
+        const nextConfig = loadGlowupConfig(
             { cwd: ctx.cwd, reportWarning },
             { includeProjectConfig: ctx.isProjectTrusted() },
         );
@@ -823,14 +915,14 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
 
         await clearSessionState(predecessor);
 
-        if (!isCurrentSession(owner)) return;
+        if (!lifecycle.isCurrent(owner)) return;
 
         // A new activation must not race a prior shutdown's global syntax disposal.
-        await shutdownBarrier;
+        await lifecycle.awaitShutdownBarrier();
 
-        if (!isCurrentSession(owner)) return;
+        if (!lifecycle.isCurrent(owner)) return;
 
-        session = { phase: "activating", owner };
+        lifecycle.markActivating(owner);
         restoreExplorationSession(exploration, ctx.sessionManager);
         debugLogger.record("session_start", () => ({
             phase: "after_reset",
@@ -845,24 +937,25 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         }
 
         // Presentation listeners may synchronously reset or shut down the session.
-        if (!isCurrentSession(owner)) return;
+        if (!lifecycle.isCurrent(owner)) return;
 
         applyConfig(nextConfig);
 
-        const resources = currentSessionResources(owner);
+        const resources = lifecycle.resources(owner);
         if (resources === undefined) return;
 
-        const presentation = createStreamingPresentation(() => ({
+        const streamingPresentation = createStreamingPresentation(() => ({
             prose: nextConfig.streaming.prose,
             code: nextConfig.streaming.code,
             streams: owner.codeStreams,
             formatter: resources.formatter,
         }));
-        if (ctx.hasUI) resources.streamingPolicy = registerGlowupStreamingPolicy(presentation);
+        if (ctx.hasUI)
+            resources.streamingPolicyHandle = registerGlowupStreamingPolicy(streamingPresentation);
 
-        assistantActivation = assistantActivation
-            .then(async () => {
-                if (!isCurrentSession(owner) || !ctx.hasUI) return;
+        await lifecycle.enqueueAssistantActivation(
+            async () => {
+                if (!lifecycle.isCurrent(owner) || !ctx.hasUI) return;
 
                 if (nextConfig.streaming.prose === "token" && nextConfig.streaming.code === "token")
                     return;
@@ -874,39 +967,39 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
                     streams: owner.codeStreams,
                     ...(resources.formatter !== undefined && { formatter: resources.formatter }),
                     invalidate: () => {
-                        if (isCurrentSession(owner))
+                        if (lifecycle.isCurrent(owner))
                             ctx.ui.setStatus("glowup-streaming", undefined);
                     },
                 });
-                const current = currentSessionResources(owner);
+                const current = lifecycle.resources(owner);
                 if (current === undefined) {
                     handle.dispose();
                     return;
                 }
 
-                current.assistantStreaming = handle;
-            })
-            .catch(() => {
-                if (isCurrentSession(owner))
+                current.assistantStreamingHandle = handle;
+            },
+            () => {
+                if (lifecycle.isCurrent(owner))
                     reportWarning("[pi-glowup] Assistant streaming activation failed.");
-            });
-        await assistantActivation;
+            },
+        );
 
         // Every post-await publication belongs to this attempt, not just the patch handle.
-        if (!isCurrentSession(owner)) return;
+        if (!lifecycle.isCurrent(owner)) return;
 
-        session = { phase: "active", owner };
+        lifecycle.markActive(owner);
 
         if (ctx.hasUI)
             resources.stopObservingRendering = observeGlowupRendering(() => {
-                if (!isCurrentSession(owner)) return;
+                if (!lifecycle.isCurrent(owner)) return;
 
                 applyConfig(nextConfig);
-                refreshToolRows(ctx);
+                toolRows.refresh(ctx);
             });
 
         restoreBashPreviews(ctx, owner);
-        refreshToolRows(ctx);
+        toolRows.refresh(ctx);
 
         scheduleSyntaxHighlighting({ config: nextConfig, cwd: ctx.cwd, reportWarning }, ctx);
         debugLogger.record("session_start", () => ({
@@ -916,13 +1009,13 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
     });
 
     pi.on("session_tree", (_event, ctx) => {
-        const owner = session.owner;
-        const resources = currentSessionResources(owner);
+        const owner = lifecycle.currentOwner();
+        const resources = lifecycle.resources(owner);
         if (resources === undefined) return;
 
         owner.codeStreams.clear();
         finishToolArguments(ctx);
-        resources.restoreAbort?.abort();
+        resources.restoreAbortController?.abort();
         restoreBashPreviews(ctx, owner);
     });
 
@@ -945,14 +1038,8 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
         generation: number,
         failures: Set<unknown>,
     ): void {
-        if (
-            session.phase !== "shutting-down" ||
-            session.owner !== owner ||
-            session.generation !== generation
-        )
-            return;
-
-        const stopping = session;
+        const stopping = lifecycle.matchingShutdown(owner, generation);
+        if (stopping === undefined) return;
 
         attemptSessionCleanup(
             () =>
@@ -963,33 +1050,22 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
             failures,
         );
 
-        if (session !== stopping) return;
+        if (!lifecycle.isSameLifecycle(stopping)) return;
 
         attemptSessionCleanup(() => configureRenderDiagnostics(undefined), failures);
 
-        if (session !== stopping) return;
+        if (!lifecycle.isSameLifecycle(stopping)) return;
 
         Reflect.set(pi, EXTENSION_LOADED_KEY, false);
-        session = { phase: "stopped", generation, owner };
+        lifecycle.markStopped(owner, generation);
     }
 
     pi.on("session_shutdown", async () => {
-        if (session.phase === "shutting-down") return session.completion;
-        if (session.phase === "stopped") return;
+        const started = lifecycle.beginShutdown();
+        if (started.status === "already-shutting-down") return started.completion;
+        if (started.status === "already-stopped") return;
 
-        const owner = session.owner;
-        const generation = sessionGeneration() + 1;
-        const previousShutdown = shutdownBarrier;
-        const shutdown = createSessionCleanup("Session shutdown failed");
-        session = { phase: "shutting-down", generation, owner, completion: shutdown.completion };
-
-        // Callers still receive cleanup failures, but later activations wait on a
-        // non-rejecting ordering barrier rather than inheriting an old failure.
-        shutdownBarrier = shutdown.completion.then(
-            () => {},
-            () => {},
-        );
-
+        const { owner, generation, previousShutdown, shutdown } = started;
         const failures = new Set<unknown>();
 
         attemptSessionCleanup(() => debugLogger.stopMemorySampling(), failures);
@@ -1018,7 +1094,7 @@ export function installGlowup(pi: Pick<ExtensionAPI, "on">): void {
             for (const settle of [
                 async () => cleanup,
                 async () => syntax.settle(),
-                async () => assistantActivation,
+                async () => lifecycle.pendingAssistantActivation(),
                 async () => previousShutdown,
                 disposeSyntaxHighlighting,
             ]) {

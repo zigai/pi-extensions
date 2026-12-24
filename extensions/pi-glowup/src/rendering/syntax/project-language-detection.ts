@@ -39,7 +39,7 @@ export type ProjectLanguageDetectionStoppedReason = "directory-limit" | "file-li
 export type ProjectLanguageDetectionOptions = {
     readonly maxFiles?: number;
     readonly maxDirectories?: number;
-    readonly maxMillis?: number;
+    readonly maxMs?: number;
 
     /** Stops the scan before the next directory batch; the partial result is meant to be discarded. */
     readonly isCancelled?: () => boolean;
@@ -60,7 +60,7 @@ export async function detectProjectSyntaxLanguages(
 ): Promise<ProjectLanguageDetectionResult> {
     const maxFiles = options.maxFiles ?? DEFAULT_MAX_PROJECT_LANGUAGE_SCAN_FILES;
     const maxDirectories = options.maxDirectories ?? DEFAULT_MAX_PROJECT_LANGUAGE_SCAN_DIRECTORIES;
-    const maxMillis = options.maxMillis ?? DEFAULT_MAX_PROJECT_LANGUAGE_SCAN_MS;
+    const maxMs = options.maxMs ?? DEFAULT_MAX_PROJECT_LANGUAGE_SCAN_MS;
     const startedAtMs = Date.now();
     const languages = new Set<SyntaxLanguage>();
     const pendingDirectories = [path.resolve(cwd)];
@@ -73,7 +73,7 @@ export async function detectProjectSyntaxLanguages(
     while (stoppedReason === undefined && nextDirectoryIndex < pendingDirectories.length) {
         if (options.isCancelled?.() === true) break;
 
-        if (Date.now() - startedAtMs > maxMillis) {
+        if (Date.now() - startedAtMs > maxMs) {
             stoppedReason = "time-limit";
             break;
         }

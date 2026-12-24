@@ -79,7 +79,7 @@ beforeEach(() => {
         streaming: { prose: "sentence", code: "block" },
         scriptPreview: { formatters: {} },
     });
-    vi.spyOn(configuration, "readGlowupConfig").mockReturnValue(config);
+    vi.spyOn(configuration, "loadGlowupConfig").mockReturnValue(config);
     vi.spyOn(syntaxLifecycle, "createSyntaxLifecycle").mockReturnValue({
         startPendingSyntaxHighlighting: vi.fn<() => void>(),
         scheduleSyntaxHighlighting: schedule,
@@ -118,7 +118,7 @@ describe("session activation ownership", () => {
             const earlier = pi.start(ctx);
             await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
             const latest = pi.start(ctx);
-            await vi.waitFor(() => expect(configuration.readGlowupConfig).toHaveBeenCalledTimes(2));
+            await vi.waitFor(() => expect(configuration.loadGlowupConfig).toHaveBeenCalledTimes(2));
             first.resolve({ dispose: staleDispose });
             await Promise.all([earlier, latest]);
 

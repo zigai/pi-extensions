@@ -46,10 +46,10 @@ export function trimEdgeBlankLines(lines: ReadonlyArray<string>): string[] {
 
 type CollapsedTextPreview =
     | {
-          readonly isEmpty: true;
+          readonly empty: true;
       }
     | {
-          readonly isEmpty: false;
+          readonly empty: false;
           readonly lines: ReadonlyArray<string>;
           readonly sourceIndices: ReadonlyArray<number | undefined>;
       };
@@ -70,7 +70,7 @@ export function collapsedPreviewLinesFromText(
     mode: "headTail" | "head" | "hidden",
 ): CollapsedTextPreview {
     if (mode === "hidden") {
-        return { isEmpty: false, lines: [], sourceIndices: [] };
+        return { empty: false, lines: [], sourceIndices: [] };
     }
 
     const normalized = normalizeOutputText(text);
@@ -167,7 +167,7 @@ export function collapsedPreviewLinesFromText(
     });
 
     if (lineCount === 0) {
-        return { isEmpty: true };
+        return { empty: true };
     }
 
     const materialize = ({ start, end }: PreviewLine): string =>
@@ -175,7 +175,7 @@ export function collapsedPreviewLinesFromText(
 
     if (lineCount <= retainedLineBudget) {
         return {
-            isEmpty: false,
+            empty: false,
             lines: allLines.map(materialize),
             sourceIndices: allLines.map(({ index }) => index),
         };
@@ -183,14 +183,14 @@ export function collapsedPreviewLinesFromText(
 
     if (mode === "head") {
         return {
-            isEmpty: false,
+            empty: false,
             lines: [...headLines.map(materialize), omittedLinesLabel(lineCount - headLines.length)],
             sourceIndices: [...headLines.map(({ index }) => index), undefined],
         };
     }
 
     return {
-        isEmpty: false,
+        empty: false,
         lines: [
             ...headLines.map(materialize),
             omittedLinesLabel(lineCount - headLines.length - tailLines.length),
@@ -313,7 +313,7 @@ function retainedOutputBytes(retained: RetainedOutput): number {
         return Buffer.byteLength(retained.text, "utf8");
     }
 
-    if (retained.preview.isEmpty) {
+    if (retained.preview.empty) {
         return 0;
     }
 
@@ -484,7 +484,7 @@ export function renderGlowupOutput(
         const rawLines =
             retained.kind === "expanded"
                 ? trimEdgeBlankLines(retained.text.split("\n"))
-                : retained.preview.isEmpty
+                : retained.preview.empty
                   ? [""]
                   : retained.preview.lines;
 
@@ -519,7 +519,7 @@ export function renderGlowupOutput(
         if (syntax !== undefined && sourceCurrent) {
             if (retained.kind === "expanded") {
                 displayLines = trimEdgeBlankLines(highlightCodeOutput(retained.text, syntax));
-            } else if (!retained.preview.isEmpty) {
+            } else if (!retained.preview.empty) {
                 if (fullCode !== undefined) {
                     const cached = cachedCodeOutput(fullCode, syntax);
                     if (cached !== undefined)
@@ -585,7 +585,7 @@ export function renderGlowupOutput(
 }
 
 function highlightFullPreview(
-    preview: Extract<CollapsedTextPreview, { isEmpty: false }>,
+    preview: Extract<CollapsedTextPreview, { empty: false }>,
     full: ReadonlyArray<string>,
     syntax: CodeOutputSyntax,
     highlightUnmatched: boolean,

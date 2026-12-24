@@ -14,7 +14,7 @@ import {
     renderPierreDiff,
 } from "../src/rendering/diff/pierre-renderer.ts";
 import { emptyHighlightedDiffSet, loadHighlightedDiff } from "../src/rendering/diff/highlight.ts";
-import { getPierrePalette } from "../src/rendering/diff/theme.ts";
+import { pierrePalette } from "../src/rendering/diff/theme.ts";
 import { applyPatchOwnerToolDefinition } from "../test/support/apply-patch-owner-fixture.ts";
 import { configureRenderingAppearance, type GlowupRenderTheme } from "../src/rendering/theme.ts";
 import { renderGlowupDiff } from "../src/rendering/diff/text-renderer.ts";
@@ -149,7 +149,7 @@ const benchmarkTheme = new Theme(
     { name: "benchmark-dark" },
 );
 
-const defaultAppearance = {
+const DEFAULT_APPEARANCE = {
     diffBackgroundStyle: "two-tone",
     diffLineNumberStyle: "dual",
     narrowDiffLayout: "paired",
@@ -529,7 +529,7 @@ async function reviewFindingTimings(): Promise<Readonly<Record<string, readonly 
             },
         ],
     };
-    const palette = getPierrePalette(benchmarkTheme);
+    const palette = pierrePalette(benchmarkTheme);
     const emptyHighlight = emptyHighlightedDiffSet().dark;
     const replacementRows = Array.from({ length: 15 }, () =>
         measure(() => {
@@ -747,7 +747,7 @@ function diffReuseTimings(samples: number) {
 }
 
 async function runBenchmark(options: BenchmarkOptions): Promise<BenchmarkReport> {
-    configureRenderingAppearance(defaultAppearance);
+    configureRenderingAppearance(DEFAULT_APPEARANCE);
     globalThis.gc?.();
 
     const startingHeap = process.memoryUsage().heapUsed;

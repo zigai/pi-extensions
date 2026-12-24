@@ -24,8 +24,8 @@ const pythonClassCalls: LanguageRegistration = {
 
 /** Bundled languages with Python loading its class-call injection alongside it. */
 export function withPythonClassCalls<
-    TLanguages extends Readonly<Record<"python", DynamicImportLanguageRegistration>>,
->(languages: TLanguages) {
+    Languages extends Readonly<Record<"python", DynamicImportLanguageRegistration>>,
+>(languages: Languages) {
     const python = languages.python;
     const load: DynamicImportLanguageRegistration = async () => ({
         default: [...(await python()).default, pythonClassCalls],

@@ -15,7 +15,7 @@ import {
 } from "./preview-settings.ts";
 import { selectSemanticDiffIndices, type SemanticDiffRowKind } from "./diff/preview-selection.ts";
 import { buildUnifiedDiffRows } from "./diff/rows.ts";
-import { getPierrePalette } from "./diff/theme.ts";
+import { pierrePalette } from "./diff/theme.ts";
 import { summaryDetail } from "./diff/pierre-renderer.ts";
 import { formatMutationStats } from "./tool-header.ts";
 import { mutationPayloads } from "../tools/protocol/mutation-renderer.ts";
@@ -85,7 +85,7 @@ function replayOutlineNode(
                 const rows = buildUnifiedDiffRows(
                     payload.metadata,
                     { deletionLines: [], additionLines: [] },
-                    getPierrePalette(theme),
+                    pierrePalette(theme),
                 );
 
                 return {

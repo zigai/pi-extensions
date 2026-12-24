@@ -13,7 +13,7 @@ import {
     type SyntaxHighlightStore,
 } from "../rendering/syntax/highlight-store.ts";
 import { getGlowupSyntaxCacheDirectory } from "../config/load.ts";
-import { refreshToolRows, requestToolRender } from "./session.ts";
+import type { ToolRowRegistry } from "./session.ts";
 
 const SYNTAX_WARMUP_DELAY_MS = 5_000;
 
@@ -63,8 +63,9 @@ export function createSyntaxLifecycle(options: {
     readonly debugLogger: DebugFileLogger;
     readonly diagnosticSnapshot: () => DebugLogFields;
     readonly reportWarning: (message: string) => void;
+    readonly toolRows: ToolRowRegistry;
 }) {
-    const { debugLogger, diagnosticSnapshot, reportWarning, generation } = options;
+    const { debugLogger, diagnosticSnapshot, reportWarning, generation, toolRows } = options;
     const pendingSyntaxTasks = new Set<Promise<void>>();
     const highlightStore = createSyntaxHighlightStore(
         getGlowupSyntaxCacheDirectory(),
@@ -100,7 +101,7 @@ export function createSyntaxLifecycle(options: {
 
                 if (generation() !== pending.generation) return;
 
-                refreshToolRows(pending.context);
+                toolRows.refresh(pending.context);
                 debugLogger.record("session_start", () => ({
                     phase: "after_syntax",
                     ...diagnosticSnapshot(),
@@ -122,7 +123,7 @@ export function createSyntaxLifecycle(options: {
         const currentGeneration = generation();
 
         stopCompletionNotifications = onSyntaxHighlightComplete(() => {
-            if (generation() === currentGeneration) requestToolRender(context);
+            if (generation() === currentGeneration) toolRows.requestRender(context);
         });
 
         // Renders may start highlighting before the warm-up refresh. Matching inputs let

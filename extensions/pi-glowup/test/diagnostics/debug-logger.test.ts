@@ -13,9 +13,9 @@ describe("debug file logger", () => {
     });
 
     it("writes structured JSONL diagnostics to a relative file path", () => {
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
 
@@ -31,7 +31,7 @@ describe("debug file logger", () => {
             explicitNull: null,
         });
 
-        const entries = readJsonLines(join(extensionDirectory, "debug.log"));
+        const entries = readJsonLines(join(diagnosticsDirectory, "debug.log"));
         expect(entries).toHaveLength(1);
         expect(entries[0]).toMatchObject({
             event: "test_event",
@@ -63,9 +63,9 @@ describe("debug file logger", () => {
             expectedFields: { detailsKind: "object", detailKeyCount: 1 },
         },
     ])("logs only the known Pierre discriminator $kind", ({ kind, expectedFields }) => {
-        const extensionDirectory = mkdtempSync(join(import.meta.dirname, ".debug-kind-"));
-        onTestFinished(() => rmSync(extensionDirectory, { recursive: true, force: true }));
-        const logger = new DebugFileLogger({ extensionDirectory, reportWarning() {} });
+        const diagnosticsDirectory = mkdtempSync(join(import.meta.dirname, ".debug-kind-"));
+        onTestFinished(() => rmSync(diagnosticsDirectory, { recursive: true, force: true }));
+        const logger = new DebugFileLogger({ diagnosticsDirectory, reportWarning() {} });
         logger.configure({
             enabled: true,
             path: "debug.log",
@@ -74,20 +74,20 @@ describe("debug file logger", () => {
         });
         logger.record("tool_result", () => detailsDiagnostics({ pierreDiff: { kind } }));
 
-        const entries = readJsonLines(join(extensionDirectory, "debug.log"));
+        const entries = readJsonLines(join(diagnosticsDirectory, "debug.log"));
         expect(entries).toHaveLength(1);
         expect(entries[0]).toHaveProperty("event", "tool_result");
         expect(entries[0]).toHaveProperty("fields", expectedFields);
 
-        expect(readFileSync(join(extensionDirectory, "debug.log"), "utf8")).not.toContain(
+        expect(readFileSync(join(diagnosticsDirectory, "debug.log"), "utf8")).not.toContain(
             "CREDENTIAL_a_END",
         );
     });
 
     it("does not create a file when disabled", () => {
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
 
@@ -99,13 +99,13 @@ describe("debug file logger", () => {
         });
         logger.record("test_event", { value: true });
 
-        expect(existsSync(join(extensionDirectory, "debug.log"))).toBe(false);
+        expect(existsSync(join(diagnosticsDirectory, "debug.log"))).toBe(false);
     });
 
     it("does not evaluate lazy fields when disabled", () => {
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
         let evaluations = 0;
@@ -122,13 +122,13 @@ describe("debug file logger", () => {
         });
 
         expect(evaluations).toBe(0);
-        expect(existsSync(join(extensionDirectory, "debug.log"))).toBe(false);
+        expect(existsSync(join(diagnosticsDirectory, "debug.log"))).toBe(false);
     });
 
     it("evaluates lazy fields once when enabled", () => {
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
         let evaluations = 0;
@@ -145,16 +145,16 @@ describe("debug file logger", () => {
         });
 
         expect(evaluations).toBe(1);
-        expect(readJsonLines(join(extensionDirectory, "debug.log"))[0]).toMatchObject({
+        expect(readJsonLines(join(diagnosticsDirectory, "debug.log"))[0]).toMatchObject({
             event: "test_event",
             fields: { value: true },
         });
     });
 
     it("rotates the active file when it exceeds the configured byte limit", () => {
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
 
@@ -167,19 +167,19 @@ describe("debug file logger", () => {
         logger.record("first_event", { payload: "x".repeat(80) });
         logger.record("second_event", { payload: "y".repeat(80) });
 
-        expect(readJsonLines(join(extensionDirectory, "debug.log"))[0]).toMatchObject({
+        expect(readJsonLines(join(diagnosticsDirectory, "debug.log"))[0]).toMatchObject({
             event: "second_event",
         });
 
-        expect(readJsonLines(join(extensionDirectory, "debug.log.1"))[0]).toMatchObject({
+        expect(readJsonLines(join(diagnosticsDirectory, "debug.log.1"))[0]).toMatchObject({
             event: "first_event",
         });
     });
 
     it("does not rotate when maxBytes is null", () => {
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
 
@@ -192,15 +192,15 @@ describe("debug file logger", () => {
         logger.record("first_event", { payload: "x".repeat(80) });
         logger.record("second_event", { payload: "y".repeat(80) });
 
-        expect(readJsonLines(join(extensionDirectory, "debug.log"))).toHaveLength(2);
-        expect(existsSync(join(extensionDirectory, "debug.log.1"))).toBe(false);
+        expect(readJsonLines(join(diagnosticsDirectory, "debug.log"))).toHaveLength(2);
+        expect(existsSync(join(diagnosticsDirectory, "debug.log.1"))).toBe(false);
     });
 
     it("samples memory on an unrefed timer and stops cleanly", () => {
         vi.useFakeTimers();
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
 
@@ -216,7 +216,7 @@ describe("debug file logger", () => {
         logger.stopMemorySampling();
 
         expect(vi.getTimerCount()).toBe(0);
-        expect(readJsonLines(join(extensionDirectory, "debug.log"))[0]).toMatchObject({
+        expect(readJsonLines(join(diagnosticsDirectory, "debug.log"))[0]).toMatchObject({
             event: "memory_sample",
             fields: { memory: { heapUsedBytes: 456 } },
         });
@@ -224,9 +224,9 @@ describe("debug file logger", () => {
 
     it("records a bounded failure marker when a memory snapshot throws", () => {
         vi.useFakeTimers();
-        const extensionDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
+        const diagnosticsDirectory = mkdtempSync(join(tmpdir(), "pi-glowup-debug-log-"));
         const logger = new DebugFileLogger({
-            extensionDirectory,
+            diagnosticsDirectory,
             reportWarning() {},
         });
         logger.configure({
@@ -242,7 +242,7 @@ describe("debug file logger", () => {
         vi.advanceTimersByTime(1_000);
         logger.stopMemorySampling();
 
-        expect(readJsonLines(join(extensionDirectory, "debug.log"))[0]).toMatchObject({
+        expect(readJsonLines(join(diagnosticsDirectory, "debug.log"))[0]).toMatchObject({
             event: "memory_sample",
             fields: { snapshotFailed: true },
         });
@@ -254,7 +254,7 @@ describe("debug file logger", () => {
         writeFileSync(blockedDirectory, "file blocks directory creation");
         const warnings: string[] = [];
         const logger = new DebugFileLogger({
-            extensionDirectory: blockedDirectory,
+            diagnosticsDirectory: blockedDirectory,
             reportWarning(message) {
                 warnings.push(message);
             },

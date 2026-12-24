@@ -465,9 +465,9 @@ function diffSemanticForegroundAnsi(
     return theme.getFgAnsi?.(token) ?? extractStyledAnsi(theme.fg, token);
 }
 
-function extractStyledAnsi<TToken extends string>(
-    style: ((token: TToken, text: string) => string) | undefined,
-    token: TToken,
+function extractStyledAnsi<Token extends string>(
+    style: ((token: Token, text: string) => string) | undefined,
+    token: Token,
 ): string | undefined {
     if (style === undefined) {
         return undefined;
@@ -745,7 +745,7 @@ function createDiffComponent(
         const collapsedIndices = shouldCollapse
             ? collapsedDiffLineIndices(parsedSections, collapsedLineBudget)
             : [];
-        const collapsedLineIndexSet = new Set(collapsedIndices);
+        const retainedLineIndices = new Set(collapsedIndices);
         const rendered: string[] = [];
         let sectionOffset = 0;
         let renderedSection = false;
@@ -769,7 +769,7 @@ function createDiffComponent(
             const visibleLines: Array<{ readonly line: string; readonly index: number }> = [];
             for (const [lineIndex, line] of section.lines.entries()) {
                 const globalLineIndex = sectionOffset + lineIndex;
-                if (!shouldCollapse || collapsedLineIndexSet.has(globalLineIndex)) {
+                if (!shouldCollapse || retainedLineIndices.has(globalLineIndex)) {
                     visibleLines.push({ line, index: lineIndex });
                 }
             }

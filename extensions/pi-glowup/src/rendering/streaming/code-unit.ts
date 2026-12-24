@@ -71,7 +71,7 @@ function extracted(
     return { text, bodyIndent };
 }
 
-async function abortable(
+async function withAbortSignal(
     promise: Promise<string | undefined>,
     signal: AbortSignal,
 ): Promise<string | undefined> {
@@ -195,7 +195,10 @@ export async function formatCodeUnit(
             formatterOptions = { ...formatterOptions, targetWidth: input.targetWidth };
         }
 
-        formatted = await abortable(input.formatter(formatterInput, formatterOptions), signal);
+        formatted = await withAbortSignal(
+            input.formatter(formatterInput, formatterOptions),
+            signal,
+        );
     } catch (cause: unknown) {
         if (signal.aborted || (cause instanceof Error && cause.name === "AbortError"))
             return { text: raw };
@@ -213,7 +216,7 @@ export async function formatCodeUnit(
 
     if (formatted === undefined || signal.aborted) return { text: raw };
 
-    let result: FormattedCodeUnit = {
+    let formattedCodeUnit: FormattedCodeUnit = {
         text: formatted.replace(/\r\n/gu, "\n").replace(/\n+$/u, ""),
     };
     if (wrapped) {
@@ -225,12 +228,12 @@ export async function formatCodeUnit(
             return { text: raw };
         }
 
-        result = value;
+        formattedCodeUnit = value;
     }
 
-    if (result.text.trim().length === 0) return { text: raw };
+    if (formattedCodeUnit.text.trim().length === 0) return { text: raw };
 
-    const indented = result.text
+    const indented = formattedCodeUnit.text
         .split("\n")
         .map((line, index) => {
             if (index === 0) return line;
@@ -245,8 +248,8 @@ export async function formatCodeUnit(
         return { text: raw };
     }
 
-    if (result.bodyIndent !== undefined)
-        return { text, bodyIndent: targetIndent + result.bodyIndent, applied: true };
+    if (formattedCodeUnit.bodyIndent !== undefined)
+        return { text, bodyIndent: targetIndent + formattedCodeUnit.bodyIndent, applied: true };
 
     return { text, applied: true };
 }

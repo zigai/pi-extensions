@@ -18,7 +18,7 @@ import {
     renderSimpleResult,
     renderThirdPartyCall,
 } from "../call-rendering.ts";
-import { previewArgsForContext, textOutput } from "../previews.ts";
+import { previewArgsForContext, joinedTextOutput } from "../previews.ts";
 import { renderExpandableSection } from "../section-expansion.ts";
 import { jsonValueParser, type JsonValue, jsonObjectParser } from "../../json-value.ts";
 import { stringParser } from "../../json-scalar.ts";
@@ -215,7 +215,7 @@ function summarizeAskUserQuestionResult(
     theme: GlowupRenderTheme,
     expanded: boolean,
 ): string | undefined {
-    const output = textOutput(result);
+    const output = joinedTextOutput(result);
     if (output === undefined || output.length === 0) {
         return undefined;
     }

@@ -1,7 +1,7 @@
 import type { ThirdPartyToolRenderContext, ThirdPartyToolResult } from "./types.ts";
 import { takeGraphemePrefix, truncateGraphemeText } from "../text-boundaries.ts";
 import { numberParser, stringParser } from "../json-scalar.ts";
-import { isRecord } from "../unknown-values.ts";
+import { isJsonObject } from "../unknown-values.ts";
 import {
     isJsonArray,
     jsonObjectParser,
@@ -62,19 +62,19 @@ export function boundedPreviewValue(
         return "[redacted]";
     }
 
-    const str = previewValueDecoder.parseString(value);
-    if (str !== undefined) {
-        return truncateGraphemeText(str, MAX_PREVIEW_CHARACTERS);
+    const text = previewValueDecoder.parseString(value);
+    if (text !== undefined) {
+        return truncateGraphemeText(text, MAX_PREVIEW_CHARACTERS);
     }
 
-    const num = previewValueDecoder.parseNumber(value);
-    if (num !== undefined) {
-        return num;
+    const numberValue = previewValueDecoder.parseNumber(value);
+    if (numberValue !== undefined) {
+        return numberValue;
     }
 
-    const bool = previewValueDecoder.parseBoolean(value);
-    if (bool !== undefined) {
-        return bool;
+    const flag = previewValueDecoder.parseBoolean(value);
+    if (flag !== undefined) {
+        return flag;
     }
 
     if (value === undefined || value === null) {
@@ -138,19 +138,19 @@ function stringifyPreview(value: JsonValue | undefined): string | undefined {
         return undefined;
     }
 
-    const str = previewValueDecoder.parseString(value);
-    if (str !== undefined) {
-        return str;
+    const text = previewValueDecoder.parseString(value);
+    if (text !== undefined) {
+        return text;
     }
 
-    const num = previewValueDecoder.parseNumber(value);
-    if (num !== undefined) {
-        return String(num);
+    const numberValue = previewValueDecoder.parseNumber(value);
+    if (numberValue !== undefined) {
+        return String(numberValue);
     }
 
-    const bool = previewValueDecoder.parseBoolean(value);
-    if (bool !== undefined) {
-        return String(bool);
+    const flag = previewValueDecoder.parseBoolean(value);
+    if (flag !== undefined) {
+        return String(flag);
     }
 
     if (value === null) {
@@ -164,20 +164,20 @@ function stringifyPreview(value: JsonValue | undefined): string | undefined {
     }
 }
 
-export function compactWhitespaceText(text: string, maxCharacters: number): string | undefined {
+export function compactWhitespaceText(text: string, maxCodeUnits: number): string | undefined {
     const compact = text.replace(/\s+/gu, " ").trim();
     if (compact.length === 0) {
         return undefined;
     }
 
-    return truncateGraphemeText(compact, maxCharacters);
+    return truncateGraphemeText(compact, maxCodeUnits);
 }
 
 function previewValue(value: JsonValue | undefined): string | undefined {
-    const str = previewValueDecoder.parseString(value);
-    if (str !== undefined) {
+    const text = previewValueDecoder.parseString(value);
+    if (text !== undefined) {
         return compactWhitespaceText(
-            takeGraphemePrefix(str, MAX_PREVIEW_CHARACTERS * 2),
+            takeGraphemePrefix(text, MAX_PREVIEW_CHARACTERS * 2),
             MAX_PREVIEW_CHARACTERS,
         );
     }
@@ -195,20 +195,20 @@ function compactValue(value: JsonValue | undefined, key: string): string | undef
         return `${key}: [redacted]`;
     }
 
-    const str = previewValueDecoder.parseString(value);
-    if (str !== undefined) {
-        const preview = compactWhitespaceText(takeGraphemePrefix(str, 192), 96);
+    const text = previewValueDecoder.parseString(value);
+    if (text !== undefined) {
+        const preview = compactWhitespaceText(takeGraphemePrefix(text, 192), 96);
         return preview === undefined ? key : `${key}: ${preview}`;
     }
 
-    const num = previewValueDecoder.parseNumber(value);
-    if (num !== undefined) {
-        return `${key}: ${num}`;
+    const numberValue = previewValueDecoder.parseNumber(value);
+    if (numberValue !== undefined) {
+        return `${key}: ${numberValue}`;
     }
 
-    const bool = previewValueDecoder.parseBoolean(value);
-    if (bool !== undefined) {
-        return `${key}: ${bool}`;
+    const flag = previewValueDecoder.parseBoolean(value);
+    if (flag !== undefined) {
+        return `${key}: ${flag}`;
     }
 
     if (value === null) {
@@ -219,7 +219,7 @@ function compactValue(value: JsonValue | undefined, key: string): string | undef
         return `${key}: ${itemCount(value.length)}`;
     }
 
-    if (isRecord(value)) {
+    if (isJsonObject(value)) {
         return `${key}: object`;
     }
 
@@ -256,22 +256,22 @@ function previewPartialArgs(args: JsonValue | undefined, fallback?: string): str
         return fallback;
     }
 
-    const str = previewValueDecoder.parseString(args);
-    if (str !== undefined) {
+    const text = previewValueDecoder.parseString(args);
+    if (text !== undefined) {
         return compactWhitespaceText(
-            takeGraphemePrefix(str, MAX_PREVIEW_CHARACTERS * 2),
+            takeGraphemePrefix(text, MAX_PREVIEW_CHARACTERS * 2),
             MAX_PREVIEW_CHARACTERS,
         );
     }
 
-    const num = previewValueDecoder.parseNumber(args);
-    if (num !== undefined) {
-        return String(num);
+    const numberValue = previewValueDecoder.parseNumber(args);
+    if (numberValue !== undefined) {
+        return String(numberValue);
     }
 
-    const bool = previewValueDecoder.parseBoolean(args);
-    if (bool !== undefined) {
-        return String(bool);
+    const flag = previewValueDecoder.parseBoolean(args);
+    if (flag !== undefined) {
+        return String(flag);
     }
 
     if (args === null) {
@@ -291,8 +291,8 @@ export function previewCompactArgs(args: unknown): string | undefined {
 }
 
 export function previewArgs(args: unknown, fallback?: string): string | undefined {
-    const jsonVal = jsonValueParser.parse(args);
-    return fallback ?? previewValue(jsonVal);
+    const jsonValue = jsonValueParser.parse(args);
+    return fallback ?? previewValue(jsonValue);
 }
 
 export function previewArgsForContext(
@@ -300,15 +300,15 @@ export function previewArgsForContext(
     context: ThirdPartyToolRenderContext,
     fallback?: string,
 ): string | undefined {
-    const jsonVal = jsonValueParser.parse(args);
+    const jsonValue = jsonValueParser.parse(args);
     if (context.isPartial || !context.argsComplete) {
-        return previewPartialArgs(jsonVal, fallback);
+        return previewPartialArgs(jsonValue, fallback);
     }
 
-    return previewArgs(jsonVal, fallback);
+    return previewArgs(jsonValue, fallback);
 }
 
-export function textOutput(result: ThirdPartyToolResult): string | undefined {
+export function joinedTextOutput(result: ThirdPartyToolResult): string | undefined {
     const content = result.content;
     if (!Array.isArray(content)) {
         return undefined;
@@ -319,13 +319,13 @@ export function textOutput(result: ThirdPartyToolResult): string | undefined {
         const itemRecord = jsonObjectParser.parse(item);
         if (itemRecord === undefined) continue;
 
-        const typeStr = previewValueDecoder.parseString(itemRecord.type);
-        const textStr = previewValueDecoder.parseString(itemRecord.text);
-        if (typeStr !== "text" || textStr === undefined) {
+        const itemType = previewValueDecoder.parseString(itemRecord.type);
+        const itemText = previewValueDecoder.parseString(itemRecord.text);
+        if (itemType !== "text" || itemText === undefined) {
             continue;
         }
 
-        texts.push(textStr);
+        texts.push(itemText);
     }
 
     return texts.length === 0 ? undefined : texts.join("\n");

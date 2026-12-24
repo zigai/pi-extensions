@@ -101,6 +101,571 @@ type ScheduledPreview = {
     worker: BashWorker;
 };
 
+class LivePreviewRegistry {
+    private readonly entries = new Map<
+        string,
+        {
+            readonly language: string;
+            readonly controller: AbortController;
+            previous?: AbortController;
+            renderState?: WeakRef<StreamingScriptRenderState>;
+        }
+    >();
+    private readonly maxEntries: number;
+
+    constructor(maxEntries: number) {
+        this.maxEntries = maxEntries;
+    }
+
+    retire(toolCallId: string): void {
+        const live = this.entries.get(toolCallId);
+        this.entries.delete(toolCallId);
+        live?.controller.abort();
+        live?.previous?.abort();
+    }
+
+    signalFor(
+        toolCallId: string,
+        language: string,
+        renderState?: StreamingScriptRenderState,
+        preservePrevious = false,
+    ): AbortSignal {
+        let live = this.entries.get(toolCallId);
+        if (live === undefined || live.language !== language) {
+            let previous: AbortController | undefined;
+            if (preservePrevious && live !== undefined) {
+                live.previous?.abort();
+                previous = live.controller;
+            } else this.retire(toolCallId);
+
+            live = {
+                language,
+                controller: new AbortController(),
+                ...(previous !== undefined && { previous }),
+            };
+            this.entries.set(toolCallId, live);
+
+            while (this.entries.size > this.maxEntries) {
+                const oldest = this.entries.keys().next().value;
+                if (oldest === undefined) break;
+
+                this.retire(oldest);
+            }
+        }
+
+        if (!preservePrevious) {
+            live.previous?.abort();
+            delete live.previous;
+        }
+
+        if (renderState !== undefined && live.renderState?.deref() !== renderState)
+            live.renderState = new WeakRef(renderState);
+
+        return live.controller.signal;
+    }
+
+    currentSignal(toolCallId: string): AbortSignal | undefined {
+        return this.entries.get(toolCallId)?.controller.signal;
+    }
+
+    makeRetirer(toolCallId: string): (() => void) | undefined {
+        const live = this.entries.get(toolCallId);
+        if (live === undefined) return undefined;
+
+        return () => {
+            if (this.entries.get(toolCallId) === live) this.retire(toolCallId);
+        };
+    }
+
+    clearPrevious(toolCallId: string): void {
+        const live = this.entries.get(toolCallId);
+        live?.previous?.abort();
+
+        if (live !== undefined) delete live.previous;
+    }
+
+    displayedInvocation(toolCallId: string): ScriptInvocation | undefined {
+        return this.entries.get(toolCallId)?.renderState?.deref()?.displayedInvocation;
+    }
+
+    clear(): void {
+        for (const toolCallId of this.entries.keys()) this.retire(toolCallId);
+    }
+}
+
+type EmbeddedScriptFormatter = (
+    input: ScriptBlockFormatterInput,
+    formatter: ScriptBlockFormatter,
+    options: ScriptBlockFormatterOptions,
+) => Promise<string>;
+
+type BashPreviewSchedulerOptions = {
+    readonly scriptPreviews: ReturnType<typeof createScriptPreviewStore>;
+    readonly getEmbeddedService: () => ReturnType<typeof createEmbeddedProgramService>;
+    readonly formatEmbedded: EmbeddedScriptFormatter | undefined;
+    readonly maxEntries: number;
+    readonly getInvalidation: (toolCallId: string) => (() => void) | undefined;
+    readonly rememberRawPreview: (
+        toolCallId: string,
+        command: string,
+        formatter?: ScriptBlockFormatter,
+    ) => void;
+    readonly displayedInvocation: (toolCallId: string) => ScriptInvocation | undefined;
+};
+
+class BashPreviewScheduler {
+    private readonly scheduledPreviews = new Map<string, ScheduledPreview>();
+    private readonly renderWidths = new Map<
+        string,
+        { contentWidth: number; renderWidth: number }
+    >();
+    private readonly scriptPreviews: ReturnType<typeof createScriptPreviewStore>;
+    private readonly getEmbeddedService: () => ReturnType<typeof createEmbeddedProgramService>;
+    private readonly formatEmbedded: EmbeddedScriptFormatter | undefined;
+    private readonly maxEntries: number;
+    private readonly getInvalidation: (toolCallId: string) => (() => void) | undefined;
+    private readonly rememberRawPreview: (
+        toolCallId: string,
+        command: string,
+        formatter?: ScriptBlockFormatter,
+    ) => void;
+    private readonly displayedInvocation: (toolCallId: string) => ScriptInvocation | undefined;
+
+    constructor(options: BashPreviewSchedulerOptions) {
+        this.scriptPreviews = options.scriptPreviews;
+        this.getEmbeddedService = options.getEmbeddedService;
+        this.formatEmbedded = options.formatEmbedded;
+        this.maxEntries = options.maxEntries;
+        this.getInvalidation = options.getInvalidation;
+        this.rememberRawPreview = options.rememberRawPreview;
+        this.displayedInvocation = options.displayedInvocation;
+    }
+
+    get(toolCallId: string): ScheduledPreview | undefined {
+        return this.scheduledPreviews.get(toolCallId);
+    }
+
+    complete(toolCallId: string): void {
+        const scheduled = this.scheduledPreviews.get(toolCallId);
+        if (scheduled === undefined || scheduled.execution.status === "complete") return;
+
+        scheduled.execution = { status: "complete" };
+        if (scheduled.rawSyntax.status === "ready") scheduled.rawSyntax = { status: "idle" };
+
+        if (scheduled.formatting.status === "ready") {
+            // Completion also changes the host's format observation after an
+            // unprofiled preview has already published its early output.
+            scheduled.formatting.notification = "pending";
+            queueMicrotask(() => this.publishReady(scheduled));
+        }
+    }
+
+    rememberRenderWidth(toolCallId: string, contentWidth: number, renderWidth: number): void {
+        const previous = this.renderWidths.get(toolCallId);
+        if (previous?.renderWidth === renderWidth) {
+            contentWidth = Math.min(previous.contentWidth, contentWidth);
+        }
+
+        this.renderWidths.delete(toolCallId);
+        this.renderWidths.set(toolCallId, { contentWidth, renderWidth });
+        trimOldestMapEntries(this.renderWidths, this.maxEntries);
+
+        const scheduled = this.scheduledPreviews.get(toolCallId);
+        if (scheduled === undefined || scheduled.targetWidth === contentWidth) return;
+
+        scheduled.targetWidth = contentWidth;
+        queueMicrotask(() => {
+            if (
+                this.scheduledPreviews.get(toolCallId) !== scheduled ||
+                scheduled.targetWidth !== contentWidth ||
+                !scheduled.options.isCurrent() ||
+                scheduled.options.signal?.aborted === true
+            )
+                return;
+
+            this.requestFormatting(scheduled);
+        });
+    }
+
+    schedule(options: ScriptPreviewSchedule): boolean {
+        const previous = this.scheduledPreviews.get(options.toolCallId);
+        if (
+            options.formatter !== undefined &&
+            previous?.options.command === options.command &&
+            previous.options.formatter === options.formatter &&
+            previous.options.signal === options.signal
+        ) {
+            previous.options = options;
+
+            if (options.completed === true) this.complete(options.toolCallId);
+            return true;
+        }
+
+        if (previous !== undefined) retireBashWorker(previous);
+
+        // An accessor may provide a fresh formatter wrapper on every render.
+        // Replace its work identity, not a ready display of the identical source.
+        // This also keeps profile/signal replacement atomic until the new result.
+        const retainPreview =
+            previous?.options.command === options.command &&
+            options.formatter !== undefined &&
+            this.scriptPreviews.get(options.toolCallId) !== undefined;
+        if (!retainPreview)
+            this.rememberRawPreview(options.toolCallId, options.command, options.formatter);
+        this.scheduledPreviews.delete(options.toolCallId);
+
+        if (options.formatter === undefined) return false;
+
+        let rawSyntax: BashRawSyntax = { status: "idle" };
+        const revealed = this.displayedInvocation(options.toolCallId);
+        const raw = this.scriptPreviews.get(options.toolCallId);
+        if (
+            revealed !== undefined &&
+            (raw === undefined || revealed.language !== raw.language || revealed.code !== raw.code)
+        )
+            rawSyntax = { status: "preparing", previous: revealed };
+
+        const scheduled: ScheduledPreview = {
+            options,
+            rawSyntax,
+            targetWidth:
+                this.renderWidths.get(options.toolCallId)?.contentWidth ?? options.targetWidth,
+            execution: { status: "active" },
+            formatting: { status: "unformatted" },
+            worker: { status: "idle" },
+        };
+
+        this.scheduledPreviews.set(options.toolCallId, scheduled);
+
+        if (options.completed === true) this.complete(options.toolCallId);
+
+        while (this.scheduledPreviews.size > this.maxEntries) {
+            const oldest = this.scheduledPreviews.keys().next().value;
+            if (oldest === undefined) break;
+
+            const evicted = this.scheduledPreviews.get(oldest);
+            if (evicted !== undefined) retireBashWorker(evicted);
+            this.scheduledPreviews.delete(oldest);
+        }
+
+        if (options.awaitRenderWidth !== true || scheduled.targetWidth !== undefined)
+            this.requestFormatting(scheduled);
+
+        return true;
+    }
+
+    async restore(options: {
+        readonly calls: Iterable<{ readonly toolCallId: string; readonly command: string }>;
+        readonly formatter: ScriptBlockFormatter | undefined;
+        readonly signal: AbortSignal;
+        readonly isCurrent: () => boolean;
+        readonly invalidate: (toolCallId: string) => void;
+    }): Promise<void> {
+        if (options.formatter === undefined) return;
+
+        let restored = 0;
+        for (const call of options.calls) {
+            if (options.signal.aborted || !options.isCurrent()) return;
+
+            if (restored >= MAX_SCRIPT_PREVIEW_ENTRIES) return;
+
+            restored += 1;
+            this.schedule({
+                toolCallId: call.toolCallId,
+                command: call.command,
+                completed: true,
+                awaitRenderWidth: true,
+                formatter: options.formatter,
+                signal: options.signal,
+                isCurrent: options.isCurrent,
+                invalidate: () => options.invalidate(call.toolCallId),
+            });
+
+            const scheduled = this.scheduledPreviews.get(call.toolCallId);
+            if (scheduled !== undefined) await bashPreviewCompletion(scheduled);
+        }
+    }
+
+    formatObservation(
+        toolCallId: string,
+        scheduled: ScheduledPreview,
+        command: string,
+        selected: ScriptInvocation | undefined,
+    ):
+        | { readonly state: "pending"; readonly source: string }
+        | { readonly state: "ready"; readonly source: string; readonly output: string }
+        | undefined {
+        if (
+            this.scheduledPreviews.get(toolCallId) !== scheduled ||
+            !scheduled.options.isCurrent() ||
+            scheduled.options.signal?.aborted === true
+        )
+            return undefined;
+
+        if (scheduled.worker.status === "running") return { state: "pending", source: command };
+
+        if (
+            scheduled.execution.status === "complete" &&
+            scheduled.formatting.status === "ready" &&
+            scheduled.formatting.width === scheduled.targetWidth &&
+            selected !== undefined &&
+            (selected === this.scriptPreviews.get(toolCallId) ||
+                selected === scheduled.formatting.expandedScript)
+        )
+            return { state: "ready", source: command, output: selected.code };
+
+        return undefined;
+    }
+
+    async settled(): Promise<void> {
+        await Promise.all([...this.scheduledPreviews.values()].map(bashPreviewCompletion));
+    }
+
+    clear(): void {
+        for (const scheduled of this.scheduledPreviews.values()) retireBashWorker(scheduled);
+        this.scheduledPreviews.clear();
+        this.renderWidths.clear();
+    }
+
+    private invalidate(scheduled: ScheduledPreview): void {
+        const rendered = this.getInvalidation(scheduled.options.toolCallId);
+        rendered?.();
+
+        if (scheduled.options.invalidate !== rendered) scheduled.options.invalidate();
+    }
+
+    private publishReady(scheduled: ScheduledPreview): void {
+        const formatting = scheduled.formatting;
+        if (
+            formatting.status !== "ready" ||
+            formatting.notification === "published" ||
+            formatting.width !== scheduled.targetWidth ||
+            (formatting.publication === "after-execution" &&
+                scheduled.execution.status !== "complete") ||
+            this.scheduledPreviews.get(scheduled.options.toolCallId) !== scheduled ||
+            !scheduled.options.isCurrent() ||
+            scheduled.options.signal?.aborted === true
+        )
+            return;
+
+        formatting.notification = "published";
+        this.invalidate(scheduled);
+    }
+
+    private async formatPreview(
+        scheduled: ScheduledPreview,
+        worker: BashRunningWorker,
+    ): Promise<void> {
+        const controller = new AbortController();
+        worker.controller = controller;
+
+        const { options, targetWidth } = scheduled;
+        const embeddedService = this.getEmbeddedService();
+        let signal = controller.signal;
+        if (options.signal !== undefined) signal = AbortSignal.any([signal, options.signal]);
+
+        // Identical work may receive refreshed validity/invalidation callbacks.
+        const currentPass = (): boolean =>
+            !signal.aborted &&
+            scheduled.options.isCurrent() &&
+            this.scheduledPreviews.get(options.toolCallId) === scheduled &&
+            scheduled.worker === worker &&
+            worker.controller === controller;
+
+        const programs = await embeddedService.resolve(options.command, signal);
+        if (programs === undefined || !currentPass()) return;
+
+        // Statement previews may already be formatter-changed. Prepare the raw
+        // execution-phase view before replacing those rows; unchanged streams need
+        // no extra syntax job. This uses the existing cancellable formatter pass.
+        if (scheduled.rawSyntax.status === "preparing") {
+            const raw = scriptForPreview(
+                options.command,
+                options.formatter,
+                this.formatEmbedded !== undefined,
+                programs,
+            );
+            if (raw !== undefined) {
+                const previous = scheduled.rawSyntax.previous;
+                const changed = raw.language !== previous.language || raw.code !== previous.code;
+                if (changed) {
+                    try {
+                        await prepareScriptCallSyntax(raw, signal, async (source) =>
+                            embeddedService.resolve(source, signal),
+                        );
+                    } catch (cause: unknown) {
+                        if (!signal.aborted)
+                            recordRenderError("bash.raw-syntax", cause, options.toolCallId);
+                    }
+                }
+
+                if (!currentPass()) return;
+
+                this.scriptPreviews.set(options.toolCallId, raw);
+                scheduled.rawSyntax = { status: "ready", script: raw };
+                if (!changed || scheduled.execution.status === "complete")
+                    scheduled.rawSyntax = { status: "idle" };
+
+                this.invalidate(scheduled);
+            } else scheduled.rawSyntax = { status: "idle" };
+        }
+
+        let previewFormatter = options.formatter;
+        let expandedScript: ScriptInvocation | undefined;
+        const backend = options.formatter;
+        const formatEmbedded = this.formatEmbedded;
+        if (backend !== undefined && formatEmbedded !== undefined) {
+            previewFormatter = Object.assign(
+                async (
+                    input: ScriptBlockFormatterInput,
+                    formatterOptions: ScriptBlockFormatterOptions = {},
+                ) => {
+                    let code = input.code;
+                    if (input.language === "bash") {
+                        let embeddedOptions = formatterOptions;
+                        if (input.code === options.command)
+                            embeddedOptions = { ...embeddedOptions, programs };
+
+                        code = await formatEmbedded(input, backend, embeddedOptions);
+                        if (code !== input.code)
+                            expandedScript = { label: "Bash", language: "bash", code };
+                    }
+
+                    const formatted = await backend({ ...input, code }, formatterOptions);
+                    if (formatted !== undefined) return formatted;
+                    if (code !== input.code) return code;
+                    return undefined;
+                },
+                { ...(backend.profileFor !== undefined && { profileFor: backend.profileFor }) },
+            );
+        }
+
+        let embeddedDecisions: ScriptSegmentDiagnostic[] | undefined;
+        let recordSegment: ((segment: ScriptSegmentDiagnostic) => void) | undefined;
+        if (renderDiagnosticsEnabled()) {
+            const recorded: ScriptSegmentDiagnostic[] = [];
+
+            recordSegment = (segment) => {
+                embeddedDecisions = recorded;
+                recorded.push(segment);
+            };
+        }
+
+        const formatted = await formatAndStoreScriptPreview({
+            sink: this.scriptPreviews,
+            toolCallId: options.toolCallId,
+            command: options.command,
+            formatter: previewFormatter,
+            embeddedFormatting: this.formatEmbedded !== undefined,
+            programs,
+            signal,
+            prepare: async (preview) => {
+                await prepareScriptCallSyntax(preview, signal, async (source) =>
+                    embeddedService.resolve(source, signal),
+                );
+
+                const prior = this.scriptPreviews.get(options.toolCallId);
+                const raw = scriptForPreview(
+                    options.command,
+                    options.formatter,
+                    this.formatEmbedded !== undefined,
+                    programs,
+                );
+                if (prior !== undefined && raw !== undefined)
+                    carryRawScriptSyntax(preview, prior, raw.code);
+            },
+            ...(targetWidth !== undefined && { targetWidth }),
+            ...(recordSegment !== undefined && { recordSegment }),
+            isCurrent: () => currentPass() && scheduled.targetWidth === targetWidth,
+        }).catch((cause: unknown) => {
+            if (!signal.aborted)
+                recordRenderError("bash.format-preview", cause, options.toolCallId);
+
+            return false;
+        });
+
+        if (!currentPass() || scheduled.targetWidth !== targetWidth) return;
+
+        if (recordSegment !== undefined) {
+            let embeddedSkipReason: string | undefined;
+            if (this.formatEmbedded === undefined)
+                embeddedSkipReason = "embedded-formatting-disabled";
+
+            recordScriptAnalysis({
+                toolName: "bash",
+                toolCallId: options.toolCallId,
+                command: options.command,
+                formatter: options.formatter,
+                programs,
+                formatted,
+                ...(embeddedDecisions !== undefined && { embeddedDecisions }),
+                ...(embeddedSkipReason !== undefined && { embeddedSkipReason }),
+                displayCode: this.scriptPreviews.get(options.toolCallId)?.code ?? options.command,
+            });
+        }
+
+        if (!formatted) {
+            if (scheduled.formatting.status !== "ready")
+                scheduled.formatting = { status: "unavailable" };
+
+            return;
+        }
+
+        const script = this.scriptPreviews.get(options.toolCallId);
+        const profile = options.formatter?.profileFor?.(script?.language ?? "");
+        let publication: "immediate" | "after-execution" = "immediate";
+        if (profile !== undefined || expandedScript !== undefined) publication = "after-execution";
+
+        scheduled.formatting = {
+            status: "ready",
+            width: targetWidth,
+            expandedScript,
+            publication,
+            notification: "pending",
+        };
+    }
+
+    private requestFormatting(scheduled: ScheduledPreview): void {
+        if (scheduled.worker.status === "running") return;
+
+        const worker: BashRunningWorker = {
+            status: "running",
+            controller: new AbortController(),
+            completion: Promise.resolve(),
+        };
+        scheduled.worker = worker;
+        worker.completion = (async () => {
+            while (
+                this.scheduledPreviews.get(scheduled.options.toolCallId) === scheduled &&
+                scheduled.options.isCurrent() &&
+                scheduled.options.signal?.aborted !== true
+            ) {
+                const width = scheduled.targetWidth;
+                await this.formatPreview(scheduled, worker);
+
+                if (scheduled.targetWidth === width) return;
+            }
+        })().finally(() => {
+            if (scheduled.worker === worker) {
+                scheduled.worker = { status: "idle" };
+
+                if (scheduled.rawSyntax.status === "preparing") {
+                    scheduled.rawSyntax = { status: "idle" };
+
+                    if (
+                        this.scheduledPreviews.get(scheduled.options.toolCallId) === scheduled &&
+                        scheduled.options.isCurrent() &&
+                        scheduled.options.signal?.aborted !== true
+                    )
+                        this.invalidate(scheduled);
+                }
+
+                this.publishReady(scheduled);
+            }
+        });
+    }
+}
+
 function retireBashWorker(scheduled: ScheduledPreview): void {
     if (scheduled.worker.status === "running") scheduled.worker.controller.abort();
 }
@@ -381,20 +946,19 @@ export function createNativeBashFeature(
                 embeddedService.isCurrent(source, programs),
         },
     );
-    const scheduledCommands = new Map<string, ScheduledPreview>();
-    const renderWidths = new Map<string, { contentWidth: number; renderWidth: number }>();
     const streamingScriptIdentities = new StreamingScriptIdentityStore();
     const bashRenderInvalidations = new Map<string, () => void>();
-    const MAX_BASH_RENDER_INVALIDATIONS = 300;
-    const livePreviews = new Map<
-        string,
-        {
-            readonly language: string;
-            readonly controller: AbortController;
-            previous?: AbortController;
-            renderState?: WeakRef<StreamingScriptRenderState>;
-        }
-    >();
+    const maxBashRenderInvalidations = 300;
+    const livePreviews = new LivePreviewRegistry(maxBashRenderInvalidations);
+    const scheduler = new BashPreviewScheduler({
+        scriptPreviews,
+        getEmbeddedService: () => embeddedService,
+        formatEmbedded,
+        maxEntries: maxBashRenderInvalidations,
+        getInvalidation: (toolCallId) => bashRenderInvalidations.get(toolCallId),
+        rememberRawPreview: remember,
+        displayedInvocation: (toolCallId) => livePreviews.displayedInvocation(toolCallId),
+    });
 
     function sessionInvalidate(host: () => void): () => void {
         let invalidate = sessionInvalidations.get(host);
@@ -410,53 +974,6 @@ export function createNativeBashFeature(
         return invalidate;
     }
 
-    function retireLivePreview(toolCallId: string): void {
-        const live = livePreviews.get(toolCallId);
-        livePreviews.delete(toolCallId);
-        live?.controller.abort();
-        live?.previous?.abort();
-    }
-
-    function livePreviewSignal(
-        toolCallId: string,
-        language: string,
-        renderState?: StreamingScriptRenderState,
-        preservePrevious = false,
-    ): AbortSignal {
-        let live = livePreviews.get(toolCallId);
-        if (live === undefined || live.language !== language) {
-            let previous: AbortController | undefined;
-            if (preservePrevious && live !== undefined) {
-                live.previous?.abort();
-                previous = live.controller;
-            } else retireLivePreview(toolCallId);
-
-            live = {
-                language,
-                controller: new AbortController(),
-                ...(previous !== undefined && { previous }),
-            };
-            livePreviews.set(toolCallId, live);
-
-            while (livePreviews.size > MAX_BASH_RENDER_INVALIDATIONS) {
-                const oldest = livePreviews.keys().next().value;
-                if (oldest === undefined) break;
-
-                retireLivePreview(oldest);
-            }
-        }
-
-        if (!preservePrevious) {
-            live.previous?.abort();
-            delete live.previous;
-        }
-
-        if (renderState !== undefined && live.renderState?.deref() !== renderState)
-            live.renderState = new WeakRef(renderState);
-
-        return live.controller.signal;
-    }
-
     function rememberBashRenderInvalidation(
         toolCallId: string,
         invalidate: (() => void) | undefined,
@@ -465,7 +982,7 @@ export function createNativeBashFeature(
 
         bashRenderInvalidations.delete(toolCallId);
         bashRenderInvalidations.set(toolCallId, invalidate);
-        trimOldestMapEntries(bashRenderInvalidations, MAX_BASH_RENDER_INVALIDATIONS);
+        trimOldestMapEntries(bashRenderInvalidations, maxBashRenderInvalidations);
     }
 
     function renderBashCall(
@@ -493,8 +1010,7 @@ export function createNativeBashFeature(
         if (context.argsComplete && knownPrograms !== undefined && renderDiagnosticsEnabled()) {
             // The completed preview records analysis after embedded decisions are known.
             const formatter =
-                formatterAccessor?.() ??
-                scheduledCommands.get(context.toolCallId)?.options.formatter;
+                formatterAccessor?.() ?? scheduler.get(context.toolCallId)?.options.formatter;
             if (
                 formatter === undefined ||
                 scriptForPreview(command, formatter, formatEmbedded !== undefined, programs) ===
@@ -526,11 +1042,7 @@ export function createNativeBashFeature(
             // briefly replace the code with an empty launcher while block work runs.
             let onStreamHandoff: (() => void) | undefined;
             if (context.argsComplete || context.isError) {
-                const live = livePreviews.get(toolCallId);
-                if (live !== undefined)
-                    onStreamHandoff = () => {
-                        if (livePreviews.get(toolCallId) === live) retireLivePreview(toolCallId);
-                    };
+                onStreamHandoff = livePreviews.makeRetirer(toolCallId);
             }
 
             const invocation = script ?? { label: "Bash", language: "bash", code: command };
@@ -545,11 +1057,11 @@ export function createNativeBashFeature(
                 | undefined;
             if (!context.argsComplete && !context.isError) {
                 signalForLanguage = (language, renderState, preservePrevious) =>
-                    livePreviewSignal(toolCallId, language, renderState, preservePrevious);
+                    livePreviews.signalFor(toolCallId, language, renderState, preservePrevious);
 
                 if (knownPrograms === undefined)
-                    signal = livePreviews.get(context.toolCallId)?.controller.signal;
-                else signal = livePreviewSignal(context.toolCallId, invocation.language);
+                    signal = livePreviews.currentSignal(context.toolCallId);
+                else signal = livePreviews.signalFor(context.toolCallId, invocation.language);
             }
 
             return renderStreamingScriptCall(
@@ -580,16 +1092,13 @@ export function createNativeBashFeature(
                 signalForLanguage,
                 onStreamHandoff,
                 () => {
-                    const live = livePreviews.get(toolCallId);
-                    live?.previous?.abort();
-
-                    if (live !== undefined) delete live.previous;
+                    livePreviews.clearPrevious(toolCallId);
                 },
             );
         }
 
         if (!context.argsComplete && !context.isError && streamCode === undefined)
-            retireLivePreview(context.toolCallId);
+            livePreviews.retire(context.toolCallId);
 
         if (
             shouldDeferSimpleToolCall(context) &&
@@ -638,14 +1147,14 @@ export function createNativeBashFeature(
             (streamCode !== undefined || context.shellCall !== undefined) &&
             (context.argsComplete || context.isError)
         ) {
-            if (scheduledCommands.get(context.toolCallId)?.options.command === command) {
-                if (executionComplete) completePreview(context.toolCallId);
+            if (scheduler.get(context.toolCallId)?.options.command === command) {
+                if (executionComplete) scheduler.complete(context.toolCallId);
             } else {
                 // Preserve eager display for render-discovered calls with no execution
                 // schedule; never apply that policy to an existing execution-owned record.
                 const formatter = formatterAccessor?.();
                 if (formatter !== undefined)
-                    schedule({
+                    scheduler.schedule({
                         toolCallId: context.toolCallId,
                         command,
                         formatter,
@@ -658,14 +1167,14 @@ export function createNativeBashFeature(
             }
         }
 
-        if (context.argsComplete || context.isError) retireLivePreview(context.toolCallId);
+        if (context.argsComplete || context.isError) livePreviews.retire(context.toolCallId);
 
         const previousComponent = sectionContent(context.lastComponent);
         let previousStream: StreamingScriptRenderState | undefined;
         if (previousComponent !== undefined)
             previousStream = streamingScriptRenderStates.get(previousComponent);
 
-        const scheduled = scheduledCommands.get(context.toolCallId);
+        const scheduled = scheduler.get(context.toolCallId);
         let heldScript: ScriptInvocation | undefined;
         if (
             scheduled?.options.command === command &&
@@ -711,7 +1220,7 @@ export function createNativeBashFeature(
 
         const displayCommand = command;
 
-        if (executionComplete) completePreview(context.toolCallId);
+        if (executionComplete) scheduler.complete(context.toolCallId);
 
         const parsedScript = scriptForPreview(
             displayCommand,
@@ -762,7 +1271,7 @@ export function createNativeBashFeature(
             bashOptions = {
                 ...bashOptions,
                 onContentWidth: (contentWidth, renderWidth) =>
-                    rememberRenderWidth(toolCallId, contentWidth, renderWidth),
+                    scheduler.rememberRenderWidth(toolCallId, contentWidth, renderWidth),
             };
         }
 
@@ -822,29 +1331,8 @@ export function createNativeBashFeature(
             if (scheduled?.options.command === command) {
                 options = {
                     ...options,
-                    formatObservation: () => {
-                        if (
-                            scheduledCommands.get(toolCallId) !== scheduled ||
-                            !scheduled.options.isCurrent() ||
-                            scheduled.options.signal?.aborted === true
-                        )
-                            return undefined;
-
-                        if (scheduled.worker.status === "running")
-                            return { state: "pending", source: command };
-
-                        if (
-                            scheduled.execution.status === "complete" &&
-                            scheduled.formatting.status === "ready" &&
-                            scheduled.formatting.width === scheduled.targetWidth &&
-                            selected !== undefined &&
-                            (selected === scriptPreviews.get(toolCallId) ||
-                                selected === scheduled.formatting.expandedScript)
-                        )
-                            return { state: "ready", source: command, output: selected.code };
-
-                        return undefined;
-                    },
+                    formatObservation: () =>
+                        scheduler.formatObservation(toolCallId, scheduled, command, selected),
                 };
             } else if (formatterAccessor?.() === undefined)
                 options = {
@@ -873,7 +1361,7 @@ export function createNativeBashFeature(
     ) {
         const invalidate = sessionInvalidate(context.invalidate);
 
-        if (!options.isPartial) completePreview(context.toolCallId);
+        if (!options.isPartial) scheduler.complete(context.toolCallId);
 
         const output = textOutput(result);
         const language = detectStructuredOutputLanguage(output);
@@ -913,12 +1401,9 @@ export function createNativeBashFeature(
         disposals.add(disposal);
         void disposal.then(() => disposals.delete(disposal));
 
-        for (const toolCallId of livePreviews.keys()) retireLivePreview(toolCallId);
+        livePreviews.clear();
         scriptPreviews.clear();
-
-        for (const scheduled of scheduledCommands.values()) retireBashWorker(scheduled);
-        scheduledCommands.clear();
-        renderWidths.clear();
+        scheduler.clear();
         bashRenderInvalidations.clear();
         streamingScriptIdentities.clear();
     }
@@ -932,386 +1417,6 @@ export function createNativeBashFeature(
             formatEmbedded !== undefined,
             embeddedPrograms(command) ?? [],
         );
-    }
-
-    function invalidatePreview(scheduled: ScheduledPreview): void {
-        const rendered = bashRenderInvalidations.get(scheduled.options.toolCallId);
-        rendered?.();
-
-        if (scheduled.options.invalidate !== rendered) scheduled.options.invalidate();
-    }
-
-    function publishReady(scheduled: ScheduledPreview): void {
-        const formatting = scheduled.formatting;
-        if (
-            formatting.status !== "ready" ||
-            formatting.notification === "published" ||
-            formatting.width !== scheduled.targetWidth ||
-            (formatting.publication === "after-execution" &&
-                scheduled.execution.status !== "complete") ||
-            scheduledCommands.get(scheduled.options.toolCallId) !== scheduled ||
-            !scheduled.options.isCurrent() ||
-            scheduled.options.signal?.aborted === true
-        )
-            return;
-
-        formatting.notification = "published";
-        invalidatePreview(scheduled);
-    }
-
-    function completePreview(toolCallId: string): void {
-        const scheduled = scheduledCommands.get(toolCallId);
-        if (scheduled === undefined || scheduled.execution.status === "complete") return;
-
-        scheduled.execution = { status: "complete" };
-        if (scheduled.rawSyntax.status === "ready") scheduled.rawSyntax = { status: "idle" };
-
-        if (scheduled.formatting.status === "ready") {
-            // Completion also changes the host's format observation after an
-            // unprofiled preview has already published its early output.
-            scheduled.formatting.notification = "pending";
-            queueMicrotask(() => publishReady(scheduled));
-        }
-    }
-
-    async function formatPreview(
-        scheduled: ScheduledPreview,
-        worker: BashRunningWorker,
-    ): Promise<void> {
-        const controller = new AbortController();
-        worker.controller = controller;
-
-        const { options, targetWidth } = scheduled;
-        let signal = controller.signal;
-        if (options.signal !== undefined) signal = AbortSignal.any([signal, options.signal]);
-
-        // Identical work may receive refreshed validity/invalidation callbacks.
-        const currentPass = (): boolean =>
-            !signal.aborted &&
-            scheduled.options.isCurrent() &&
-            scheduledCommands.get(options.toolCallId) === scheduled &&
-            scheduled.worker === worker &&
-            worker.controller === controller;
-
-        const programs = await embeddedService.resolve(options.command, signal);
-        if (programs === undefined || !currentPass()) return;
-
-        // Statement previews may already be formatter-changed. Prepare the raw
-        // execution-phase view before replacing those rows; unchanged streams need
-        // no extra syntax job. This uses the existing cancellable formatter pass.
-        if (scheduled.rawSyntax.status === "preparing") {
-            const raw = scriptForPreview(
-                options.command,
-                options.formatter,
-                formatEmbedded !== undefined,
-                programs,
-            );
-            if (raw !== undefined) {
-                const previous = scheduled.rawSyntax.previous;
-                const changed = raw.language !== previous.language || raw.code !== previous.code;
-                if (changed) {
-                    try {
-                        await prepareScriptCallSyntax(raw, signal, async (source) =>
-                            embeddedService.resolve(source, signal),
-                        );
-                    } catch (cause: unknown) {
-                        if (!signal.aborted)
-                            recordRenderError("bash.raw-syntax", cause, options.toolCallId);
-                    }
-                }
-
-                if (!currentPass()) return;
-
-                scriptPreviews.set(options.toolCallId, raw);
-                scheduled.rawSyntax = { status: "ready", script: raw };
-                if (!changed || scheduled.execution.status === "complete")
-                    scheduled.rawSyntax = { status: "idle" };
-
-                invalidatePreview(scheduled);
-            } else scheduled.rawSyntax = { status: "idle" };
-        }
-
-        let previewFormatter = options.formatter;
-        let expandedScript: ScriptInvocation | undefined;
-        const backend = options.formatter;
-        if (backend !== undefined && formatEmbedded !== undefined) {
-            previewFormatter = Object.assign(
-                async (
-                    input: ScriptBlockFormatterInput,
-                    formatterOptions: ScriptBlockFormatterOptions = {},
-                ) => {
-                    let code = input.code;
-                    if (input.language === "bash") {
-                        let embeddedOptions = formatterOptions;
-                        if (input.code === options.command)
-                            embeddedOptions = { ...embeddedOptions, programs };
-
-                        code = await formatEmbedded(input, backend, embeddedOptions);
-                        if (code !== input.code)
-                            expandedScript = { label: "Bash", language: "bash", code };
-                    }
-
-                    const formatted = await backend({ ...input, code }, formatterOptions);
-                    if (formatted !== undefined) return formatted;
-                    if (code !== input.code) return code;
-                    return undefined;
-                },
-                { ...(backend.profileFor !== undefined && { profileFor: backend.profileFor }) },
-            );
-        }
-
-        let embeddedDecisions: ScriptSegmentDiagnostic[] | undefined;
-        let recordSegment: ((segment: ScriptSegmentDiagnostic) => void) | undefined;
-        if (renderDiagnosticsEnabled()) {
-            const recorded: ScriptSegmentDiagnostic[] = [];
-
-            recordSegment = (segment) => {
-                embeddedDecisions = recorded;
-                recorded.push(segment);
-            };
-        }
-
-        const formatted = await formatAndStoreScriptPreview({
-            sink: scriptPreviews,
-            toolCallId: options.toolCallId,
-            command: options.command,
-            formatter: previewFormatter,
-            embeddedFormatting: formatEmbedded !== undefined,
-            programs,
-            signal,
-            prepare: async (preview) => {
-                await prepareScriptCallSyntax(preview, signal, async (source) =>
-                    embeddedService.resolve(source, signal),
-                );
-
-                const prior = scriptPreviews.get(options.toolCallId);
-                const raw = scriptForPreview(
-                    options.command,
-                    options.formatter,
-                    formatEmbedded !== undefined,
-                    programs,
-                );
-                if (prior !== undefined && raw !== undefined)
-                    carryRawScriptSyntax(preview, prior, raw.code);
-            },
-            ...(targetWidth !== undefined && { targetWidth }),
-            ...(recordSegment !== undefined && { recordSegment }),
-            isCurrent: () => currentPass() && scheduled.targetWidth === targetWidth,
-        }).catch((cause: unknown) => {
-            if (!signal.aborted)
-                recordRenderError("bash.format-preview", cause, options.toolCallId);
-
-            return false;
-        });
-
-        if (!currentPass() || scheduled.targetWidth !== targetWidth) return;
-
-        if (recordSegment !== undefined) {
-            let embeddedSkipReason: string | undefined;
-            if (formatEmbedded === undefined) embeddedSkipReason = "embedded-formatting-disabled";
-
-            recordScriptAnalysis({
-                toolName: "bash",
-                toolCallId: options.toolCallId,
-                command: options.command,
-                formatter: options.formatter,
-                programs,
-                formatted,
-                ...(embeddedDecisions !== undefined && { embeddedDecisions }),
-                ...(embeddedSkipReason !== undefined && { embeddedSkipReason }),
-                displayCode: scriptPreviews.get(options.toolCallId)?.code ?? options.command,
-            });
-        }
-
-        if (!formatted) {
-            if (scheduled.formatting.status !== "ready")
-                scheduled.formatting = { status: "unavailable" };
-
-            return;
-        }
-
-        const script = scriptPreviews.get(options.toolCallId);
-        const profile = options.formatter?.profileFor?.(script?.language ?? "");
-        let publication: "immediate" | "after-execution" = "immediate";
-        if (profile !== undefined || expandedScript !== undefined) publication = "after-execution";
-
-        scheduled.formatting = {
-            status: "ready",
-            width: targetWidth,
-            expandedScript,
-            publication,
-            notification: "pending",
-        };
-    }
-
-    function requestFormatting(scheduled: ScheduledPreview): void {
-        if (scheduled.worker.status === "running") return;
-
-        const worker: BashRunningWorker = {
-            status: "running",
-            controller: new AbortController(),
-            completion: Promise.resolve(),
-        };
-        scheduled.worker = worker;
-        worker.completion = (async () => {
-            while (
-                scheduledCommands.get(scheduled.options.toolCallId) === scheduled &&
-                scheduled.options.isCurrent() &&
-                scheduled.options.signal?.aborted !== true
-            ) {
-                const width = scheduled.targetWidth;
-                await formatPreview(scheduled, worker);
-
-                if (scheduled.targetWidth === width) return;
-            }
-        })().finally(() => {
-            if (scheduled.worker === worker) {
-                scheduled.worker = { status: "idle" };
-
-                if (scheduled.rawSyntax.status === "preparing") {
-                    scheduled.rawSyntax = { status: "idle" };
-
-                    if (
-                        scheduledCommands.get(scheduled.options.toolCallId) === scheduled &&
-                        scheduled.options.isCurrent() &&
-                        scheduled.options.signal?.aborted !== true
-                    )
-                        invalidatePreview(scheduled);
-                }
-
-                publishReady(scheduled);
-            }
-        });
-    }
-
-    function rememberRenderWidth(
-        toolCallId: string,
-        contentWidth: number,
-        renderWidth: number,
-    ): void {
-        const previous = renderWidths.get(toolCallId);
-        if (previous?.renderWidth === renderWidth) {
-            contentWidth = Math.min(previous.contentWidth, contentWidth);
-        }
-
-        renderWidths.delete(toolCallId);
-        renderWidths.set(toolCallId, { contentWidth, renderWidth });
-        trimOldestMapEntries(renderWidths, MAX_BASH_RENDER_INVALIDATIONS);
-
-        const scheduled = scheduledCommands.get(toolCallId);
-        if (scheduled === undefined || scheduled.targetWidth === contentWidth) return;
-
-        scheduled.targetWidth = contentWidth;
-        queueMicrotask(() => {
-            if (
-                scheduledCommands.get(toolCallId) !== scheduled ||
-                scheduled.targetWidth !== contentWidth ||
-                !scheduled.options.isCurrent() ||
-                scheduled.options.signal?.aborted === true
-            )
-                return;
-
-            requestFormatting(scheduled);
-        });
-    }
-
-    function schedule(options: ScriptPreviewSchedule): boolean {
-        const previous = scheduledCommands.get(options.toolCallId);
-        if (
-            options.formatter !== undefined &&
-            previous?.options.command === options.command &&
-            previous.options.formatter === options.formatter &&
-            previous.options.signal === options.signal
-        ) {
-            previous.options = options;
-
-            if (options.completed === true) completePreview(options.toolCallId);
-            return true;
-        }
-
-        if (previous !== undefined) retireBashWorker(previous);
-
-        // An accessor may provide a fresh formatter wrapper on every render.
-        // Replace its work identity, not a ready display of the identical source.
-        // This also keeps profile/signal replacement atomic until the new result.
-        const retainPreview =
-            previous?.options.command === options.command &&
-            options.formatter !== undefined &&
-            scriptPreviews.get(options.toolCallId) !== undefined;
-        if (!retainPreview) remember(options.toolCallId, options.command, options.formatter);
-        scheduledCommands.delete(options.toolCallId);
-
-        if (options.formatter === undefined) return false;
-
-        let rawSyntax: BashRawSyntax = { status: "idle" };
-        const revealed = livePreviews
-            .get(options.toolCallId)
-            ?.renderState?.deref()?.displayedInvocation;
-        const raw = scriptPreviews.get(options.toolCallId);
-        if (
-            revealed !== undefined &&
-            (raw === undefined || revealed.language !== raw.language || revealed.code !== raw.code)
-        )
-            rawSyntax = { status: "preparing", previous: revealed };
-
-        const scheduled: ScheduledPreview = {
-            options,
-            rawSyntax,
-            targetWidth: renderWidths.get(options.toolCallId)?.contentWidth ?? options.targetWidth,
-            execution: { status: "active" },
-            formatting: { status: "unformatted" },
-            worker: { status: "idle" },
-        };
-
-        scheduledCommands.set(options.toolCallId, scheduled);
-
-        if (options.completed === true) completePreview(options.toolCallId);
-
-        while (scheduledCommands.size > MAX_BASH_RENDER_INVALIDATIONS) {
-            const oldest = scheduledCommands.keys().next().value;
-            if (oldest === undefined) break;
-
-            const evicted = scheduledCommands.get(oldest);
-            if (evicted !== undefined) retireBashWorker(evicted);
-            scheduledCommands.delete(oldest);
-        }
-
-        if (options.awaitRenderWidth !== true || scheduled.targetWidth !== undefined)
-            requestFormatting(scheduled);
-
-        return true;
-    }
-
-    async function restore(options: {
-        readonly calls: Iterable<{ readonly toolCallId: string; readonly command: string }>;
-        readonly formatter: ScriptBlockFormatter | undefined;
-        readonly signal: AbortSignal;
-        readonly isCurrent: () => boolean;
-        readonly invalidate: (toolCallId: string) => void;
-    }): Promise<void> {
-        if (options.formatter === undefined) return;
-
-        let restored = 0;
-        for (const call of options.calls) {
-            if (options.signal.aborted || !options.isCurrent()) return;
-
-            if (restored >= MAX_SCRIPT_PREVIEW_ENTRIES) return;
-
-            restored += 1;
-            schedule({
-                toolCallId: call.toolCallId,
-                command: call.command,
-                completed: true,
-                awaitRenderWidth: true,
-                formatter: options.formatter,
-                signal: options.signal,
-                isCurrent: options.isCurrent,
-                invalidate: () => options.invalidate(call.toolCallId),
-            });
-
-            const scheduled = scheduledCommands.get(call.toolCallId);
-            if (scheduled !== undefined) await bashPreviewCompletion(scheduled);
-        }
     }
 
     return {
@@ -1328,11 +1433,17 @@ export function createNativeBashFeature(
             );
         },
         remember,
-        schedule,
-        restore,
+        schedule: (options: ScriptPreviewSchedule) => scheduler.schedule(options),
+        restore: (options: {
+            readonly calls: Iterable<{ readonly toolCallId: string; readonly command: string }>;
+            readonly formatter: ScriptBlockFormatter | undefined;
+            readonly signal: AbortSignal;
+            readonly isCurrent: () => boolean;
+            readonly invalidate: (toolCallId: string) => void;
+        }) => scheduler.restore(options),
         settled: async () => {
             await embeddedService.settled();
-            await Promise.all([...scheduledCommands.values()].map(bashPreviewCompletion));
+            await scheduler.settled();
 
             while (disposals.size > 0) await Promise.all(disposals);
         },

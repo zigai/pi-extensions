@@ -145,12 +145,12 @@ describe("renderer family conformance", () => {
     it.each(cases)("$family preserves semantic output", (testCase) => {
         for (const width of [23, 50, 100, 180]) {
             const call = renderCallLines(testCase, width);
-            const res = renderResultLines(testCase, width);
+            const result = renderResultLines(testCase, width);
             expect(call.join("\n"), `${testCase.family} call at width ${width}`).toContain(
                 testCase.callText,
             );
 
-            for (const line of [...call, ...res]) {
+            for (const line of [...call, ...result]) {
                 expect(
                     visibleWidth(line),
                     `${testCase.family} exceeded width ${width}`,

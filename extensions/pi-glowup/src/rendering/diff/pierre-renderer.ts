@@ -37,7 +37,7 @@ import {
     type NarrowDiffLayout,
     type SideBySideLayout,
 } from "./layout.ts";
-import { getPierrePalette, type PierreTerminalPalette } from "./theme.ts";
+import { pierrePalette, type PierreTerminalPalette } from "./theme.ts";
 import {
     configuredDiffLineNumberStyle,
     configuredNarrowDiffLayout,
@@ -602,7 +602,7 @@ class PierreDiffComponent implements Component {
         requestRender: (() => void) | undefined,
     ) {
         this.payload = payload;
-        this.palette = getPierrePalette(theme);
+        this.palette = pierrePalette(theme);
         this.highlighted = emptyHighlightedDiffSet();
         this.rowPolicy = rowPolicy;
         this.expanded = expanded;
@@ -627,7 +627,7 @@ class PierreDiffComponent implements Component {
         const previousPayload = this.payload;
         const previousKey = refreshKeyFor(previousPayload);
         const nextKey = refreshKeyFor(payload);
-        const nextPalette = getPierrePalette(theme);
+        const nextPalette = pierrePalette(theme);
         const nextAppearanceVersion = configuredRenderingAppearanceVersion();
         const nextSyntaxVersion = syntaxHighlightingVersion();
         const syntaxChanged = this.syntaxVersion !== nextSyntaxVersion;

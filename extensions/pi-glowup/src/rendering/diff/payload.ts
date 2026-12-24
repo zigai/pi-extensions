@@ -10,7 +10,7 @@ import {
     type Hunk,
 } from "@pierre/diffs";
 import { diffContentDigest, diffMetadataDigest } from "./identity.ts";
-import { diffTextStats as countDiffTextStats, type DiffStats } from "./statistics.ts";
+import { diffTextStats, type DiffStats } from "./statistics.ts";
 import type { PierreDiffPayload, PierreDiffStats, PierreDiffSummary } from "./types.ts";
 import { syntaxLanguageFromFile } from "../syntax/language.ts";
 import { countContentLines } from "../../text-boundaries.ts";
@@ -359,7 +359,7 @@ export function buildLargeDiffSummaryPayload(
     limits: DiffRenderLimits = DEFAULT_DIFF_RENDER_LIMITS,
 ): PierreDiffPayload | undefined {
     const stats: PierreDiffStats = {
-        ...countDiffTextStats(options.diffText),
+        ...diffTextStats(options.diffText),
         sizeBytes: Buffer.byteLength(options.diffText, "utf8"),
     };
     return exceedsDiffRenderLimits(stats, limits)

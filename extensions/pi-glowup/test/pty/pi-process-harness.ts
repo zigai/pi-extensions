@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { Terminal as HeadlessTerminal } from "@xterm/headless";
+import { Terminal } from "@xterm/headless";
 import { spawn, type IPty } from "node-pty";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -71,10 +71,7 @@ function processEnvironment(agentDir: string): PiProcessEnvironment {
     return environment;
 }
 
-export function screenRows(
-    terminal: HeadlessTerminal,
-    captureColors = false,
-): readonly PtyScreenRow[] {
+export function screenRows(terminal: Terminal, captureColors = false): readonly PtyScreenRow[] {
     const buffer = terminal.buffer.active;
     const rows: PtyScreenRow[] = [];
     for (let viewportRow = 0; viewportRow < terminal.rows; viewportRow += 1) {
@@ -110,9 +107,9 @@ function formatCause(cause: unknown): string {
 }
 
 export class PiPtyProcess {
-    private readonly terminal: HeadlessTerminal;
+    private readonly terminal: Terminal;
     private readonly process: IPty;
-    private readonly startedAt = performance.now();
+    private readonly startedAtMs = performance.now();
     private readonly command: readonly string[];
     private readonly captureColors: boolean;
     private readonly capturedFrames: PtyScreenFrame[] = [];
@@ -124,7 +121,7 @@ export class PiPtyProcess {
 
     constructor(options: PiProcessOptions) {
         this.captureColors = options.captureColors === true;
-        this.terminal = new HeadlessTerminal({
+        this.terminal = new Terminal({
             allowProposedApi: true,
             cols: options.columns,
             rows: options.rows,
@@ -350,7 +347,7 @@ export class PiPtyProcess {
 
         this.capturedFrames.push({
             sequence: this.capturedFrames.length,
-            elapsedMs: Math.round(performance.now() - this.startedAt),
+            elapsedMs: Math.round(performance.now() - this.startedAtMs),
             columns: this.terminal.cols,
             rows,
             text: rowsText(rows),

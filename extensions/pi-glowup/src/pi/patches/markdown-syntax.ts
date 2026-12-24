@@ -32,7 +32,7 @@ type MarkdownRender = (this: MarkdownInstance, width: number) => readonly string
 type MarkdownSetText = (this: MarkdownInstance, text: string) => void;
 type MarkdownInvalidate = (this: MarkdownInstance) => void;
 
-type RenderedWidth = {
+type RenderedWidthEntry = {
     readonly width: number;
     readonly source: string;
     readonly lines: readonly string[];
@@ -43,7 +43,7 @@ type RenderedWidth = {
 type MarkdownLineCache = {
     text: string | undefined;
     stale: boolean;
-    entries: RenderedWidth[];
+    entries: RenderedWidthEntry[];
 };
 
 type MarkdownPatchState = {
@@ -99,12 +99,12 @@ const markdownOwners = new WeakMap<MarkdownInstance, MarkdownOwner>();
 let activeMarkdownOwner: MarkdownOwner | undefined;
 let activeMarkdownInvalidation: (() => void) | undefined;
 
-function highlightMarkdownCode(code: string, lang?: string): string[] {
+function highlightMarkdownCode(code: string, language?: string): string[] {
     if (activeMarkdownOwner !== undefined) activeMarkdownOwner.highlighted = true;
 
     if (!markdownSyntaxEnabled) return normalizedCodeLines(code);
 
-    return highlightSyntaxCode(code, lang, { invalidate: activeMarkdownInvalidation });
+    return highlightSyntaxCode(code, language, { invalidate: activeMarkdownInvalidation });
 }
 
 export function markdownSyntaxPatchStats(
@@ -306,7 +306,7 @@ function transformedMarkdownSource(instance: MarkdownInstance, width: number): s
 function rememberRenderedWidth(
     lineCaches: WeakMap<MarkdownInstance, MarkdownLineCache>,
     instance: MarkdownInstance,
-    rendered: RenderedWidth,
+    rendered: RenderedWidthEntry,
 ): void {
     // Pi returns an uncached [""] for blank output and [] afterwards; let it keep doing so.
     if (rendered.lines.length === 0 || (rendered.lines.length === 1 && rendered.lines[0] === "")) {
@@ -324,10 +324,10 @@ function rememberRenderedWidth(
     lineCaches.set(instance, { text: instance.text, stale: false, entries });
 }
 
-function restoreMarkdownMethod<TName extends "render" | "setText" | "invalidate">(
+function restoreMarkdownMethod<Name extends "render" | "setText" | "invalidate">(
     prototype: MarkdownPrototype,
-    name: TName,
-    method: MarkdownPrototype[TName],
+    name: Name,
+    method: MarkdownPrototype[Name],
 ): void {
     if (method === undefined) {
         delete prototype[name];

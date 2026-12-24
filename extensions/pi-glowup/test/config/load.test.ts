@@ -8,7 +8,7 @@ import {
     getGlowupGlobalConfigSchemaPath,
     getGlowupProjectConfigPath,
     parseGlowupConfig,
-    readGlowupConfig,
+    loadGlowupConfig,
 } from "../../src/config/load.ts";
 import { jsonValueParser, type JsonValue } from "../../src/json-value.ts";
 
@@ -275,7 +275,7 @@ describe("glowup config", () => {
         const agentDir = join(root, "agent");
         useAgentDirectory(agentDir);
 
-        const config = readGlowupConfig();
+        const config = loadGlowupConfig();
 
         expect(config.preserveTools).toEqual([]);
         expect(config.debugLog.path).toBe("debug.log");
@@ -307,7 +307,7 @@ describe("glowup config", () => {
         mkdirSync(join(legacyPath, ".."), { recursive: true });
         writeFileSync(legacyPath, legacyContent);
 
-        const config = readGlowupConfig();
+        const config = loadGlowupConfig();
 
         expect(config.preserveTools).toEqual(["mcp"]);
         expect(config.syntax.preloadLanguages).toEqual(["go"]);
@@ -330,12 +330,12 @@ describe("glowup config", () => {
         mkdirSync(join(legacyPath, ".."), { recursive: true });
         writeFileSync(legacyPath, JSON.stringify({ toolLabels: { mode: "lifecycle" } }));
 
-        const untrustedConfig = readGlowupConfig({ cwd });
+        const untrustedConfig = loadGlowupConfig({ cwd });
 
         expect(untrustedConfig.toolLabels.mode).toBe("static");
         expect(() => readFileSync(getGlowupProjectConfigPath(cwd), "utf8")).toThrow("ENOENT");
 
-        const trustedConfig = readGlowupConfig({ cwd }, { includeProjectConfig: true });
+        const trustedConfig = loadGlowupConfig({ cwd }, { includeProjectConfig: true });
 
         expect(trustedConfig.toolLabels.mode).toBe("lifecycle");
         expect(JSON.parse(readFileSync(getGlowupProjectConfigPath(cwd), "utf8"))).toMatchObject({
@@ -353,7 +353,7 @@ describe("glowup config", () => {
         mkdirSync(join(configPath, ".."), { recursive: true });
         writeFileSync(configPath, "{not json");
 
-        const config = readGlowupConfig({
+        const config = loadGlowupConfig({
             reportWarning: (message) => {
                 reportedWarnings.push(message);
             },
@@ -392,7 +392,7 @@ describe("glowup config", () => {
         writeFileSync(configPath, "{not json");
         writeFileSync(schemaPath, "{}\n");
 
-        const config = readGlowupConfig({
+        const config = loadGlowupConfig({
             reportWarning: (message) => {
                 reportedWarnings.push(message);
             },
@@ -478,7 +478,7 @@ describe("glowup config", () => {
             }),
         );
 
-        const config = readGlowupConfig({ cwd });
+        const config = loadGlowupConfig({ cwd });
 
         expect(config.preserveTools).toEqual(["mcp"]);
         expect(config.mutations).toMatchObject({
@@ -559,7 +559,7 @@ describe("glowup config", () => {
             }),
         );
 
-        const config = readGlowupConfig({ cwd }, { includeProjectConfig: true });
+        const config = loadGlowupConfig({ cwd }, { includeProjectConfig: true });
 
         expect(config.preserveTools).toEqual(["mcp"]);
         expect(config.mutations).toMatchObject({

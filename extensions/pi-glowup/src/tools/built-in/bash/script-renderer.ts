@@ -120,85 +120,116 @@ function retainedEmbeddedPrograms(
     return previous.programs.filter(safe);
 }
 
-type ChildOwners = {
+type ChildHighlightOwner = {
     readonly parentSignal: AbortSignal | undefined;
     readonly controller: AbortController;
     readonly signal: AbortSignal;
     readonly children: Map<string, SyntaxHighlightOptions>;
 };
 
-const childOwners = new WeakMap<() => void, ChildOwners>();
+class ChildHighlightRegistry {
+    private readonly owners = new WeakMap<() => void, ChildHighlightOwner>();
 
-function childHighlightOptions(
-    invalidate: (() => void) | undefined,
-    parentSignal: AbortSignal | undefined,
-): (key: string, source: string) => SyntaxHighlightOptions {
-    if (invalidate === undefined) {
-        if (parentSignal === undefined) return () => ({});
-        return () => ({ signal: parentSignal });
-    }
-
-    let owner = childOwners.get(invalidate);
-    if (owner === undefined || owner.parentSignal !== parentSignal) {
-        owner?.controller.abort();
-
-        const controller = new AbortController();
-        let signal = controller.signal;
-        if (parentSignal !== undefined) signal = AbortSignal.any([signal, parentSignal]);
-        owner = { parentSignal, controller, signal, children: new Map() };
-        childOwners.set(invalidate, owner);
-    }
-
-    const current = owner;
-    return (key, source) => {
-        let child = current.children.get(key);
-        if (child === undefined) {
-            child = {
-                signal: current.signal,
-                invalidate: () => {
-                    if (
-                        childOwners.get(invalidate) === current &&
-                        current.children.get(key) === child &&
-                        !current.signal.aborted
-                    )
-                        invalidate();
-                },
-            };
-            current.children.set(key, child);
+    optionsFor(
+        invalidate: (() => void) | undefined,
+        parentSignal: AbortSignal | undefined,
+    ): (key: string, source: string) => SyntaxHighlightOptions {
+        if (invalidate === undefined) {
+            if (parentSignal === undefined) return () => ({});
+            return () => ({ signal: parentSignal });
         }
 
-        if (child.invalidate !== undefined) observeSyntaxHighlightSource(source, child.invalidate);
-        return child;
-    };
-}
+        let owner = this.owners.get(invalidate);
+        if (owner === undefined || owner.parentSignal !== parentSignal) {
+            owner?.controller.abort();
 
-function retainChildHighlightOptions(
-    invalidate: (() => void) | undefined,
-    keys: ReadonlySet<string>,
-): void {
-    if (invalidate === undefined) return;
+            const controller = new AbortController();
+            let signal = controller.signal;
+            if (parentSignal !== undefined) signal = AbortSignal.any([signal, parentSignal]);
+            owner = { parentSignal, controller, signal, children: new Map() };
+            this.owners.set(invalidate, owner);
+        }
 
-    const owner = childOwners.get(invalidate);
-    if (owner === undefined) return;
+        const current = owner;
+        return (key, source) => {
+            let child = current.children.get(key);
+            if (child === undefined) {
+                child = {
+                    signal: current.signal,
+                    invalidate: () => {
+                        if (
+                            this.owners.get(invalidate) === current &&
+                            current.children.get(key) === child &&
+                            !current.signal.aborted
+                        )
+                            invalidate();
+                    },
+                };
+                current.children.set(key, child);
+            }
 
-    for (const [key, options] of owner.children) {
-        if (keys.has(key)) continue;
-        owner.children.delete(key);
+            if (child.invalidate !== undefined)
+                observeSyntaxHighlightSource(source, child.invalidate);
+            return child;
+        };
+    }
 
-        if (options.invalidate !== undefined) retireSyntaxHighlightSource(options.invalidate);
+    retain(invalidate: (() => void) | undefined, keys: ReadonlySet<string>): void {
+        if (invalidate === undefined) return;
+
+        const owner = this.owners.get(invalidate);
+        if (owner === undefined) return;
+
+        for (const [key, options] of owner.children) {
+            if (keys.has(key)) continue;
+            owner.children.delete(key);
+
+            if (options.invalidate !== undefined) retireSyntaxHighlightSource(options.invalidate);
+        }
+    }
+
+    inheritReady(
+        predecessor: (() => void) | undefined,
+        childInvalidate: (() => void) | undefined,
+        key: string,
+        source: string,
+        parentSignal: AbortSignal | undefined,
+    ): void {
+        if (predecessor === undefined || childInvalidate === undefined) return;
+
+        const previous = this.owners.get(predecessor);
+        if (previous === undefined || previous.signal.aborted) return;
+
+        const exact = previous.children.get(key);
+        const prior = exact ?? previous.children.get("standalone");
+        if (
+            prior?.invalidate !== undefined &&
+            (previous.parentSignal === parentSignal || exact === undefined)
+        )
+            inheritReadySyntaxHighlights(
+                childInvalidate,
+                prior.invalidate,
+                exact === undefined ? source : undefined,
+            );
+    }
+
+    retire(invalidate: () => void): void {
+        const owner = this.owners.get(invalidate);
+        if (owner === undefined) return;
+
+        this.owners.delete(invalidate);
+        owner.controller.abort();
+
+        for (const child of owner.children.values())
+            if (child.invalidate !== undefined) retireSyntaxHighlightSource(child.invalidate);
     }
 }
+
+const childHighlights = new ChildHighlightRegistry();
 
 /** Retire the standalone namespace after a compound owner copied its ready values. */
 export function retireScriptChildHighlights(invalidate: () => void): void {
-    const owner = childOwners.get(invalidate);
-    if (owner === undefined) return;
-
-    childOwners.delete(invalidate);
-    owner.controller.abort();
-
-    for (const child of owner.children.values())
-        if (child.invalidate !== undefined) retireSyntaxHighlightSource(child.invalidate);
+    childHighlights.retire(invalidate);
 }
 
 function shellCommand(theme: GlowupRenderTheme, text: string): string {
@@ -941,29 +972,20 @@ function createScriptCallComponent(
     const showPrologueOmission = options.showPrologueOmission ?? false;
     const retained = invocation;
     const prepared = getPreparedScriptSyntax(retained);
-    const ownerOptions = childHighlightOptions(options.invalidate, options.signal);
+    const ownerOptions = childHighlights.optionsFor(options.invalidate, options.signal);
     const childOptions = (key: string, source: string): SyntaxHighlightOptions => {
         const child = ownerOptions(key, source);
         const ready = prepared?.children.get(key);
         if (ready?.source === source && child.invalidate !== undefined)
             ready.syntax.adopt(child.invalidate);
 
-        if (options.syntaxPredecessor !== undefined && child.invalidate !== undefined) {
-            const previous = childOwners.get(options.syntaxPredecessor);
-            if (previous !== undefined && !previous.signal.aborted) {
-                const exact = previous.children.get(key);
-                const prior = exact ?? previous.children.get("standalone");
-                if (
-                    prior?.invalidate !== undefined &&
-                    (previous.parentSignal === options.signal || exact === undefined)
-                )
-                    inheritReadySyntaxHighlights(
-                        child.invalidate,
-                        prior.invalidate,
-                        exact === undefined ? source : undefined,
-                    );
-            }
-        }
+        childHighlights.inheritReady(
+            options.syntaxPredecessor,
+            child.invalidate,
+            key,
+            source,
+            options.signal,
+        );
 
         return child;
     };
@@ -1030,7 +1052,7 @@ function createScriptCallComponent(
                 .map((program) => programKey(program, programs)),
         );
         if (retained.language !== "bash") keys.add("standalone");
-        retainChildHighlightOptions(options.invalidate, keys);
+        childHighlights.retain(options.invalidate, keys);
     };
 
     retainProgramOwners();
@@ -1197,7 +1219,7 @@ function createScriptCallComponent(
                   "head",
               );
         const highlighted =
-            collapsedPreview?.isEmpty === true
+            collapsedPreview?.empty === true
                 ? [""]
                 : collapsedPreview === undefined
                   ? fullHighlighted

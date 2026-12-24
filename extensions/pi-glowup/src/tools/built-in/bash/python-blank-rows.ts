@@ -32,16 +32,16 @@ export function compactPythonStructuralBlankRows(
         }
 
         const start = cursor;
-        let root = true;
+        let isAllRoot = true;
         while (rows[cursor]?.blank === true) {
-            root &&= rows[cursor]?.root === true;
+            isAllRoot &&= rows[cursor]?.root === true;
             cursor += 1;
         }
 
         const previous = rows[start - 1];
         const next = rows[cursor];
         if (
-            root &&
+            isAllRoot &&
             previous !== undefined &&
             !previous.comment &&
             next !== undefined &&

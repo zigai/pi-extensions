@@ -466,9 +466,9 @@ async function parse(request: StatementRequest): Promise<StatementResponse> {
         } finally {
             tree.delete();
         }
-    } catch (error: unknown) {
+    } catch (cause: unknown) {
         let message = "Statement parser failed";
-        if (error instanceof Error) message = error.message;
+        if (cause instanceof Error) message = cause.message;
 
         return { id: request.id, error: message };
     }

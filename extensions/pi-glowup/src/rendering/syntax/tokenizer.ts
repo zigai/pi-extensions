@@ -91,6 +91,161 @@ function isAborted(signal: AbortSignal | undefined): boolean {
     return signal?.aborted === true;
 }
 
+class CapacityRetryRegistry {
+    private readonly retries = new Set<CapacityRetry>();
+    private readonly registered = new WeakMap<() => void, CapacityRetry>();
+    private readonly waiters = new Set<() => void>();
+    private notificationScheduled = false;
+    private readonly canNotify: () => boolean;
+    private readonly onDemandAdded: () => void;
+    private readonly onDemandDropped: () => void;
+
+    constructor(options: {
+        readonly canNotify: () => boolean;
+        readonly onDemandAdded: () => void;
+        readonly onDemandDropped: () => void;
+    }) {
+        this.canNotify = options.canNotify;
+        this.onDemandAdded = options.onDemandAdded;
+        this.onDemandDropped = options.onDemandDropped;
+    }
+
+    wakeWaiters(): void {
+        for (const wake of this.waiters) wake();
+        this.waiters.clear();
+    }
+
+    clear(): void {
+        for (const entry of this.retries) this.remove(entry);
+        this.wakeWaiters();
+    }
+
+    hasWaitingDemand(): boolean {
+        for (const entry of this.retries) {
+            if (entry.retry.deref() === undefined || !this.isNeeded(entry)) this.remove(entry);
+        }
+
+        return this.waiters.size > 0 || this.retries.size > 0;
+    }
+
+    scheduleNotification(): void {
+        if (!this.canNotify() || this.retries.size === 0 || this.notificationScheduled) return;
+
+        this.notificationScheduled = true;
+        queueMicrotask(() => {
+            this.notificationScheduled = false;
+
+            if (!this.canNotify()) return;
+
+            const retries = [...this.retries];
+            for (const entry of retries) {
+                const retry = entry.retry.deref();
+                this.remove(entry);
+
+                if (retry === undefined || !this.isNeeded(entry)) continue;
+                try {
+                    retry();
+                } catch (cause: unknown) {
+                    // A renderer invalidation must not stop the worker or other owners.
+                    recordRenderError("syntax.capacity-retry", cause);
+                    continue;
+                }
+            }
+        });
+    }
+
+    registerRetry(cancellation: TokenizeCancellation): boolean {
+        const retry = cancellation.retryWhenCapacityAvailable;
+        if (retry === undefined) return false;
+
+        let entry = this.registered.get(retry);
+        if (entry === undefined) {
+            const isNeeded = cancellation.isCapacityRetryNeeded;
+            let signal = cancellation.signal;
+            let needed: WeakRef<() => boolean> | undefined;
+            if (isNeeded !== undefined) {
+                signal = undefined;
+                needed = new WeakRef(isNeeded);
+            }
+
+            const current: CapacityRetry = {
+                retry: new WeakRef(retry),
+                signal,
+                isNeeded: needed,
+                signals: new Set(),
+                watchedSignals: new WeakSet(),
+                cancel: () => {
+                    for (const reference of current.signals) {
+                        const watchedSignal = reference.deref();
+                        if (watchedSignal === undefined || watchedSignal.aborted)
+                            current.signals.delete(reference);
+                    }
+
+                    if (needed === undefined) this.remove(current);
+                    this.onDemandDropped();
+                },
+            };
+
+            entry = current;
+            this.registered.set(retry, entry);
+            this.retries.add(entry);
+            signal?.addEventListener("abort", entry.cancel, { once: true });
+        }
+
+        const signal = cancellation.signal;
+
+        for (const reference of entry.signals) {
+            if (reference.deref() === undefined) entry.signals.delete(reference);
+        }
+
+        if (
+            entry.isNeeded !== undefined &&
+            signal !== undefined &&
+            !entry.watchedSignals.has(signal)
+        ) {
+            entry.watchedSignals.add(signal);
+            entry.signals.add(new WeakRef(signal));
+            signal.addEventListener("abort", entry.cancel, { once: true });
+        }
+
+        this.onDemandAdded();
+
+        return true;
+    }
+
+    async waitForCapacity(signal: AbortSignal | undefined): Promise<void> {
+        return new Promise<void>((resolve) => {
+            const wake = (): void => {
+                signal?.removeEventListener("abort", wake);
+                this.waiters.delete(wake);
+                this.onDemandDropped();
+                resolve();
+            };
+
+            this.waiters.add(wake);
+            signal?.addEventListener("abort", wake, { once: true });
+            this.onDemandAdded();
+        });
+    }
+
+    private isNeeded(entry: CapacityRetry): boolean {
+        if (entry.signal?.aborted === true) return false;
+        if (entry.isNeeded === undefined) return true;
+        return entry.isNeeded.deref()?.() === true;
+    }
+
+    private remove(entry: CapacityRetry): void {
+        this.retries.delete(entry);
+        entry.signal?.removeEventListener("abort", entry.cancel);
+
+        for (const reference of entry.signals)
+            reference.deref()?.removeEventListener("abort", entry.cancel);
+
+        const retry = entry.retry.deref();
+        if (retry !== undefined) this.registered.delete(retry);
+    }
+}
+
 type TokenizeCancellation = {
     readonly signal?: AbortSignal;
     readonly retryWhenCapacityAvailable?: (() => void) | undefined;
@@ -151,63 +306,11 @@ export function createSyntaxTokenizer(
     const queue: Work[] = [];
 
     // Backpressure retains weak renderer handles, never over-budget source jobs.
-    const capacityRetries = new Set<CapacityRetry>();
-    const registeredRetries = new WeakMap<() => void, CapacityRetry>();
-    const capacityWaiters = new Set<() => void>();
-
-    function wakeCapacityWaiters(): void {
-        for (const wake of capacityWaiters) wake();
-        capacityWaiters.clear();
-    }
-
-    function removeCapacityRetry(entry: CapacityRetry): void {
-        capacityRetries.delete(entry);
-        entry.signal?.removeEventListener("abort", entry.cancel);
-
-        for (const reference of entry.signals)
-            reference.deref()?.removeEventListener("abort", entry.cancel);
-
-        const retry = entry.retry.deref();
-        if (retry !== undefined) registeredRetries.delete(retry);
-    }
-
-    function clearCapacityRetries(): void {
-        for (const entry of capacityRetries) removeCapacityRetry(entry);
-    }
-
-    let capacityNotificationScheduled = false;
-
-    function scheduleCapacityNotification(): void {
-        if (
-            isDisposed() ||
-            isCoolingDown() ||
-            capacityRetries.size === 0 ||
-            capacityNotificationScheduled
-        )
-            return;
-
-        capacityNotificationScheduled = true;
-        queueMicrotask(() => {
-            capacityNotificationScheduled = false;
-
-            if (isDisposed() || isCoolingDown()) return;
-
-            const retries = [...capacityRetries];
-            for (const entry of retries) {
-                const retry = entry.retry.deref();
-                removeCapacityRetry(entry);
-
-                if (retry === undefined || !capacityRetryNeeded(entry)) continue;
-                try {
-                    retry();
-                } catch (cause: unknown) {
-                    // A renderer invalidation must not stop the worker or other owners.
-                    recordRenderError("syntax.capacity-retry", cause);
-                    continue;
-                }
-            }
-        });
-    }
+    const capacityDemand = new CapacityRetryRegistry({
+        canNotify: () => !isDisposed() && !isCoolingDown(),
+        onDemandAdded: () => protectQueuedWork(),
+        onDemandDropped: () => releaseContention(),
+    });
 
     // Worker ownership is exclusive: initialization, one running job, or one cleanup
     // barrier. Admission, byte accounting, and capacity demand remain independent.
@@ -293,19 +396,8 @@ export function createSyntaxTokenizer(
         dispatch();
     }
 
-    function capacityRetryNeeded(entry: CapacityRetry): boolean {
-        if (entry.signal?.aborted === true) return false;
-        if (entry.isNeeded === undefined) return true;
-        return entry.isNeeded.deref()?.() === true;
-    }
-
     function hasWaitingDemand(): boolean {
-        for (const entry of capacityRetries) {
-            if (entry.retry.deref() === undefined || !capacityRetryNeeded(entry))
-                removeCapacityRetry(entry);
-        }
-
-        return queue.length > 0 || capacityWaiters.size > 0 || capacityRetries.size > 0;
+        return queue.length > 0 || capacityDemand.hasWaitingDemand();
     }
 
     function protectQueuedWork(): void {
@@ -338,8 +430,8 @@ export function createSyntaxTokenizer(
         bytes -= work.bytes;
         work.signal?.removeEventListener("abort", work.cancel);
         work.resolve(result);
-        wakeCapacityWaiters();
-        scheduleCapacityNotification();
+        capacityDemand.wakeWaiters();
+        capacityDemand.scheduleNotification();
     }
 
     async function waitForCleanup(
@@ -381,8 +473,8 @@ export function createSyntaxTokenizer(
             lifecycle = { kind: "disposed", reason: resting.reason, cleanup: reason };
         } else {
             lifecycle = { kind: "failed", reason: unavailable, cleanup: reason };
-            wakeCapacityWaiters();
-            scheduleCapacityNotification();
+            capacityDemand.wakeWaiters();
+            capacityDemand.scheduleNotification();
 
             for (const work of queue.splice(0)) finish(work, undefined, unavailable);
         }
@@ -451,8 +543,8 @@ export function createSyntaxTokenizer(
 
         if (resting?.kind === "cooldown") clearTimeout(resting.retry);
         stopWorker({ kind: "failed", reason, cleanup: "complete" });
-        wakeCapacityWaiters();
-        scheduleCapacityNotification();
+        capacityDemand.wakeWaiters();
+        capacityDemand.scheduleNotification();
 
         if (work !== undefined) finish(work, undefined, reason);
 
@@ -475,14 +567,14 @@ export function createSyntaxTokenizer(
                     lifecycle.next = { kind: "idle" };
                 else return;
 
-                scheduleCapacityNotification();
+                capacityDemand.scheduleNotification();
             }, WORKER_START_LIMIT_MS),
         };
 
         stopWorker(cooldown);
 
         for (const work of queue.splice(0)) finish(work, undefined, "startup-timeout");
-        wakeCapacityWaiters();
+        capacityDemand.wakeWaiters();
         options.reportWarning?.(
             "[pi-glowup] Syntax worker startup timed out; a later request can retry",
         );
@@ -643,7 +735,7 @@ export function createSyntaxTokenizer(
         request: SyntaxWorkerRequest,
         cancellation: TokenizeCancellation,
     ): Promise<WorkResult | undefined> {
-        const size = requestBytes(request);
+        const sizeBytes = requestBytes(request);
         const resting = restingState();
         if (resting?.kind === "disposed" || resting?.kind === "failed") {
             cancellation.onUnavailable?.(resting.reason, "syntax worker unavailable");
@@ -664,83 +756,19 @@ export function createSyntaxTokenizer(
         // An oversized source runs alone rather than waiting for impossible capacity.
         if (
             queue.length + Number(activeWork() !== undefined) >= options.maxJobs ||
-            (bytes > 0 && bytes + size > options.maxBytes)
+            (bytes > 0 && bytes + sizeBytes > options.maxBytes)
         ) {
             releaseContention();
             cancellation.onUnavailable?.("backpressure");
 
             if (isAborted(cancellation.signal)) return enqueue(request, cancellation);
 
-            const retry = cancellation.retryWhenCapacityAvailable;
-            if (retry !== undefined) {
-                let entry = registeredRetries.get(retry);
-                if (entry === undefined) {
-                    const isNeeded = cancellation.isCapacityRetryNeeded;
-                    let signal = cancellation.signal;
-                    let needed: WeakRef<() => boolean> | undefined;
-                    if (isNeeded !== undefined) {
-                        signal = undefined;
-                        needed = new WeakRef(isNeeded);
-                    }
-
-                    const current: CapacityRetry = {
-                        retry: new WeakRef(retry),
-                        signal,
-                        isNeeded: needed,
-                        signals: new Set(),
-                        watchedSignals: new WeakSet(),
-                        cancel: () => {
-                            for (const reference of current.signals) {
-                                const watched = reference.deref();
-                                if (watched === undefined || watched.aborted)
-                                    current.signals.delete(reference);
-                            }
-
-                            if (needed === undefined) removeCapacityRetry(current);
-                            releaseContention();
-                        },
-                    };
-
-                    entry = current;
-                    registeredRetries.set(retry, entry);
-                    capacityRetries.add(entry);
-                    signal?.addEventListener("abort", entry.cancel, { once: true });
-                }
-
-                const signal = cancellation.signal;
-
-                for (const reference of entry.signals) {
-                    if (reference.deref() === undefined) entry.signals.delete(reference);
-                }
-
-                if (
-                    entry.isNeeded !== undefined &&
-                    signal !== undefined &&
-                    !entry.watchedSignals.has(signal)
-                ) {
-                    entry.watchedSignals.add(signal);
-                    entry.signals.add(new WeakRef(signal));
-                    signal.addEventListener("abort", entry.cancel, { once: true });
-                }
-
-                protectQueuedWork();
-
+            if (capacityDemand.registerRetry(cancellation)) {
                 return undefined;
             }
 
             // Explicit async callers have no renderer to redraw when capacity returns.
-            await new Promise<void>((resolve) => {
-                const wake = (): void => {
-                    cancellation.signal?.removeEventListener("abort", wake);
-                    capacityWaiters.delete(wake);
-                    releaseContention();
-                    resolve();
-                };
-
-                capacityWaiters.add(wake);
-                cancellation.signal?.addEventListener("abort", wake, { once: true });
-                protectQueuedWork();
-            });
+            await capacityDemand.waitForCapacity(cancellation.signal);
 
             return enqueue(request, cancellation);
         }
@@ -749,7 +777,7 @@ export function createSyntaxTokenizer(
             const work: Work = {
                 settled: false,
                 request,
-                bytes: size,
+                bytes: sizeBytes,
                 resolve,
                 signal: cancellation.signal,
                 onUnavailable: cancellation.onUnavailable,
@@ -771,7 +799,7 @@ export function createSyntaxTokenizer(
                 },
             };
 
-            bytes += size;
+            bytes += sizeBytes;
             cancellation.signal?.addEventListener("abort", work.cancel, { once: true });
             queue.push(work);
 
@@ -919,8 +947,7 @@ export function createSyntaxTokenizer(
 
         if (resting?.kind === "cooldown") clearTimeout(resting.retry);
         stopWorker({ kind: "disposed", reason, cleanup });
-        clearCapacityRetries();
-        wakeCapacityWaiters();
+        capacityDemand.clear();
 
         if (work !== undefined) finish(work, undefined, "cancelled");
 
@@ -955,11 +982,11 @@ function initialLanguage(request: SyntaxWorkerRequest): SyntaxLanguage {
 function requestBytes(request: SyntaxWorkerRequest): number {
     if (request.operation !== "diff") return Buffer.byteLength(request.code, "utf8");
 
-    let size = 0;
-    for (const line of request.metadata.deletionLines) size += Buffer.byteLength(line, "utf8");
-    for (const line of request.metadata.additionLines) size += Buffer.byteLength(line, "utf8");
+    let sizeBytes = 0;
+    for (const line of request.metadata.deletionLines) sizeBytes += Buffer.byteLength(line, "utf8");
+    for (const line of request.metadata.additionLines) sizeBytes += Buffer.byteLength(line, "utf8");
 
-    return size;
+    return sizeBytes;
 }
 
 function decodeStoredResult(

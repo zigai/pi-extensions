@@ -82,7 +82,7 @@ function withoutSchemaMetadata(input: JsonValue): JsonValue {
     return settings;
 }
 
-function isNodeErrorWithCode(cause: unknown, code: string): boolean {
+function hasNodeErrorCode(cause: unknown, code: string): boolean {
     return nodeErrorParser.parse(cause)?.code === code;
 }
 
@@ -130,7 +130,7 @@ function migrateLegacySettingsFile(
             flag: "wx",
         });
     } catch (cause: unknown) {
-        if (!isNodeErrorWithCode(cause, "EEXIST")) {
+        if (!hasNodeErrorCode(cause, "EEXIST")) {
             reportWarning?.(`[pi-glowup] Legacy settings at ${legacyPath} were not migrated.`);
         }
     }
@@ -161,7 +161,7 @@ function validatedDefaultSettings(): Static<typeof settingsSchema> {
     return Value.Decode(settingsSchema, extensionSettingsDefinition.defaultSettings);
 }
 
-export function createDefaultGlowupConfig(reportWarning?: ConfigWarningReporter): GlowupConfig {
+export function defaultGlowupConfig(reportWarning?: ConfigWarningReporter): GlowupConfig {
     if (reportWarning === undefined && cachedDefaultGlowupConfig !== undefined) {
         return cachedDefaultGlowupConfig;
     }
@@ -187,7 +187,7 @@ export function parseGlowupConfig(
         options.reportWarning?.(
             `[pi-glowup] Ignoring invalid ${options.source ?? "config"}: ${configSchemaErrorSummary(candidate)}`,
         );
-        return createDefaultGlowupConfig(options.reportWarning);
+        return defaultGlowupConfig(options.reportWarning);
     }
 
     return normalizeGlowupConfig(candidate, options.reportWarning);
@@ -218,7 +218,7 @@ export function getGlowupFormatterCacheDirectory(agentDir: string = getAgentDir(
     return join(agentDir, GLOWUP_DIAGNOSTICS_DIRECTORY, "formatter-cache");
 }
 
-export function readGlowupConfig(
+export function loadGlowupConfig(
     options: {
         readonly cwd?: string;
         readonly reportWarning?: ConfigWarningReporter;

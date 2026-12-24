@@ -110,9 +110,9 @@ interface ThemeColors {
 function stringRecord(record: JsonObject): ThemeColors {
     const output: Record<string, string> = {};
     for (const [key, value] of Object.entries(record)) {
-        const str = stringParser.parse(value);
-        if (str !== undefined) {
-            output[key] = str;
+        const text = stringParser.parse(value);
+        if (text !== undefined) {
+            output[key] = text;
         }
     }
 

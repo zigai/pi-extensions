@@ -26,7 +26,7 @@ import {
     loadHighlightedDiff,
 } from "../../../src/rendering/diff/highlight.ts";
 import { pairReplacementLines } from "../../../src/rendering/diff/layout.ts";
-import { getPierrePalette } from "../../../src/rendering/diff/theme.ts";
+import { pierrePalette } from "../../../src/rendering/diff/theme.ts";
 import type { UnifiedDiffRow } from "../../../src/rendering/diff/types.ts";
 import { configureRenderingAppearance } from "../../../src/rendering/theme.ts";
 import { stringParser } from "../../../src/json-scalar.ts";
@@ -97,7 +97,7 @@ const bgColors = {
     toolSuccessBg: "#002200",
 } satisfies TestThemeBackgroundColors;
 const testTheme = new Theme(fgColors, bgColors, "truecolor", { name: "pierre-dark" });
-const defaultAppearance = {
+const DEFAULT_APPEARANCE = {
     diffBackgroundStyle: "two-tone",
     diffLineNumberStyle: "dual",
     narrowDiffLayout: "paired",
@@ -161,7 +161,7 @@ describe("Pierre diff rendering", () => {
         }
     });
 
-    beforeEach(() => configureRenderingAppearance(defaultAppearance));
+    beforeEach(() => configureRenderingAppearance(DEFAULT_APPEARANCE));
 
     it("accepts valid persisted summaries and rejects malformed payload details", () => {
         const validSummary = {
@@ -317,7 +317,7 @@ describe("Pierre diff rendering", () => {
             name: "custom-light",
         });
 
-        expect(getPierrePalette(misleadingTheme).appearance).toBe("dark");
+        expect(pierrePalette(misleadingTheme).appearance).toBe("dark");
     });
 
     it("omits sensitive source text from bounded diff summaries", () => {
@@ -700,7 +700,7 @@ describe("Pierre diff rendering", () => {
         const rows = buildUnifiedDiffRows(
             payload.metadata,
             { deletionLines: [], additionLines: [] },
-            getPierrePalette(testTheme),
+            pierrePalette(testTheme),
             { narrowLayout: "paired" },
         );
         const changed = rows
@@ -720,7 +720,7 @@ describe("Pierre diff rendering", () => {
         const traditionalTypes = buildUnifiedDiffRows(
             payload.metadata,
             { deletionLines: [], additionLines: [] },
-            getPierrePalette(testTheme),
+            pierrePalette(testTheme),
             { narrowLayout: "traditional" },
         )
             .filter((row) => row.kind === "line" && row.lineType !== "context")
@@ -858,7 +858,7 @@ describe("Pierre diff rendering", () => {
         const rows = buildUnifiedDiffRows(
             metadata,
             { deletionLines: [], additionLines: [] },
-            getPierrePalette(testTheme),
+            pierrePalette(testTheme),
             {
                 maxRows: 6,
                 narrowLayout: "paired",
@@ -904,7 +904,7 @@ describe("Pierre diff rendering", () => {
         const oneSidedRows = buildUnifiedDiffRows(
             oneSidedMetadata,
             { deletionLines: [], additionLines: [] },
-            getPierrePalette(testTheme),
+            pierrePalette(testTheme),
             { maxRows: 6, narrowLayout: "paired" },
         );
         expect(oneSidedRows).toHaveLength(6);
@@ -938,7 +938,7 @@ describe("Pierre diff rendering", () => {
                 ],
             },
             { deletionLines: [], additionLines: [] },
-            getPierrePalette(testTheme),
+            pierrePalette(testTheme),
             { maxRows: 6, narrowLayout: "paired" },
         );
         expect(deletionOnlyRows).toHaveLength(6);
@@ -1197,14 +1197,14 @@ describe("Pierre diff rendering", () => {
     it("schedules deletion-only intraline highlighting when addition shades match", () => {
         vi.useFakeTimers();
         configureRenderingAppearance({
-            ...defaultAppearance,
+            ...DEFAULT_APPEARANCE,
             addedRowBackground: "#002200",
             addedContentBackground: "#002200",
             deletedRowBackground: "#220000",
             deletedContentBackground: "#440000",
         });
         try {
-            const palette = getPierrePalette(testTheme);
+            const palette = pierrePalette(testTheme);
             expect(palette.additionSpanBg).toBe(palette.additionRowBg);
             expect(palette.deletionSpanBg).not.toBe(palette.deletionRowBg);
 
@@ -1302,7 +1302,7 @@ describe("Pierre diff rendering", () => {
     });
 
     it("preserves marker-first split gutters in single-number mode", () => {
-        configureRenderingAppearance({ ...defaultAppearance, diffLineNumberStyle: "single" });
+        configureRenderingAppearance({ ...DEFAULT_APPEARANCE, diffLineNumberStyle: "single" });
         const payload = buildPierreDiffPayload({
             path: "src/example.ts",
             oldContent: "old\n",
@@ -1405,7 +1405,7 @@ describe("Pierre diff rendering", () => {
         expect(lines.some((line) => line.includes("bbbb"))).toBe(true);
         expectLinesWithinWidth(lines, 120);
 
-        configureRenderingAppearance({ ...defaultAppearance, sideBySideLayout: "fixed" });
+        configureRenderingAppearance({ ...DEFAULT_APPEARANCE, sideBySideLayout: "fixed" });
         const splitLines = renderPierreDiff(
             payload,
             testTheme,
@@ -1468,7 +1468,7 @@ describe("Pierre diff rendering", () => {
         const rows = buildUnifiedDiffRows(
             payload.metadata,
             { deletionLines: [], additionLines: [] },
-            getPierrePalette(testTheme),
+            pierrePalette(testTheme),
         );
 
         expect(rows[0]?.kind).not.toBe("collapsed");
@@ -1558,7 +1558,7 @@ describe("Pierre diff rendering", () => {
         const component = renderPierreDiff(payload, testTheme, { expanded: true }, context);
         const dual = component.render(100).map(stripAnsi);
 
-        configureRenderingAppearance({ ...defaultAppearance, diffLineNumberStyle: "single" });
+        configureRenderingAppearance({ ...DEFAULT_APPEARANCE, diffLineNumberStyle: "single" });
         const reused = renderPierreDiff(
             payload,
             testTheme,
@@ -1596,7 +1596,7 @@ describe("Pierre diff rendering", () => {
         ).render(100);
         const deletion = lines.find((line) => stripAnsi(line).includes("2000")) ?? "";
         const addition = lines.find((line) => stripAnsi(line).includes("4000")) ?? "";
-        const palette = getPierrePalette(testTheme);
+        const palette = pierrePalette(testTheme);
 
         expect(palette.deletionRowBg).not.toBe(palette.deletionSpanBg);
         expect(palette.additionRowBg).not.toBe(palette.additionSpanBg);
@@ -1654,14 +1654,14 @@ describe("Pierre diff rendering", () => {
 
     it("honors independently configured two-tone shades", () => {
         configureRenderingAppearance({
-            ...defaultAppearance,
+            ...DEFAULT_APPEARANCE,
             addedRowBackground: "#010203",
             deletedRowBackground: "#040506",
             addedContentBackground: "#070809",
             deletedContentBackground: "#0A0B0C",
         });
 
-        const palette = getPierrePalette(testTheme);
+        const palette = pierrePalette(testTheme);
 
         expect(palette.additionRowBg).toContain("48;2;1;2;3");
         expect(palette.deletionRowBg).toContain("48;2;4;5;6");
@@ -1684,7 +1684,7 @@ describe("Pierre diff rendering", () => {
             "256color",
         );
 
-        const palette = getPierrePalette(indexedTheme);
+        const palette = pierrePalette(indexedTheme);
 
         expect(palette.additionRowBg).toContain("48;5;22");
         expect(palette.deletionRowBg).toContain("48;5;52");
@@ -1705,7 +1705,7 @@ describe("Pierre diff rendering", () => {
             "truecolor",
         );
 
-        const palette = getPierrePalette(closeTheme);
+        const palette = pierrePalette(closeTheme);
 
         expect(palette.additionSpanBg).not.toBe(palette.additionRowBg);
         expect(palette.deletionSpanBg).not.toBe(palette.deletionRowBg);
@@ -1713,7 +1713,7 @@ describe("Pierre diff rendering", () => {
 
     it("keeps changed-span-only backgrounds as an option", async () => {
         configureRenderingAppearance({
-            ...defaultAppearance,
+            ...DEFAULT_APPEARANCE,
             diffBackgroundStyle: "changed-spans",
         });
         const payload = buildPierreDiffPayload({
@@ -1734,7 +1734,7 @@ describe("Pierre diff rendering", () => {
             { lastComponent: undefined, invalidate() {} },
         ).render(100);
 
-        expect(getPierrePalette(testTheme).deletionRowBg).toBe("");
+        expect(pierrePalette(testTheme).deletionRowBg).toBe("");
 
         const rows = await interpretedDiffRows(lines, 100);
         for (const token of ["2000", "4000"]) {
@@ -1784,13 +1784,13 @@ describe("Pierre diff rendering", () => {
                 expect(tokenCell(row, token).isDim).toBe(false);
             }
         } finally {
-            configureRenderingAppearance(defaultAppearance);
+            configureRenderingAppearance(DEFAULT_APPEARANCE);
         }
     });
 
     it("keeps an added blank row compact in changed-span mode", () => {
         configureRenderingAppearance({
-            ...defaultAppearance,
+            ...DEFAULT_APPEARANCE,
             diffBackgroundStyle: "changed-spans",
             diffLineNumberStyle: "single",
         });
@@ -1825,7 +1825,7 @@ describe("Pierre diff rendering", () => {
             { oldContent: "alpha\nomega\n", newContent: "alpha\n\nomega\n", isAddition: true },
             { oldContent: "alpha\n\nomega\n", newContent: "alpha\nomega\n", isAddition: false },
         ] as const;
-        const palette = getPierrePalette(testTheme);
+        const palette = pierrePalette(testTheme);
 
         for (const testCase of cases) {
             const payload = buildPierreDiffPayload({
@@ -1869,7 +1869,7 @@ describe("Pierre diff rendering", () => {
             { oldContent: "alpha\nold\nomega\n", newContent: "alpha\n\nomega\n", marker: "+" },
             { oldContent: "alpha\n\nomega\n", newContent: "alpha\nnew\nomega\n", marker: "-" },
         ] as const;
-        const palette = getPierrePalette(testTheme);
+        const palette = pierrePalette(testTheme);
 
         for (const testCase of cases) {
             const payload = buildPierreDiffPayload({
@@ -1939,7 +1939,7 @@ describe("Pierre diff rendering", () => {
 
             expect(blankAddition).toContain("48;2;0;34;0");
         } finally {
-            configureRenderingAppearance(defaultAppearance);
+            configureRenderingAppearance(DEFAULT_APPEARANCE);
         }
     });
 

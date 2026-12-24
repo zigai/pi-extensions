@@ -8,7 +8,7 @@ import {
 
 const FORMATTER_TIMEOUT_MS = 5_000;
 const FORMATTER_TERMINATION_GRACE_MS = 250;
-const FORMATTER_MAX_BUFFER = 1024 * 1024;
+const FORMATTER_MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_DIAGNOSTIC_STDERR_CHARS = 600;
 
 export type FormatterProcessOptions = {
@@ -102,8 +102,8 @@ function substituteWidthPlaceholders(
         return args.map((arg) => arg.replace(/\{width\}|\{line_length\}|\{cols\}/gi, "88"));
     }
 
-    const widthStr = String(targetWidth);
-    return args.map((arg) => arg.replace(/\{width\}|\{line_length\}|\{cols\}/gi, widthStr));
+    const widthText = String(targetWidth);
+    return args.map((arg) => arg.replace(/\{width\}|\{line_length\}|\{cols\}/gi, widthText));
 }
 
 // Result completion is deliberately independent of permit ownership: a failed preview
@@ -136,13 +136,17 @@ export async function runFormatterCommand(
 
     const inputBytes = Buffer.byteLength(input, "utf8");
     const timeoutMs = FORMATTER_TIMEOUT_MS + Math.ceil(inputBytes / 1024) * 100;
-    const outputBudget = Math.max(FORMATTER_MAX_BUFFER, inputBytes * 64);
+    const maxOutputBytes = Math.max(FORMATTER_MAX_OUTPUT_BYTES, inputBytes * 64);
 
     // Formatter stderr is read only for the private debug log; otherwise it stays ignored.
     const captureStderr = renderDiagnosticsEnabled();
 
     return new Promise((resolve) => {
-        let result: FormatterResultState = { phase: "pending", stdout: "", stdoutBytes: 0 };
+        let formatterResult: FormatterResultState = {
+            phase: "pending",
+            stdout: "",
+            stdoutBytes: 0,
+        };
         let childState: FormatterChildState = { phase: "running" };
         let stderr = "";
         let child: FormatterProcess;
@@ -172,9 +176,9 @@ export async function runFormatterCommand(
         }
 
         const finish = (run: FormatterRun): void => {
-            if (result.phase === "settled") return;
+            if (formatterResult.phase === "settled") return;
 
-            result = { phase: "settled" };
+            formatterResult = { phase: "settled" };
             clearTimeout(timeout);
             resolve(run);
         };
@@ -206,7 +210,7 @@ export async function runFormatterCommand(
             if (
                 reason !== undefined &&
                 options.signal?.aborted !== true &&
-                result.phase === "pending"
+                formatterResult.phase === "pending"
             )
                 reportFailure(reason);
 
@@ -226,15 +230,15 @@ export async function runFormatterCommand(
 
         child.stdout.setEncoding("utf8");
         child.stdout.on("data", (chunk: string) => {
-            if (result.phase !== "pending") return;
+            if (formatterResult.phase !== "pending") return;
 
-            result.stdoutBytes += Buffer.byteLength(chunk, "utf8");
-            if (result.stdoutBytes > outputBudget) {
-                fail(`output exceeded ${outputBudget} bytes`, "output-limit");
+            formatterResult.stdoutBytes += Buffer.byteLength(chunk, "utf8");
+            if (formatterResult.stdoutBytes > maxOutputBytes) {
+                fail(`output exceeded ${maxOutputBytes} bytes`, "output-limit");
                 return;
             }
 
-            result.stdout += chunk;
+            formatterResult.stdout += chunk;
         });
 
         if (child.stderr !== null) {
@@ -286,8 +290,8 @@ export async function runFormatterCommand(
                 ...exit,
                 ...(capturedError !== undefined && { stderr: capturedError }),
             };
-            if (code === 0 && result.phase === "pending")
-                finish({ output: result.stdout, outcome: "formatted", ...diagnostics });
+            if (code === 0 && formatterResult.phase === "pending")
+                finish({ output: formatterResult.stdout, outcome: "formatted", ...diagnostics });
             else if (options.signal?.aborted === true)
                 finish({ output: undefined, outcome: "cancelled", ...diagnostics });
             else finish({ output: undefined, outcome: "failed", ...diagnostics });

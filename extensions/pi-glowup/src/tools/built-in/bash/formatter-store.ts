@@ -48,16 +48,16 @@ async function executableIdentity(executable: string): Promise<string | undefine
 
     const extensions = [""];
     if (process.platform === "win32") {
-        for (const ext of (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(delimiter)) {
-            if (ext.length > 0) extensions.push(ext.toLowerCase());
+        for (const extension of (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(delimiter)) {
+            if (extension.length > 0) extensions.push(extension.toLowerCase());
         }
     }
 
     for (const directory of (process.env.PATH ?? "").split(delimiter)) {
         if (directory.length === 0) continue;
 
-        for (const ext of extensions) {
-            const identity = await fileIdentity(join(directory, `${executable}${ext}`));
+        for (const extension of extensions) {
+            const identity = await fileIdentity(join(directory, `${executable}${extension}`));
             if (identity !== undefined) return identity;
         }
     }
@@ -119,7 +119,7 @@ export function createFormatterOutputStore(
             names.map(async (name) => {
                 const path = join(directory, name);
                 try {
-                    return { path, modified: (await stat(path)).mtimeMs };
+                    return { path, modifiedAtMs: (await stat(path)).mtimeMs };
                 } catch (cause: unknown) {
                     if (isMissingFile(cause)) return undefined;
 
@@ -128,7 +128,7 @@ export function createFormatterOutputStore(
             }),
         );
         const present = entries.filter((entry) => entry !== undefined);
-        present.sort((left, right) => left.modified - right.modified);
+        present.sort((left, right) => left.modifiedAtMs - right.modifiedAtMs);
 
         for (const entry of present.slice(0, present.length - PRUNED_STORED_OUTPUTS)) {
             await unlink(entry.path).catch((cause: unknown) => {

@@ -5,7 +5,7 @@ import {
 import type { EmbeddedProgram } from "./embedded-programs.ts";
 import { recordRenderError } from "../../../diagnostics/render-events.ts";
 
-function aborted(signal: AbortSignal): boolean {
+function isAborted(signal: AbortSignal): boolean {
     return signal.aborted;
 }
 
@@ -176,7 +176,7 @@ export function createEmbeddedProgramService(parser = createStatementService()) 
             signal.removeEventListener("abort", abort);
         }
 
-        if (aborted(signal) || disposed || generation !== currentGeneration) return undefined;
+        if (isAborted(signal) || disposed || generation !== currentGeneration) return undefined;
         return entry.programs;
     }
 

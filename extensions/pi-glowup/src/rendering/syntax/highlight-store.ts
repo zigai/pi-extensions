@@ -36,8 +36,8 @@ type StoreFailureReporter = (message: string) => void;
 
 type StoredEntry = {
     readonly path: string;
-    readonly modified: number;
-    readonly size: number;
+    readonly modifiedAtMs: number;
+    readonly sizeBytes: number;
 };
 
 function isMissingFile(cause: unknown): boolean {
@@ -62,7 +62,7 @@ async function fileIdentity(path: string): Promise<string | undefined> {
 async function storedEntry(path: string): Promise<StoredEntry | undefined> {
     try {
         const info = await stat(path);
-        return { path, modified: info.mtimeMs, size: info.size };
+        return { path, modifiedAtMs: info.mtimeMs, sizeBytes: info.size };
     } catch (cause: unknown) {
         if (isMissingFile(cause)) return undefined;
 
@@ -129,11 +129,11 @@ export function createSyntaxHighlightStore(
         );
         const present = entries.filter((entry) => entry !== undefined);
         let bytes = 0;
-        for (const entry of present) bytes += entry.size;
+        for (const entry of present) bytes += entry.sizeBytes;
 
         if (present.length <= MAX_STORED_ENTRIES && bytes <= MAX_STORED_BYTES) return;
 
-        present.sort((left, right) => left.modified - right.modified);
+        present.sort((left, right) => left.modifiedAtMs - right.modifiedAtMs);
 
         let count = present.length;
         for (const entry of present) {
@@ -141,7 +141,7 @@ export function createSyntaxHighlightStore(
 
             await removeEntry(entry.path);
             count -= 1;
-            bytes -= entry.size;
+            bytes -= entry.sizeBytes;
         }
     };
 

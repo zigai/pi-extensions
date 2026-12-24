@@ -39,7 +39,7 @@ const dimMarkerTheme: GlowupRenderTheme = {
     },
 };
 
-const defaultAppearance = {
+const DEFAULT_APPEARANCE = {
     diffBackgroundStyle: "two-tone",
     diffLineNumberStyle: "dual",
     narrowDiffLayout: "paired",
@@ -53,7 +53,7 @@ const defaultAppearance = {
 } as const;
 
 describe("write rendering", () => {
-    beforeEach(() => configureRenderingAppearance(defaultAppearance));
+    beforeEach(() => configureRenderingAppearance(DEFAULT_APPEARANCE));
 
     it("keeps a write source revision stable when its formatted display changes width", async () => {
         const entries: Array<{ event: string; fields: DebugLogFields }> = [];

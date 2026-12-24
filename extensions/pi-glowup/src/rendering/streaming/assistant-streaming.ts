@@ -79,8 +79,8 @@ export async function installAssistantStreaming(
     let host: typeof import("@earendil-works/pi-coding-agent");
     try {
         host = await import("@earendil-works/pi-coding-agent");
-    } catch (error: unknown) {
-        warnPiInternalPatchUnavailable("pi-glowup", "assistant structured streaming", error);
+    } catch (cause: unknown) {
+        warnPiInternalPatchUnavailable("pi-glowup", "assistant structured streaming", cause);
 
         return { dispose() {} };
     }
@@ -110,8 +110,8 @@ export async function installAssistantStreaming(
         }
 
         codeIndentWidth = visibleWidth(host.getMarkdownTheme().codeBlockIndent ?? "  ");
-    } catch (error: unknown) {
-        warnPiInternalPatchUnavailable("pi-glowup", "assistant structured streaming", error);
+    } catch (cause: unknown) {
+        warnPiInternalPatchUnavailable("pi-glowup", "assistant structured streaming", cause);
 
         return { dispose() {} };
     }

@@ -15,7 +15,7 @@ export type ReplacementFocusColumns = {
     readonly after: number | undefined;
 };
 
-type MatchedTokenIndexes = {
+type MatchedTokenIndices = {
     readonly before: ReadonlySet<number>;
     readonly after: ReadonlySet<number>;
 };
@@ -131,7 +131,7 @@ function tokenize(text: string): DiffToken[] {
 function longestCommonTokenSubsequence(
     before: readonly DiffToken[],
     after: readonly DiffToken[],
-): MatchedTokenIndexes {
+): MatchedTokenIndices {
     const rowLength = after.length + 1;
     const lengths = new Uint16Array((before.length + 1) * rowLength);
     const cell = (beforeIndex: number, afterIndex: number): number =>

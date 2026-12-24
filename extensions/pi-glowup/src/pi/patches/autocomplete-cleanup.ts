@@ -50,8 +50,8 @@ export function configureAutocompleteCleanupPatch(
     enabled: boolean,
     prototype: EditorPrototypeOwner = Editor.prototype,
 ): void {
-    const metadata: EditorPatchMetadata = prototype;
-    const state = metadata[AUTOCOMPLETE_CLEANUP_PATCH_STATE_KEY];
+    const patchTarget: EditorPatchMetadata = prototype;
+    const state = patchTarget[AUTOCOMPLETE_CLEANUP_PATCH_STATE_KEY];
     if (!enabled) {
         if (state !== undefined) {
             state.enabled = false;
@@ -60,7 +60,7 @@ export function configureAutocompleteCleanupPatch(
                 const editorPrototype = Value.Parse(cleanupPrototypeSchema, prototype);
                 if (editorPrototype.clearAutocompleteUi === state.wrapperClearAutocompleteUi) {
                     editorPrototype.clearAutocompleteUi = state.originalClearAutocompleteUi;
-                    delete metadata[AUTOCOMPLETE_CLEANUP_PATCH_STATE_KEY];
+                    delete patchTarget[AUTOCOMPLETE_CLEANUP_PATCH_STATE_KEY];
                 }
             }
         }
@@ -97,5 +97,5 @@ export function configureAutocompleteCleanupPatch(
         wrapperClearAutocompleteUi,
     };
     editorPrototype.clearAutocompleteUi = wrapperClearAutocompleteUi;
-    metadata[AUTOCOMPLETE_CLEANUP_PATCH_STATE_KEY] = nextState;
+    patchTarget[AUTOCOMPLETE_CLEANUP_PATCH_STATE_KEY] = nextState;
 }

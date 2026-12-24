@@ -27,12 +27,12 @@ export function lazyCompile<const Schema extends TSchema>(
 /** Accepts any non-array object, so parse results can be memoized by identity. */
 export const objectValidator = lazyCompile(Type.Unsafe<object>(Type.Object({})));
 
-export function isRecord(value: JsonValue | undefined): value is JsonObject {
+export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
     return jsonObjectParser.parse(value) !== undefined;
 }
 
 export function stringField(value: JsonValue | undefined, key: string): string | undefined {
-    if (!isRecord(value)) return undefined;
+    if (!isJsonObject(value)) return undefined;
 
     const field = value[key];
     return stringParser.parse(field);

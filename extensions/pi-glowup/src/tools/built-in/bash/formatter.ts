@@ -69,15 +69,105 @@ type FormatAttempt = FormatterRun & {
 type FormatterQueueEntry = {
     readonly signal: AbortSignal | undefined;
     readonly visible: boolean;
-    readonly queuedAt: number;
+    readonly queuedAtMs: number;
     readonly resolve: (release: (() => void) | undefined) => void;
     abort: (() => void) | undefined;
 };
 
-let activeFormatterCount = 0;
-const queuedFormatters: FormatterQueueEntry[] = [];
+class FormatterSlotPool {
+    private activeCount = 0;
+    private readonly queued: FormatterQueueEntry[] = [];
+    private readonly maxConcurrent: number;
 
-function cancelled(cause: unknown, signal: AbortSignal | undefined): boolean {
+    constructor(maxConcurrent: number) {
+        this.maxConcurrent = maxConcurrent;
+    }
+
+    workload(): ScriptFormatterWorkload {
+        return { active: this.activeCount, queued: this.queued.length };
+    }
+
+    async acquire(options: ScriptBlockFormatterOptions): Promise<(() => void) | undefined> {
+        if (options.signal?.aborted === true) {
+            return Promise.resolve(undefined);
+        }
+
+        if (this.activeCount < this.maxConcurrent) {
+            this.activeCount += 1;
+            return Promise.resolve(this.createRelease());
+        }
+
+        return new Promise((resolve) => {
+            const entry: FormatterQueueEntry = {
+                signal: options.signal,
+                visible: options.targetWidth !== undefined,
+                queuedAtMs: performance.now(),
+                resolve,
+                abort: undefined,
+            };
+            const abort = (): void => {
+                const index = this.queued.indexOf(entry);
+                if (index >= 0) {
+                    this.queued.splice(index, 1);
+                }
+
+                resolve(undefined);
+            };
+
+            entry.abort = abort;
+            options.signal?.addEventListener("abort", abort, { once: true });
+            this.queued.push(entry);
+        });
+    }
+
+    private createRelease(): () => void {
+        let ownership: "held" | "released" = "held";
+        return () => {
+            if (ownership === "released") return;
+
+            ownership = "released";
+            this.activeCount -= 1;
+            this.startQueued();
+        };
+    }
+
+    private startQueued(): void {
+        while (this.activeCount < this.maxConcurrent) {
+            // Prefer the newest measured (visible) preview, but age queued history so
+            // a steady stream of viewport changes cannot starve older work.
+            let index = 0;
+            if (performance.now() - (this.queued[0]?.queuedAtMs ?? 0) < 1_000) {
+                for (let candidate = this.queued.length - 1; candidate >= 0; candidate -= 1) {
+                    if (this.queued[candidate]?.visible === true) {
+                        index = candidate;
+                        break;
+                    }
+                }
+            }
+
+            const [entry] = this.queued.splice(index, 1);
+            if (entry === undefined) {
+                return;
+            }
+
+            if (entry.abort !== undefined) {
+                entry.signal?.removeEventListener("abort", entry.abort);
+            }
+
+            if (entry.signal?.aborted === true) {
+                entry.resolve(undefined);
+                continue;
+            }
+
+            this.activeCount += 1;
+            entry.resolve(this.createRelease());
+        }
+    }
+}
+
+const formatterSlots = new FormatterSlotPool(MAX_CONCURRENT_FORMATTERS);
+
+function isCancelled(cause: unknown, signal: AbortSignal | undefined): boolean {
     return signal?.aborted === true || (cause instanceof Error && cause.name === "AbortError");
 }
 
@@ -183,86 +273,7 @@ export type ScriptFormatterWorkload = {
 
 /** Content-free workload snapshot for diagnostics; active includes children awaiting close. */
 export function getScriptFormatterWorkload(): ScriptFormatterWorkload {
-    return { active: activeFormatterCount, queued: queuedFormatters.length };
-}
-
-async function acquireFormatterSlot(
-    options: ScriptBlockFormatterOptions,
-): Promise<(() => void) | undefined> {
-    if (options.signal?.aborted === true) {
-        return Promise.resolve(undefined);
-    }
-
-    if (activeFormatterCount < MAX_CONCURRENT_FORMATTERS) {
-        activeFormatterCount += 1;
-        return Promise.resolve(createFormatterSlotRelease());
-    }
-
-    return new Promise((resolve) => {
-        const entry: FormatterQueueEntry = {
-            signal: options.signal,
-            visible: options.targetWidth !== undefined,
-            queuedAt: performance.now(),
-            resolve,
-            abort: undefined,
-        };
-        const abort = (): void => {
-            const index = queuedFormatters.indexOf(entry);
-            if (index >= 0) {
-                queuedFormatters.splice(index, 1);
-            }
-
-            resolve(undefined);
-        };
-
-        entry.abort = abort;
-        options.signal?.addEventListener("abort", abort, { once: true });
-        queuedFormatters.push(entry);
-    });
-}
-
-function createFormatterSlotRelease(): () => void {
-    let ownership: "held" | "released" = "held";
-    return () => {
-        if (ownership === "released") return;
-
-        ownership = "released";
-        activeFormatterCount -= 1;
-        startQueuedFormatters();
-    };
-}
-
-function startQueuedFormatters(): void {
-    while (activeFormatterCount < MAX_CONCURRENT_FORMATTERS) {
-        // Prefer the newest measured (visible) preview, but age queued history so
-        // a steady stream of viewport changes cannot starve older work.
-        let index = 0;
-        if (performance.now() - (queuedFormatters[0]?.queuedAt ?? 0) < 1_000) {
-            for (let candidate = queuedFormatters.length - 1; candidate >= 0; candidate -= 1) {
-                if (queuedFormatters[candidate]?.visible === true) {
-                    index = candidate;
-                    break;
-                }
-            }
-        }
-
-        const [entry] = queuedFormatters.splice(index, 1);
-        if (entry === undefined) {
-            return;
-        }
-
-        if (entry.abort !== undefined) {
-            entry.signal?.removeEventListener("abort", entry.abort);
-        }
-
-        if (entry.signal?.aborted === true) {
-            entry.resolve(undefined);
-            continue;
-        }
-
-        activeFormatterCount += 1;
-        entry.resolve(createFormatterSlotRelease());
-    }
+    return formatterSlots.workload();
 }
 
 function recordScriptFormat(
@@ -345,6 +356,131 @@ function formatterOutputKey(
     };
 }
 
+type PendingWork<Result> = {
+    readonly controller: AbortController;
+    readonly resultPromise: Promise<Result>;
+    consumers: number;
+};
+
+class PendingWorkCoordinator<Result> {
+    private readonly pending = new Map<string, PendingWork<Result>>();
+    private readonly cancelledResult: Result;
+
+    constructor(cancelledResult: Result) {
+        this.cancelledResult = cancelledResult;
+    }
+
+    run(
+        key: string,
+        signal: AbortSignal | undefined,
+        start: (signal: AbortSignal) => Promise<Result>,
+    ): Promise<Result> {
+        let work = this.pending.get(key);
+        if (work === undefined) {
+            const controller = new AbortController();
+            work = {
+                controller,
+                resultPromise: start(controller.signal),
+                consumers: 0,
+            };
+            this.pending.set(key, work);
+
+            const owner = work;
+            const forget = (): void => {
+                if (this.pending.get(key) === owner) this.pending.delete(key);
+            };
+
+            void work.resultPromise.then(forget, forget);
+        }
+
+        const owner = work;
+        owner.consumers += 1;
+
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const finish = (): boolean => {
+                if (settled) return false;
+
+                settled = true;
+                signal?.removeEventListener("abort", abort);
+                owner.consumers -= 1;
+                if (owner.consumers === 0) {
+                    owner.controller.abort();
+
+                    if (this.pending.get(key) === owner) this.pending.delete(key);
+                }
+
+                return true;
+            };
+
+            const abort = (): void => {
+                if (finish()) resolve(this.cancelledResult);
+            };
+
+            signal?.addEventListener("abort", abort, { once: true });
+            void owner.resultPromise.then(
+                (result) => {
+                    if (finish()) resolve(result);
+                },
+                (cause: unknown) => {
+                    if (finish()) reject(cause instanceof Error ? cause : new Error(String(cause)));
+                },
+            );
+        });
+    }
+}
+
+class FormatterResultCache {
+    private readonly outputs = new Map<
+        string,
+        { readonly output: string; readonly bytes: number }
+    >();
+    private outputBytes = 0;
+    private readonly rejections = new Map<string, FormatAttempt>();
+    private readonly maxEntries: number;
+    private readonly maxBytes: number;
+
+    constructor(maxEntries: number, maxBytes: number) {
+        this.maxEntries = maxEntries;
+        this.maxBytes = maxBytes;
+    }
+
+    getOutput(key: string): string | undefined {
+        return this.outputs.get(key)?.output;
+    }
+
+    getRejection(key: string): FormatAttempt | undefined {
+        return this.rejections.get(key);
+    }
+
+    rememberOutput(key: string, output: string): void {
+        const bytes = Buffer.byteLength(output, "utf8");
+        if (bytes > this.maxBytes) return;
+
+        this.outputBytes -= this.outputs.get(key)?.bytes ?? 0;
+        this.outputs.set(key, { output, bytes });
+        this.outputBytes += bytes;
+        while (this.outputs.size > this.maxEntries || this.outputBytes > this.maxBytes) {
+            const oldest = this.outputs.keys().next().value;
+            if (oldest === undefined) break;
+
+            const removed = this.outputs.get(oldest);
+            this.outputs.delete(oldest);
+            this.outputBytes = Math.max(0, this.outputBytes - (removed?.bytes ?? 0));
+        }
+    }
+
+    rememberRejection(key: string, attempt: FormatAttempt): void {
+        this.rejections.delete(key);
+        this.rejections.set(key, attempt);
+
+        if (this.rejections.size <= this.maxEntries) return;
+
+        const oldest = this.rejections.keys().next().value;
+        if (oldest !== undefined) this.rejections.delete(oldest);
+    }
+}
+
 export function createCommandScriptFormatter(
     commands: ScriptFormatterCommands,
     reportWarning: ScriptFormatterWarningReporter = reportExtensionDiagnostic,
@@ -354,18 +490,10 @@ export function createCommandScriptFormatter(
         return undefined;
     }
 
-    const cache = new Map<string, { readonly output: string; readonly bytes: number }>();
-    let cacheBytes = 0;
-    const rejected = new Map<string, FormatAttempt>();
-    const rememberRejection = (key: string, attempt: FormatAttempt): void => {
-        rejected.delete(key);
-        rejected.set(key, attempt);
-
-        if (rejected.size <= MAX_FORMATTER_CACHE_ENTRIES) return;
-
-        const oldest = rejected.keys().next().value;
-        if (oldest !== undefined) rejected.delete(oldest);
-    };
+    const resultCache = new FormatterResultCache(
+        MAX_FORMATTER_CACHE_ENTRIES,
+        MAX_FORMATTER_CACHE_BYTES,
+    );
 
     const reportedFailures = new Set<string>();
     const reportFailure = (language: string, reason: string): void => {
@@ -373,23 +501,6 @@ export function createCommandScriptFormatter(
 
         reportedFailures.add(language);
         reportWarning(`[pi-glowup] ${language} display formatter ${reason}`);
-    };
-
-    const remember = (key: string, output: string): void => {
-        const bytes = Buffer.byteLength(output, "utf8");
-        if (bytes > MAX_FORMATTER_CACHE_BYTES) return;
-
-        cacheBytes -= cache.get(key)?.bytes ?? 0;
-        cache.set(key, { output, bytes });
-        cacheBytes += bytes;
-        while (cache.size > MAX_FORMATTER_CACHE_ENTRIES || cacheBytes > MAX_FORMATTER_CACHE_BYTES) {
-            const oldest = cache.keys().next().value;
-            if (oldest === undefined) break;
-
-            const removed = cache.get(oldest);
-            cache.delete(oldest);
-            cacheBytes = Math.max(0, cacheBytes - (removed?.bytes ?? 0));
-        }
     };
 
     // Undefined means preparation failed or was cancelled; the slot is released either way.
@@ -407,7 +518,7 @@ export function createCommandScriptFormatter(
         } catch (cause: unknown) {
             release();
 
-            if (cancelled(cause, options.signal)) return undefined;
+            if (isCancelled(cause, options.signal)) return undefined;
 
             recordRenderError("formatter.prepare", cause, toolCallId);
             reportFailure(language, "profile could not be prepared");
@@ -458,7 +569,7 @@ export function createCommandScriptFormatter(
             ...(targetWidth !== undefined && { targetWidth }),
         };
         const probe = (async () => {
-            const release = await acquireFormatterSlot(options);
+            const release = await formatterSlots.acquire(options);
             if (release === undefined) return false;
 
             const run = await runProfile(command, language, "", options, release, undefined);
@@ -511,10 +622,10 @@ export function createCommandScriptFormatter(
             .update("\0")
             .update(input.code)
             .digest("hex");
-        const cached = cache.get(cacheKey);
-        if (cached !== undefined) return { output: cached.output, outcome: "cached", ...described };
+        const cached = resultCache.getOutput(cacheKey);
+        if (cached !== undefined) return { output: cached, outcome: "cached", ...described };
 
-        const knownRejection = rejected.get(cacheKey);
+        const knownRejection = resultCache.getRejection(cacheKey);
         if (knownRejection !== undefined) return knownRejection;
 
         const storedKey = formatterOutputKey(command, input, keyWidth);
@@ -522,12 +633,12 @@ export function createCommandScriptFormatter(
         if (store !== undefined && storedKey !== undefined) stored = await store.read(storedKey);
 
         if (stored !== undefined) {
-            remember(cacheKey, stored);
+            resultCache.rememberOutput(cacheKey, stored);
             return { output: stored, outcome: "cached", ...described };
         }
 
         const keep = (output: string): void => {
-            remember(cacheKey, output);
+            resultCache.rememberOutput(cacheKey, output);
 
             if (storedKey !== undefined) store?.write(storedKey, output);
         };
@@ -545,7 +656,7 @@ export function createCommandScriptFormatter(
                     firstLinePrefixColumns: input.firstLinePrefixColumns ?? 0,
                 },
                 async (args, stdin): Promise<FormatterRun> => {
-                    const slot = await acquireFormatterSlot(effectiveOptions);
+                    const slot = await formatterSlots.acquire(effectiveOptions);
                     if (slot === undefined) {
                         return { output: undefined, outcome: "cancelled" };
                     }
@@ -611,22 +722,22 @@ export function createCommandScriptFormatter(
             return { ...result.run, ...described };
         }
 
-        const release = await acquireFormatterSlot(effectiveOptions);
+        const release = await formatterSlots.acquire(effectiveOptions);
         if (release === undefined) {
             return { output: undefined, outcome: "cancelled", ...described };
         }
 
-        const completed = cache.get(cacheKey);
+        const completed = resultCache.getOutput(cacheKey);
         if (completed !== undefined) {
             release();
 
             if (effectiveOptions.signal?.aborted === true)
                 return { output: undefined, outcome: "cancelled", ...described };
 
-            return { output: completed.output, outcome: "cached", ...described };
+            return { output: completed, outcome: "cached", ...described };
         }
 
-        const completedRejection = rejected.get(cacheKey);
+        const completedRejection = resultCache.getRejection(cacheKey);
         if (completedRejection !== undefined) {
             release();
             return completedRejection;
@@ -656,7 +767,7 @@ export function createCommandScriptFormatter(
             ) {
                 if (!(await acceptsEmptyInput(command, input.language, targetWidth))) {
                     reportFailure(input.language, `exited with status ${run.exitCode}`);
-                    rememberRejection(cacheKey, { ...run, ...described });
+                    resultCache.rememberRejection(cacheKey, { ...run, ...described });
                     return { ...run, ...described };
                 }
 
@@ -666,7 +777,7 @@ export function createCommandScriptFormatter(
                     outcome: "declined",
                     detail: "formatter-rejected",
                 };
-                rememberRejection(cacheKey, declined);
+                resultCache.rememberRejection(cacheKey, declined);
 
                 return declined;
             }
@@ -684,7 +795,7 @@ export function createCommandScriptFormatter(
                 output: undefined,
                 outcome: "declined",
             };
-            rememberRejection(cacheKey, declined);
+            resultCache.rememberRejection(cacheKey, declined);
             return declined;
         }
 
@@ -722,14 +833,10 @@ export function createCommandScriptFormatter(
 
     // Consumers own their cancellation independently; shared work stops only when
     // no renderer still needs it. Each consumer still records its own diagnostics.
-    const pending = new Map<
-        string,
-        {
-            readonly controller: AbortController;
-            readonly result: Promise<FormatAttempt>;
-            consumers: number;
-        }
-    >();
+    const pendingWork = new PendingWorkCoordinator<FormatAttempt>({
+        output: undefined,
+        outcome: "cancelled",
+    });
     const formatScriptBlock = async (
         input: ScriptBlockFormatterInput,
         options: ScriptBlockFormatterOptions,
@@ -747,58 +854,10 @@ export function createCommandScriptFormatter(
             input.firstLinePrefixColumns ?? 0,
             input.code,
         ]);
-        let work = pending.get(key);
-        if (work === undefined) {
-            const controller = new AbortController();
-            work = {
-                controller,
-                result: runScriptBlock(input, { ...options, signal: controller.signal }),
-                consumers: 0,
-            };
-            pending.set(key, work);
 
-            const owner = work;
-            const forget = (): void => {
-                if (pending.get(key) === owner) pending.delete(key);
-            };
-
-            void work.result.then(forget, forget);
-        }
-
-        const owner = work;
-        owner.consumers += 1;
-
-        return new Promise((resolve, reject) => {
-            let settled = false;
-            const finish = (): boolean => {
-                if (settled) return false;
-
-                settled = true;
-                options.signal?.removeEventListener("abort", abort);
-                owner.consumers -= 1;
-                if (owner.consumers === 0) {
-                    owner.controller.abort();
-
-                    if (pending.get(key) === owner) pending.delete(key);
-                }
-
-                return true;
-            };
-
-            const abort = (): void => {
-                if (finish()) resolve({ output: undefined, outcome: "cancelled" });
-            };
-
-            options.signal?.addEventListener("abort", abort, { once: true });
-            void owner.result.then(
-                (result) => {
-                    if (finish()) resolve(result);
-                },
-                (cause: unknown) => {
-                    if (finish()) reject(cause instanceof Error ? cause : new Error(String(cause)));
-                },
-            );
-        });
+        return pendingWork.run(key, options.signal, (signal) =>
+            runScriptBlock(input, { ...options, signal }),
+        );
     };
 
     const formatter: ScriptBlockFormatter = async (input, options = {}) => {
@@ -807,7 +866,7 @@ export function createCommandScriptFormatter(
         try {
             attempt = await formatScriptBlock(input, options);
         } catch (cause: unknown) {
-            if (cancelled(cause, options.signal))
+            if (isCancelled(cause, options.signal))
                 attempt = { output: undefined, outcome: "cancelled" };
             else {
                 recordScriptFormat(
@@ -844,7 +903,7 @@ export async function formatScriptInvocation(
             options,
         );
     } catch (cause: unknown) {
-        if (cancelled(cause, options.signal)) return invocation;
+        if (isCancelled(cause, options.signal)) return invocation;
 
         recordRenderError("formatter.invocation", cause, options.diagnostics?.toolCallId);
 

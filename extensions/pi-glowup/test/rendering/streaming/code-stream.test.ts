@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { EventEmitter, once } from "node:events";
 import { transform } from "esbuild";
-import { parse as parseBash } from "unbash";
+import { parse } from "unbash";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -186,7 +186,7 @@ describe("code stream store", () => {
         await subject.settled();
         expect(received).toHaveLength(1);
         expect(received[0]).toContain(close);
-        expect(parseBash(received[0] ?? "").errors ?? []).toEqual([]);
+        expect(parse(received[0] ?? "").errors ?? []).toEqual([]);
     });
 
     it("formats embedded code against the original Bash source before outer shell formatting", async () => {

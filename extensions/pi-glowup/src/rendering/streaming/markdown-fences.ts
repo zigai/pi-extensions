@@ -201,7 +201,7 @@ function lineEnd(source: string, position: number): number {
 export function markdownFences(source: string): MarkdownFence[] {
     if (!mayContainCodeBlock(source)) return [];
 
-    const result: MarkdownFence[] = [];
+    const fences: MarkdownFence[] = [];
     const sourceContentEnd = source.trimEnd().length;
 
     function walk(
@@ -261,7 +261,7 @@ export function markdownFences(source: string): MarkdownFence[] {
                 const originalStart = lineStart(source, firstPosition);
                 const prefix = source.slice(originalStart, firstPosition);
 
-                result.push({
+                fences.push({
                     start: originalStart,
                     end: block.end,
                     opener: "",
@@ -341,7 +341,7 @@ export function markdownFences(source: string): MarkdownFence[] {
                         " ".repeat(bullet.length),
                     );
 
-                result.push({
+                fences.push({
                     start: originalStart,
                     end,
                     opener,
@@ -363,7 +363,7 @@ export function markdownFences(source: string): MarkdownFence[] {
     const mapped = normalize(source);
     walk(new Lexer().blockTokens(mapped.text), mapped, 0);
 
-    return result;
+    return fences;
 }
 
 // Marked only produces code tokens from fences or four columns of indentation.

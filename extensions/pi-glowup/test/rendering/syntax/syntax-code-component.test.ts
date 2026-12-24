@@ -397,9 +397,9 @@ describe("syntax code component helpers", () => {
 
     it.each([45 * 1024, 520 * 1024])(
         "highlights %i-byte sources off-thread without retaining them in the shared cache",
-        async (size) => {
+        async (sizeBytes) => {
             await initializeSyntaxHighlighting({}, { preloadLanguages: ["python"] });
-            const code = `# ${"x".repeat(size)}\nprint("complete")`;
+            const code = `# ${"x".repeat(sizeBytes)}\nprint("complete")`;
             let invalidations = 0;
             const invalidate = () => {
                 invalidations += 1;

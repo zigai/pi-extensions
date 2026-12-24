@@ -30,7 +30,7 @@ export type PierreTerminalPalette = {
     readonly dimUnchangedText: boolean;
 };
 
-export function getPierrePalette(theme: GlowupRenderTheme): PierreTerminalPalette {
+export function pierrePalette(theme: GlowupRenderTheme): PierreTerminalPalette {
     const additionBackground =
         configuredDiffBackgroundAnsi("insert") ?? theme.getBgAnsi?.("toolSuccessBg") ?? "";
     const deletionBackground =

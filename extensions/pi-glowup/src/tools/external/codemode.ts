@@ -24,7 +24,7 @@ import {
 } from "../../json-value.ts";
 import { takeGraphemePrefix } from "../../text-boundaries.ts";
 import { boundedExpandedResult, callState } from "../call-rendering.ts";
-import { previewCompactArgs, textOutput } from "../previews.ts";
+import { previewCompactArgs, joinedTextOutput } from "../previews.ts";
 import { getArray, getNonEmptyString, getNumber, getString } from "../tool-values.ts";
 import { renderExpandableSection } from "../section-expansion.ts";
 import type {
@@ -429,7 +429,7 @@ function scriptOutput(result: ThirdPartyToolResult): string | undefined {
             ? result.content.slice(1)
             : result.content;
     const blocks = content
-        .map((item) => textOutput({ content: [item] }))
+        .map((item) => joinedTextOutput({ content: [item] }))
         .filter((text): text is string => text !== undefined)
         .map(displayOutput);
 
@@ -476,11 +476,11 @@ function callRows(
                 : previewCompactArgs(jsonValueParser.parse(parseStreamingJson(args)));
 
         const compact = preview?.replace(/\s+/gu, " ");
-        const duration = getNumber(call, "durationMs");
+        const durationMs = getNumber(call, "durationMs");
         const timing =
-            duration === undefined || duration < 0
+            durationMs === undefined || durationMs < 0
                 ? ""
-                : ` ${duration < 1000 ? `${Math.round(duration)}ms` : `${(duration / 1000).toFixed(1)}s`}`;
+                : ` ${durationMs < 1000 ? `${Math.round(durationMs)}ms` : `${(durationMs / 1000).toFixed(1)}s`}`;
         const cost = getNumber(call, "cost");
         const price = cost === undefined || cost <= 0 ? "" : ` ${formatCost(cost)}`;
 

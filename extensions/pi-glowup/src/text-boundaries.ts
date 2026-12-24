@@ -4,12 +4,12 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme
 const ESCAPE_CODE = 0x1b;
 const MAX_SGR_SEQUENCE_CHARACTERS = 64;
 
-function normalizedBudget(maxCharacters: number): number {
-    if (!Number.isFinite(maxCharacters)) {
-        return maxCharacters > 0 ? Number.MAX_SAFE_INTEGER : 0;
+function normalizedBudget(limit: number): number {
+    if (!Number.isFinite(limit)) {
+        return limit > 0 ? Number.MAX_SAFE_INTEGER : 0;
     }
 
-    return Math.max(0, Math.floor(maxCharacters));
+    return Math.max(0, Math.floor(limit));
 }
 
 function completeUnicodePrefix(text: string): string {
@@ -168,8 +168,8 @@ export function truncateUtf8ByGrapheme(text: string, maxBytes: number): string {
     return text.slice(0, endIndex);
 }
 
-export function takeGraphemePrefix(text: string, maxCharacters: number): string {
-    const budget = normalizedBudget(maxCharacters);
+export function takeGraphemePrefix(text: string, maxCodeUnits: number): string {
+    const budget = normalizedBudget(maxCodeUnits);
     const source = completeUnicodePrefix(text);
     if (budget === 0 || source.length === 0) {
         return "";
@@ -185,8 +185,8 @@ export function takeGraphemePrefix(text: string, maxCharacters: number): string 
     return source.slice(0, end);
 }
 
-export function takeGraphemeSuffix(text: string, maxCharacters: number): string {
-    const budget = normalizedBudget(maxCharacters);
+export function takeGraphemeSuffix(text: string, maxCodeUnits: number): string {
+    const budget = normalizedBudget(maxCodeUnits);
     const source = completeUnicodePrefix(text);
     if (budget === 0 || source.length === 0) {
         return "";
@@ -209,12 +209,8 @@ export function takeGraphemeSuffix(text: string, maxCharacters: number): string 
     return source.slice(start);
 }
 
-export function appendGraphemeEllipsis(
-    text: string,
-    maxCharacters: number,
-    ellipsis = "…",
-): string {
-    const budget = normalizedBudget(maxCharacters);
+export function appendGraphemeEllipsis(text: string, maxCodeUnits: number, ellipsis = "…"): string {
+    const budget = normalizedBudget(maxCodeUnits);
     if (budget === 0) {
         return "";
     }
@@ -223,8 +219,8 @@ export function appendGraphemeEllipsis(
     return `${takeGraphemePrefix(text, budget - boundedEllipsis.length)}${boundedEllipsis}`;
 }
 
-export function truncateGraphemeText(text: string, maxCharacters: number, ellipsis = "…"): string {
-    const budget = normalizedBudget(maxCharacters);
+export function truncateGraphemeText(text: string, maxCodeUnits: number, ellipsis = "…"): string {
+    const budget = normalizedBudget(maxCodeUnits);
     const source = completeUnicodePrefix(text);
     return source.length <= budget ? source : appendGraphemeEllipsis(source, budget, ellipsis);
 }

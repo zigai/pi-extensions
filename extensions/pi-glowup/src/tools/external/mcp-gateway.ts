@@ -21,7 +21,7 @@ import {
     compactWhitespaceText,
     previewArgsForContext,
     previewCompactArgs,
-    textOutput,
+    joinedTextOutput,
 } from "../previews.ts";
 import {
     baseToolName,
@@ -73,7 +73,7 @@ export function createDirectMcpRenderer(
             );
         },
         renderResult(result, options, theme, context) {
-            return textOutput(result) === undefined
+            return joinedTextOutput(result) === undefined
                 ? emptyComponent()
                 : renderExpandableSection(
                       { ...context, expanded: options.expanded },

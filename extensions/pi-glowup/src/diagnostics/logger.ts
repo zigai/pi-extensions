@@ -26,21 +26,21 @@ type ResolvedDebugLogConfig = {
 };
 
 type DebugFileLoggerOptions = {
-    readonly extensionDirectory: string;
+    readonly diagnosticsDirectory: string;
     readonly reportWarning: ConfigWarningReporter;
 };
 
 /** Writes JSONL diagnostics directly to disk so logging cannot accumulate in memory. */
 export class DebugFileLogger {
-    private readonly extensionDirectory: string;
+    private readonly diagnosticsDirectory: string;
     private readonly reportWarning: ConfigWarningReporter;
     private config: ResolvedDebugLogConfig | undefined;
     private memorySampleTimer: ReturnType<typeof setInterval> | undefined;
-    private memorySnapshotFields: (() => DebugLogFields) | undefined;
+    private memorySnapshotSupplier: (() => DebugLogFields) | undefined;
     private writeFailureReported = false;
 
     constructor(options: DebugFileLoggerOptions) {
-        this.extensionDirectory = options.extensionDirectory;
+        this.diagnosticsDirectory = options.diagnosticsDirectory;
         this.reportWarning = options.reportWarning;
     }
 
@@ -49,7 +49,7 @@ export class DebugFileLogger {
         this.writeFailureReported = false;
         this.config = config.enabled
             ? {
-                  filePath: resolveDebugLogPath(this.extensionDirectory, config.path),
+                  filePath: resolveDebugLogPath(this.diagnosticsDirectory, config.path),
                   maxBytes: config.maxBytes,
                   memorySampleIntervalMs: config.memorySampleIntervalMs,
               }
@@ -83,12 +83,12 @@ export class DebugFileLogger {
     }
 
     startMemorySampling(snapshotFields: () => DebugLogFields): void {
-        this.memorySnapshotFields = snapshotFields;
+        this.memorySnapshotSupplier = snapshotFields;
         this.restartMemorySampleTimer();
     }
 
     stopMemorySampling(): void {
-        this.memorySnapshotFields = undefined;
+        this.memorySnapshotSupplier = undefined;
         this.clearMemorySampleTimer();
     }
 
@@ -98,7 +98,7 @@ export class DebugFileLogger {
         const config = this.config;
         if (
             config === undefined ||
-            this.memorySnapshotFields === undefined ||
+            this.memorySnapshotSupplier === undefined ||
             config.memorySampleIntervalMs <= 0
         ) {
             return;
@@ -111,7 +111,7 @@ export class DebugFileLogger {
     }
 
     private safeMemorySnapshotFields(): DebugLogFields {
-        const fields = this.memorySnapshotFields;
+        const fields = this.memorySnapshotSupplier;
         if (fields === undefined) {
             return {};
         }
@@ -144,9 +144,9 @@ export class DebugFileLogger {
     }
 }
 
-function resolveDebugLogPath(extensionDirectory: string, configuredPath: string): string {
+function resolveDebugLogPath(diagnosticsDirectory: string, configuredPath: string): string {
     const trimmedPath = configuredPath.trim();
-    return isAbsolute(trimmedPath) ? trimmedPath : join(extensionDirectory, trimmedPath);
+    return isAbsolute(trimmedPath) ? trimmedPath : join(diagnosticsDirectory, trimmedPath);
 }
 
 function rotateDebugLogIfNeeded(

@@ -120,12 +120,10 @@ type CompletedRenderSlots = {
     readonly invalidations: Partial<Record<RenderSlot, RenderInvalidation>>;
 };
 
-type CompletedRenderCache = WeakMap<ToolExecutionInstance, CompletedRenderSlots>;
-
 type BuiltInRendererPatchState = {
     enabled: boolean;
     renderingOptions: BuiltInToolRendererOptions;
-    completedRenders: CompletedRenderCache;
+    completedRenders: CompletedRenderStore;
     readonly originalGetCallRenderer: ToolExecutionPrototype["getCallRenderer"];
     readonly originalGetResultRenderer: ToolExecutionPrototype["getResultRenderer"];
     readonly originalGetRenderShell: ToolExecutionPrototype["getRenderShell"];
@@ -136,7 +134,7 @@ type BuiltInRendererPatchState = {
 type ThirdPartyRendererPatchState = {
     enabled: boolean;
     renderingOptions: ThirdPartyToolRenderingOptions | undefined;
-    completedRenders: CompletedRenderCache;
+    completedRenders: CompletedRenderStore;
 
     readonly rendererCache: Map<
         string,
@@ -306,7 +304,7 @@ function sameRenderSignature(previous: readonly unknown[], current: readonly unk
 const completedComponentBases = new WeakMap<Component, Component>();
 const completedComponentCaches = new WeakMap<Component, RenderedLineCache>();
 
-function cacheCompletedComponent(component: Component): Component {
+function wrapWithLineCache(component: Component): Component {
     const base = completedComponentBases.get(component) ?? component;
     const cache = new RenderedLineCache();
     const wrapper: Component = {
@@ -339,29 +337,118 @@ function releaseCompletedRender(render: CompletedRender | undefined): void {
     if (render !== undefined) completedComponentCaches.get(render.component)?.clear();
 }
 
-function clearCompletedRendersForInstance(
-    cache: CompletedRenderCache,
-    instance: ToolExecutionInstance,
-): void {
-    const slots = cache.get(instance);
-    if (slots === undefined) return;
+class CompletedRenderStore {
+    private readonly slotsByInstance = new WeakMap<ToolExecutionInstance, CompletedRenderSlots>();
 
-    releaseCompletedRender(slots.call);
-    releaseCompletedRender(slots.result);
-    delete slots.call;
-    delete slots.result;
-}
+    clearInstance(instance: ToolExecutionInstance): void {
+        const slots = this.slotsByInstance.get(instance);
+        if (slots === undefined) return;
 
-function clearCompletedRender(
-    cache: CompletedRenderCache,
-    instance: ToolExecutionInstance,
-    slot: RenderSlot,
-): void {
-    const slots = cache.get(instance);
-    if (slots === undefined) return;
+        releaseCompletedRender(slots.call);
+        releaseCompletedRender(slots.result);
+        delete slots.call;
+        delete slots.result;
+    }
 
-    releaseCompletedRender(slots[slot]);
-    delete slots[slot];
+    clearSlot(instance: ToolExecutionInstance, slot: RenderSlot): void {
+        const slots = this.slotsByInstance.get(instance);
+        if (slots === undefined) return;
+
+        releaseCompletedRender(slots[slot]);
+        delete slots[slot];
+    }
+
+    renderSlot(options: {
+        readonly instance: ToolExecutionInstance;
+        readonly slot: RenderSlot;
+        readonly signature: readonly unknown[] | undefined;
+        readonly invalidate: () => void;
+        readonly cacheLines?: boolean;
+        readonly fallbackOwner?: RendererOwner | undefined;
+        readonly render: (invalidate: () => void, useFallback: () => void) => Component;
+    }): Component {
+        const definition = options.instance.toolDefinition;
+        const cached = this.slotsByInstance.get(options.instance)?.[options.slot];
+
+        // Fallback availability can change without new arguments or results. Only delegated
+        // output depends on that callback; Glowup-owned output ignores unused native changes.
+        if (
+            options.signature !== undefined &&
+            cached !== undefined &&
+            cached.definition === definition &&
+            (cached.fallback === undefined || cached.fallback.owner === options.fallbackOwner) &&
+            sameRenderSignature(cached.signature, options.signature)
+        ) {
+            return cached.component;
+        }
+
+        this.clearSlot(options.instance, options.slot);
+
+        const invalidation = this.ensureSlotInvalidation(
+            options.instance,
+            options.slot,
+            options.invalidate,
+        );
+        let fallback: CompletedRender["fallback"];
+        const rendered = options.render(invalidation.invalidate, () => {
+            fallback = { owner: options.fallbackOwner };
+        });
+        invalidation.rendered = rendered;
+
+        if (options.signature === undefined) {
+            return rendered;
+        }
+
+        let component = rendered;
+        if (options.cacheLines === true) {
+            component = wrapWithLineCache(rendered);
+        }
+
+        const slots = this.slotsByInstance.get(options.instance);
+        if (slots !== undefined) {
+            slots[options.slot] = { component, signature: options.signature, definition, fallback };
+        }
+
+        return component;
+    }
+
+    private ensureSlotInvalidation(
+        instance: ToolExecutionInstance,
+        slot: RenderSlot,
+        refresh: () => void,
+    ): RenderInvalidation {
+        let slots = this.slotsByInstance.get(instance);
+        if (slots === undefined) {
+            slots = { invalidations: {} };
+            this.slotsByInstance.set(instance, slots);
+        }
+
+        const previous = slots.invalidations[slot];
+        if (previous !== undefined) {
+            previous.refresh = refresh;
+            return previous;
+        }
+
+        const row = new WeakRef(instance);
+        const invalidation: RenderInvalidation = {
+            rendered: undefined,
+            refresh,
+            invalidate: () => {
+                const current = row.deref();
+                if (current === undefined) return;
+
+                const owner = this.slotsByInstance.get(current)?.invalidations[slot];
+                if (owner === undefined) return;
+
+                this.clearInstance(current);
+                owner.rendered?.invalidate();
+                refreshRowAtNextRender(current, owner.refresh);
+            },
+        };
+
+        slots.invalidations[slot] = invalidation;
+        return invalidation;
+    }
 }
 
 // Asynchronous renderer updates often arrive in bursts for one row. Pi rebuilds a row with
@@ -373,101 +460,6 @@ function refreshRowAtNextRender(row: ToolExecutionInstance, refresh: () => void)
     }
 
     refresh();
-}
-
-function renderSlotInvalidation(
-    cache: CompletedRenderCache,
-    instance: ToolExecutionInstance,
-    slot: RenderSlot,
-    refresh: () => void,
-): RenderInvalidation {
-    let slots = cache.get(instance);
-    if (slots === undefined) {
-        slots = { invalidations: {} };
-        cache.set(instance, slots);
-    }
-
-    const previous = slots.invalidations[slot];
-    if (previous !== undefined) {
-        previous.refresh = refresh;
-        return previous;
-    }
-
-    const row = new WeakRef(instance);
-    const invalidation: RenderInvalidation = {
-        rendered: undefined,
-        refresh,
-        invalidate() {
-            const current = row.deref();
-            if (current === undefined) return;
-
-            const owner = cache.get(current)?.invalidations[slot];
-            if (owner === undefined) return;
-
-            clearCompletedRendersForInstance(cache, current);
-            owner.rendered?.invalidate();
-            refreshRowAtNextRender(current, owner.refresh);
-        },
-    };
-
-    slots.invalidations[slot] = invalidation;
-    return invalidation;
-}
-
-function renderCompletedSlot(options: {
-    readonly cache: CompletedRenderCache;
-    readonly instance: ToolExecutionInstance;
-    readonly slot: RenderSlot;
-    readonly signature: readonly unknown[] | undefined;
-    readonly invalidate: () => void;
-    readonly cacheLines?: boolean;
-    readonly fallbackOwner?: RendererOwner | undefined;
-    readonly render: (invalidate: () => void, useFallback: () => void) => Component;
-}): Component {
-    const definition = options.instance.toolDefinition;
-    const cached = options.cache.get(options.instance)?.[options.slot];
-
-    // Fallback availability can change without new arguments or results. Only delegated
-    // output depends on that callback; Glowup-owned output ignores unused native changes.
-    if (
-        options.signature !== undefined &&
-        cached !== undefined &&
-        cached.definition === definition &&
-        (cached.fallback === undefined || cached.fallback.owner === options.fallbackOwner) &&
-        sameRenderSignature(cached.signature, options.signature)
-    ) {
-        return cached.component;
-    }
-
-    clearCompletedRender(options.cache, options.instance, options.slot);
-
-    const invalidation = renderSlotInvalidation(
-        options.cache,
-        options.instance,
-        options.slot,
-        options.invalidate,
-    );
-    let fallback: CompletedRender["fallback"];
-    const rendered = options.render(invalidation.invalidate, () => {
-        fallback = { owner: options.fallbackOwner };
-    });
-    invalidation.rendered = rendered;
-
-    if (options.signature === undefined) {
-        return rendered;
-    }
-
-    let component = rendered;
-    if (options.cacheLines === true) {
-        component = cacheCompletedComponent(rendered);
-    }
-
-    const slots = options.cache.get(options.instance);
-    if (slots !== undefined) {
-        slots[options.slot] = { component, signature: options.signature, definition, fallback };
-    }
-
-    return component;
 }
 
 function completedCallSignature(
@@ -532,7 +524,7 @@ function builtInToolName(instance: ToolExecutionInstance): BuiltInToolName | und
     return nativeBuiltInToolName(toolName) ?? compatBuiltInToolName(toolName);
 }
 
-function currentToolResult(instance: ToolExecutionInstance): ThirdPartyToolResult | undefined {
+function restoredToolResult(instance: ToolExecutionInstance): ThirdPartyToolResult | undefined {
     // Live results have their own renderer pass. Forwarding them into the call renderer in the
     // same frame couples transcript growth to footer/input updates; restored calls never start.
     return instance.executionStarted === true ? undefined : instance.result;
@@ -698,7 +690,7 @@ export function configureBuiltInToolRendererPatch(
         existingState.enabled = true;
         existingState.renderingOptions = options;
         clearCompletedLineCache();
-        existingState.completedRenders = new WeakMap();
+        existingState.completedRenders = new CompletedRenderStore();
         return;
     }
 
@@ -772,7 +764,7 @@ export function configureBuiltInToolRendererPatch(
             }
 
             const originalOwner = rendererOwner(originalRenderer);
-            const result = currentToolResult(this);
+            const result = restoredToolResult(this);
 
             return (args: ToolCallArguments, theme: Theme, context: BuiltInToolRenderContext) => {
                 const restoredContext = restoredCallRenderContext(
@@ -781,8 +773,7 @@ export function configureBuiltInToolRendererPatch(
                     state.renderingOptions.isStreamingCall,
                 );
 
-                return renderCompletedSlot({
-                    cache: state.completedRenders,
+                return state.completedRenders.renderSlot({
                     instance: this,
                     slot: "call",
                     signature: completedCallSignature(args, theme, restoredContext),
@@ -835,8 +826,7 @@ export function configureBuiltInToolRendererPatch(
                 theme: Theme,
                 context: BuiltInToolRenderContext,
             ) =>
-                renderCompletedSlot({
-                    cache: state.completedRenders,
+                state.completedRenders.renderSlot({
                     instance: this,
                     slot: "result",
                     signature: completedResultSignature(result, renderOptions, theme, context),
@@ -894,7 +884,7 @@ export function configureBuiltInToolRendererPatch(
     state = {
         enabled: true,
         renderingOptions: options,
-        completedRenders: new WeakMap(),
+        completedRenders: new CompletedRenderStore(),
         originalGetCallRenderer,
         originalGetResultRenderer,
         originalGetRenderShell,
@@ -1030,7 +1020,7 @@ export function configureThirdPartyToolRendererPatch(
         existingState.enabled = true;
         existingState.renderingOptions = options;
         clearCompletedLineCache();
-        existingState.completedRenders = new WeakMap();
+        existingState.completedRenders = new CompletedRenderStore();
         existingState.rendererCache.clear();
         return;
     }
@@ -1064,7 +1054,7 @@ export function configureThirdPartyToolRendererPatch(
                     state.rendererCache,
                 );
                 if (renderer !== undefined) {
-                    const result = currentToolResult(this);
+                    const result = restoredToolResult(this);
                     const toolName = instanceToolName(this) ?? "tool";
 
                     const callback = (
@@ -1078,8 +1068,7 @@ export function configureThirdPartyToolRendererPatch(
                             state.renderingOptions?.isStreamingCall,
                         );
 
-                        return renderCompletedSlot({
-                            cache: state.completedRenders,
+                        return state.completedRenders.renderSlot({
                             instance: this,
                             slot: "call",
                             signature: completedCallSignature(args, theme, restoredContext),
@@ -1149,8 +1138,7 @@ export function configureThirdPartyToolRendererPatch(
                         };
                     }
 
-                    return renderCompletedSlot({
-                        cache: state.completedRenders,
+                    return state.completedRenders.renderSlot({
                         instance: this,
                         slot: "result",
                         signature: completedResultSignature(
@@ -1211,7 +1199,7 @@ export function configureThirdPartyToolRendererPatch(
     state = {
         enabled: true,
         renderingOptions: options,
-        completedRenders: new WeakMap(),
+        completedRenders: new CompletedRenderStore(),
         rendererCache: new Map(),
         originalGetCallRenderer,
         originalGetResultRenderer,

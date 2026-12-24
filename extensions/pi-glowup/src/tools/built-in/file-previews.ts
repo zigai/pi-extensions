@@ -18,10 +18,10 @@ export function buildEditPreview(options: {
     };
 }
 
-type PreviewStoreOptions<TPreview> = {
+type PreviewStoreOptions<Preview> = {
     readonly maxEntries: number;
     readonly maxBytes?: number;
-    readonly measureBytes?: (preview: TPreview) => number;
+    readonly measureBytes?: (preview: Preview) => number;
 };
 
 export type PreviewStoreStats = {
@@ -30,15 +30,15 @@ export type PreviewStoreStats = {
 };
 
 /** Bounded in-memory previews keyed by Pi tool call id. */
-export class PreviewStore<TPreview> {
+export class PreviewStore<Preview> {
     private readonly maxEntries: number;
     private readonly maxBytes: number | undefined;
-    private readonly measureBytes: ((preview: TPreview) => number) | undefined;
-    private readonly previewsByToolCallId = new Map<string, TPreview>();
+    private readonly measureBytes: ((preview: Preview) => number) | undefined;
+    private readonly previewsByToolCallId = new Map<string, Preview>();
     private readonly previewBytesByToolCallId = new Map<string, number>();
     private totalBytes = 0;
 
-    constructor(maxEntriesOrOptions: number | PreviewStoreOptions<TPreview>) {
+    constructor(maxEntriesOrOptions: number | PreviewStoreOptions<Preview>) {
         const options =
             maxEntriesOrOptions instanceof Object && "maxEntries" in maxEntriesOrOptions
                 ? maxEntriesOrOptions
@@ -49,7 +49,7 @@ export class PreviewStore<TPreview> {
         this.measureBytes = options.measureBytes;
     }
 
-    set(toolCallId: string, preview: TPreview): void {
+    set(toolCallId: string, preview: Preview): void {
         this.delete(toolCallId);
 
         const previewBytes = this.measureBytes?.(preview) ?? 0;
@@ -60,7 +60,7 @@ export class PreviewStore<TPreview> {
         this.trim();
     }
 
-    get(toolCallId: string): TPreview | undefined {
+    get(toolCallId: string): Preview | undefined {
         return this.previewsByToolCallId.get(toolCallId);
     }
 

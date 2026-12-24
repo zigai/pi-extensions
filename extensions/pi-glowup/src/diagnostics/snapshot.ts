@@ -12,7 +12,7 @@ import {
 import { createNativeBashFeature } from "../tools/built-in/bash/preview.ts";
 import { createNativeEditFeature } from "../tools/built-in/edit.ts";
 import { createExplorationFeature } from "../tools/built-in/exploration.ts";
-import { isRecord } from "../unknown-values.ts";
+import { isJsonObject } from "../unknown-values.ts";
 import { type DebugLogFields } from "./logger.ts";
 
 export function configDiagnostics(config: GlowupConfig): DebugLogFields {
@@ -86,7 +86,7 @@ export function textByteLength(text: string | undefined): number | undefined {
 
 export function detailsDiagnostics(details: unknown): DebugLogFields {
     const parsed = jsonValueParser.parse(details);
-    if (!isRecord(parsed)) {
+    if (!isJsonObject(parsed)) {
         return { detailsKind: valueKind(parsed) };
     }
 
@@ -94,7 +94,7 @@ export function detailsDiagnostics(details: unknown): DebugLogFields {
     const pierreDiff = parsed.pierreDiff;
     let pierreDiffKind: "summary" | "renderable" | undefined;
     if (
-        isRecord(pierreDiff) &&
+        isJsonObject(pierreDiff) &&
         (pierreDiff.kind === "summary" || pierreDiff.kind === "renderable")
     ) {
         pierreDiffKind = pierreDiff.kind;
@@ -111,7 +111,7 @@ export function detailsDiagnostics(details: unknown): DebugLogFields {
     };
 }
 
-export function createDiagnosticSnapshot(features: {
+export function createDiagnosticRecorder(features: {
     readonly edit: ReturnType<typeof createNativeEditFeature>;
     readonly bash: ReturnType<typeof createNativeBashFeature>;
     readonly exploration: ReturnType<typeof createExplorationFeature>;

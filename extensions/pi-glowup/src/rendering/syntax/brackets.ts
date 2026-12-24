@@ -30,7 +30,7 @@ export function configureBracketPairColoring(enabled: boolean): boolean {
     return true;
 }
 
-export function colorBracketPairsInTokenRows(
+export function enhanceSyntaxTokenRows(
     rows: ReadonlyArray<ReadonlyArray<ThemedToken>>,
     language?: string,
 ): ThemedToken[][] {
@@ -53,10 +53,10 @@ export function colorBracketPairsInTokenRows(
     );
 }
 
-export function enhanceSyntaxSegments<TSegment extends TextSegment>(
-    segments: ReadonlyArray<TSegment>,
+export function enhanceSyntaxSegments<Segment extends TextSegment>(
+    segments: ReadonlyArray<Segment>,
     language?: string,
-): TSegment[] {
+): Segment[] {
     const state: BracketState = { depth: 0 };
 
     return colorPythonIdentifiersInSegments(segments, language).flatMap((segment) =>
@@ -88,10 +88,10 @@ function colorPythonIdentifiersInTokens(
     );
 }
 
-function colorPythonIdentifiersInSegments<TSegment extends TextSegment>(
-    segments: ReadonlyArray<TSegment>,
+function colorPythonIdentifiersInSegments<Segment extends TextSegment>(
+    segments: ReadonlyArray<Segment>,
     language: string | undefined,
-): TSegment[] {
+): Segment[] {
     if (language !== "python") {
         return [...segments];
     }

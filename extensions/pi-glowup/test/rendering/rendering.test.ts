@@ -34,7 +34,7 @@ import { createPlainTheme } from "../support/plain-theme.ts";
 const plainTheme = createPlainTheme();
 
 function materializedPreview(physical: readonly string[], requestedBudget: number, mode: string) {
-    if (mode === "hidden") return { isEmpty: false, lines: [], sourceIndices: [] };
+    if (mode === "hidden") return { empty: false, lines: [], sourceIndices: [] };
 
     let rows = physical.map((text, index) => ({ text, index }));
     while (rows[0]?.text.trim() === "") rows = rows.slice(1);
@@ -45,12 +45,12 @@ function materializedPreview(physical: readonly string[], requestedBudget: numbe
             row.text.trim() !== "" ||
             !/^Command exited with code \d+$/u.test(rows[index + 1]?.text.trim() ?? ""),
     );
-    if (rows.length === 0) return { isEmpty: true };
+    if (rows.length === 0) return { empty: true };
 
     const budget = Math.min(256, Math.max(1, requestedBudget));
     if (rows.length <= Math.min(256, budget + 1))
         return {
-            isEmpty: false,
+            empty: false,
             lines: rows.map((row) => row.text),
             sourceIndices: rows.map((row) => row.index),
         };
@@ -70,7 +70,7 @@ function materializedPreview(physical: readonly string[], requestedBudget: numbe
     if (omitted === 1) noun = "line";
 
     return {
-        isEmpty: false,
+        empty: false,
         lines: [
             ...rows.slice(0, head).map((row) => row.text),
             `… +${omitted} ${noun}`,
@@ -632,7 +632,7 @@ describe("Glowup rendering helpers", () => {
         expect(
             collapsedPreviewLinesFromText("\nsame\nsame\nmiddle\nsame\nsame\n", 4, "headTail"),
         ).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["same", "same", "middle", "same", "same"],
             sourceIndices: [1, 2, 3, 4, 5],
         });
@@ -640,7 +640,7 @@ describe("Glowup rendering helpers", () => {
         expect(
             collapsedPreviewLinesFromText("same\nsame\na\nb\nsame\nsame", 4, "headTail"),
         ).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["same", "same", "… +2 lines", "same", "same"],
             sourceIndices: [0, 1, undefined, 4, 5],
         });
@@ -648,13 +648,13 @@ describe("Glowup rendering helpers", () => {
 
     it("preserves pending blank samples and drops only status separators", () => {
         expect(collapsedPreviewLinesFromText("a\n \n\t\n  \n   \nb\n \n", 4, "headTail")).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["a", " ", "… +2 lines", "   ", "b"],
             sourceIndices: [0, 1, undefined, 4, 5],
         });
 
         expect(collapsedPreviewLinesFromText("a\n \n\t\n  \n   \n    \nb", 4, "headTail")).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["a", " ", "… +3 lines", "", "b"],
             sourceIndices: [0, 1, undefined, 5, 6],
         });
@@ -666,7 +666,7 @@ describe("Glowup rendering helpers", () => {
                 "headTail",
             ),
         ).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["a", " Command exited with code 2 "],
             sourceIndices: [0, 3],
         });
@@ -725,8 +725,8 @@ describe("Glowup rendering helpers", () => {
         { text: "a\r\nb\rnew\r\nlast", lines: ["a", "new", "last"], indices: [0, 1, 2] },
     ])("preserves normalized rows for $text", ({ text, lines, indices }) => {
         const result = collapsedPreviewLinesFromText(text, 4, "headTail");
-        if (lines.length === 0) expect(result).toEqual({ isEmpty: true });
-        else expect(result).toEqual({ isEmpty: false, lines, sourceIndices: indices });
+        if (lines.length === 0) expect(result).toEqual({ empty: true });
+        else expect(result).toEqual({ empty: false, lines, sourceIndices: indices });
     });
 
     it("preserves complete mixed graphemes at the preview byte boundary", () => {
@@ -739,7 +739,7 @@ describe("Glowup rendering helpers", () => {
                     const source = clusters.join("");
                     const line = expectedPreviewLine(clusters);
                     expect(collapsedPreviewLinesFromText(source, 4, "head")).toEqual({
-                        isEmpty: false,
+                        empty: false,
                         lines: [line],
                         sourceIndices: [0],
                     });
@@ -755,7 +755,7 @@ describe("Glowup rendering helpers", () => {
         { length: 4097, expected: `${"x".repeat(4093)}…` },
     ])("keeps the exact line-byte boundary for $length bytes", ({ length, expected }) => {
         expect(collapsedPreviewLinesFromText("x".repeat(length), 4, "head")).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: [expected],
             sourceIndices: [0],
         });
@@ -765,7 +765,7 @@ describe("Glowup rendering helpers", () => {
         expect(
             collapsedPreviewLinesFromText("old\rnew\r\n\rprogress\nlast\rfinal", 4, "headTail"),
         ).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["new", "progress", "final"],
             sourceIndices: [0, 1, 2],
         });
@@ -773,7 +773,7 @@ describe("Glowup rendering helpers", () => {
 
     it.each(["head", "headTail"] as const)("keeps the extra small-input row in %s mode", (mode) => {
         expect(collapsedPreviewLinesFromText("a\nb\nc", 2, mode)).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["a", "b", "c"],
             sourceIndices: [0, 1, 2],
         });
@@ -783,13 +783,13 @@ describe("Glowup rendering helpers", () => {
         const cluster = "👩‍💻";
         const prefix = cluster.repeat(Math.floor((4096 - 3) / Buffer.byteLength(cluster)));
         expect(collapsedPreviewLinesFromText(cluster.repeat(1000), 4, "head")).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: [`${prefix}…`],
             sourceIndices: [0],
         });
 
         expect(collapsedPreviewLinesFromText("a\ud800", 4, "head")).toEqual({
-            isEmpty: false,
+            empty: false,
             lines: ["a�"],
             sourceIndices: [0],
         });

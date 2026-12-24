@@ -20,7 +20,7 @@ import type { StatementLiteral } from "./statement-literals.ts";
 type Parser = Pick<ReturnType<typeof createStatementService>, "parse">;
 type Replacement = { readonly start: number; readonly end: number; readonly text: string };
 
-function aborted(signal: AbortSignal): boolean {
+function isAborted(signal: AbortSignal): boolean {
     return signal.aborted;
 }
 
@@ -138,7 +138,7 @@ export async function formatEmbeddedPrograms(
             if (profile?.kind !== "awk" && profile?.kind !== "jq")
                 parsed = await parser.parse(current, program.language, true, signal);
 
-            if (aborted(signal)) return input.code;
+            if (isAborted(signal)) return input.code;
 
             if (parsed !== undefined && "error" in parsed) reason = "parser-unavailable";
             else if (parsed?.malformed === true) reason = "malformed";
@@ -190,7 +190,7 @@ export async function formatEmbeddedPrograms(
             }
         }
 
-        if (aborted(signal)) return input.code;
+        if (isAborted(signal)) return input.code;
 
         if (formatted?.includes("\0") === true) {
             formatted = undefined;
@@ -247,9 +247,9 @@ export async function formatEmbeddedPrograms(
         if (program.origin === "inline") text = quotedWord(result);
         else if (!program.quoted) text = result.replace(/[\\$`]/gu, "\\$&");
 
-        const list = changes.get(program.parent) ?? [];
-        list.push({ start: program.localStart, end: program.localEnd, text });
-        changes.set(program.parent, list);
+        const replacements = changes.get(program.parent) ?? [];
+        replacements.push({ start: program.localStart, end: program.localEnd, text });
+        changes.set(program.parent, replacements);
     }
 
     return replace(input.code, changes.get(undefined) ?? []);

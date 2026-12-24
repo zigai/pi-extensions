@@ -1,7 +1,7 @@
 import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { TuiMainScreen } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clearToolRows, observeToolRow, refreshToolRows } from "../../src/pi/session.ts";
+import { ToolRowRegistry } from "../../src/pi/session.ts";
 import { VirtualTerminal } from "../support/virtual-terminal.ts";
 
 class ObservedToolExecutionComponent extends ToolExecutionComponent {
@@ -16,16 +16,17 @@ class ObservedToolExecutionComponent extends ToolExecutionComponent {
 describe("tool row refresh", () => {
     let terminal: VirtualTerminal;
     let tui: TuiMainScreen;
+    let toolRows: ToolRowRegistry;
 
     beforeEach(() => {
-        clearToolRows();
+        toolRows = new ToolRowRegistry();
         initTheme("dark");
         terminal = new VirtualTerminal(100, 30);
         tui = new TuiMainScreen(terminal);
     });
 
     afterEach(() => {
-        clearToolRows();
+        toolRows.clear();
         tui.stop();
         terminal.dispose();
     });
@@ -40,7 +41,7 @@ describe("tool row refresh", () => {
             tui,
             "/fixture",
         );
-        observeToolRow(component);
+        toolRows.observe(component);
         return component;
     }
 
@@ -49,7 +50,7 @@ describe("tool row refresh", () => {
         const secondView = row("changed");
         const unrelated = row("unrelated");
 
-        refreshToolRows({ mode: "tui" }, "changed");
+        toolRows.refresh({ mode: "tui" }, "changed");
 
         expect(changed.invalidations).toBe(1);
         expect(secondView.invalidations).toBe(1);
@@ -59,7 +60,7 @@ describe("tool row refresh", () => {
     it("leaves all rows unchanged when the tool call is no longer displayed", () => {
         const displayed = row("displayed");
 
-        refreshToolRows({ mode: "tui" }, "missing");
+        toolRows.refresh({ mode: "tui" }, "missing");
 
         expect(displayed.invalidations).toBe(0);
     });
@@ -68,7 +69,7 @@ describe("tool row refresh", () => {
         const first = row("first");
         const second = row("second");
 
-        refreshToolRows({ mode: "tui" });
+        toolRows.refresh({ mode: "tui" });
 
         expect(first.invalidations).toBe(1);
         expect(second.invalidations).toBe(1);

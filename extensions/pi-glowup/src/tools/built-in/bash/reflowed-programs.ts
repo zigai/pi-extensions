@@ -73,7 +73,7 @@ export function reflowedEmbeddedPrograms(
         let localShift = 0;
         if (program.parent === undefined) localShift = shift;
 
-        const result: EmbeddedProgram = {
+        const embeddedProgram: EmbeddedProgram = {
             ...program,
             start: program.start + shift,
             end: program.end + shift,
@@ -96,9 +96,9 @@ export function reflowedEmbeddedPrograms(
             }),
         };
 
-        mapped.set(program, result);
+        mapped.set(program, embeddedProgram);
 
-        return result;
+        return embeddedProgram;
     };
 
     return programs.flatMap((program) => {

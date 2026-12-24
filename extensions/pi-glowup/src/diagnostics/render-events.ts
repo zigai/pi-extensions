@@ -44,7 +44,7 @@ export type ScriptFormatDiagnostics = {
 
 const MAX_DEDUPE_KEYS = 20_000;
 const MAX_MEMOIZED_HASHES = 512;
-const MAX_STACK_CHARS = 2_000;
+const MAX_STACK_CODE_UNITS = 2_000;
 let sink: RenderDiagnosticSink | undefined;
 let emitted = new Set<string>();
 const memoizedHashes = new Map<string, string>();
@@ -138,7 +138,7 @@ function errorMessage(cause: unknown): string {
 
 function errorStack(cause: unknown): string | undefined {
     if (!(cause instanceof Error) || cause.stack === undefined) return undefined;
-    return cause.stack.slice(0, MAX_STACK_CHARS);
+    return cause.stack.slice(0, MAX_STACK_CODE_UNITS);
 }
 
 export function scriptSegmentFields(segment: ScriptSegmentDiagnostic): DebugLogFields {

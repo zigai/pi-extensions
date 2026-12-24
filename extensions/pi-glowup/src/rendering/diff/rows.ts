@@ -14,57 +14,64 @@ type DiffRowBuildOptions = {
 
 type UnifiedLineRow = Extract<UnifiedDiffRow, { readonly kind: "line" }>;
 
+class BudgetedRowCollector<Row extends { readonly kind: string }> {
+    private readonly rows: Row[] = [];
+    private sourceRowIndex = 0;
+    private readonly maxRows: number | undefined;
+    private readonly includedRowIndices: ReadonlySet<number> | undefined;
+    private readonly lastIncludedRow: number | undefined;
+    private readonly onRowBuilt: (() => void) | undefined;
+
+    constructor(options: DiffRowBuildOptions) {
+        this.maxRows = options.maxRows;
+        this.includedRowIndices = options.includedRowIndices;
+        this.lastIncludedRow = maximumSetValue(options.includedRowIndices);
+        this.onRowBuilt = options.onRowBuilt;
+    }
+
+    appendAndCheckLimit(row: Row): boolean {
+        return this.appendLazyAndCheckLimit(() => row);
+    }
+
+    appendLazyAndCheckLimit(createRow: () => Row): boolean {
+        const currentIndex = this.sourceRowIndex;
+        this.sourceRowIndex += 1;
+        let budgetReached = false;
+        if (this.includedRowIndices === undefined || this.includedRowIndices.has(currentIndex)) {
+            this.onRowBuilt?.();
+            budgetReached = pushBudgetedRow(this.rows, createRow(), this.maxRows);
+        }
+
+        return (
+            budgetReached ||
+            (this.lastIncludedRow !== undefined && currentIndex >= this.lastIncludedRow)
+        );
+    }
+
+    finish(): ReadonlyArray<Row> {
+        return trimEdgeCollapsedRows(this.rows);
+    }
+}
+
 export function buildUnifiedDiffRows(
     metadata: FileDiffMetadata,
     highlighted: HighlightedDiffCode,
     palette: PierreTerminalPalette,
     options: DiffRowBuildOptions = {},
 ): ReadonlyArray<UnifiedDiffRow> {
-    const rows: UnifiedDiffRow[] = [];
-    let sourceRowIndex = 0;
-    const lastIncludedRow = maximumSetValue(options.includedRowIndices);
-
-    const pushRow = (row: UnifiedDiffRow): boolean => {
-        const currentIndex = sourceRowIndex;
-        sourceRowIndex += 1;
-        let budgetReached = false;
-        if (
-            options.includedRowIndices === undefined ||
-            options.includedRowIndices.has(currentIndex)
-        ) {
-            options.onRowBuilt?.();
-            budgetReached = pushBudgetedRow(rows, row, options.maxRows);
-        }
-
-        return budgetReached || (lastIncludedRow !== undefined && currentIndex >= lastIncludedRow);
-    };
-
-    const pushLazyRow = (createRow: () => UnifiedDiffRow): boolean => {
-        const currentIndex = sourceRowIndex;
-        sourceRowIndex += 1;
-        let budgetReached = false;
-        if (
-            options.includedRowIndices === undefined ||
-            options.includedRowIndices.has(currentIndex)
-        ) {
-            options.onRowBuilt?.();
-            budgetReached = pushBudgetedRow(rows, createRow(), options.maxRows);
-        }
-
-        return budgetReached || (lastIncludedRow !== undefined && currentIndex >= lastIncludedRow);
-    };
+    const collector = new BudgetedRowCollector<UnifiedDiffRow>(options);
 
     for (const hunk of metadata.hunks) {
         if (hunk.collapsedBefore > 0) {
             if (
-                pushRow({
+                collector.appendAndCheckLimit({
                     kind: "collapsed",
                     text: "...",
                     fg: palette.metadataFg,
                     bg: palette.metadataBg,
                 })
             ) {
-                return trimEdgeCollapsedRows(rows);
+                return collector.finish();
             }
         }
 
@@ -77,7 +84,7 @@ export function buildUnifiedDiffRows(
             if (content.type === "context") {
                 for (let offset = 0; offset < content.lines; offset += 1) {
                     if (
-                        pushLazyRow(() =>
+                        collector.appendLazyAndCheckLimit(() =>
                             makeUnifiedLine({
                                 lineType: "context",
                                 oldLineNumber: deletionLineNumber + offset,
@@ -95,7 +102,7 @@ export function buildUnifiedDiffRows(
                             }),
                         )
                     ) {
-                        return trimEdgeCollapsedRows(rows);
+                        return collector.finish();
                     }
                 }
 
@@ -148,14 +155,14 @@ export function buildUnifiedDiffRows(
                 content.deletions * content.additions > 256
             ) {
                 for (let offset = 0; offset < content.deletions; offset += 1) {
-                    if (pushLazyRow(() => makeDeletionRow(offset))) {
-                        return trimEdgeCollapsedRows(rows);
+                    if (collector.appendLazyAndCheckLimit(() => makeDeletionRow(offset))) {
+                        return collector.finish();
                     }
                 }
 
                 for (let offset = 0; offset < content.additions; offset += 1) {
-                    if (pushLazyRow(() => makeAdditionRow(offset))) {
-                        return trimEdgeCollapsedRows(rows);
+                    if (collector.appendLazyAndCheckLimit(() => makeAdditionRow(offset))) {
+                        return collector.finish();
                     }
                 }
 
@@ -178,8 +185,8 @@ export function buildUnifiedDiffRows(
                 narrowLayout,
             );
             for (const row of replacementRows) {
-                if (pushRow(row)) {
-                    return trimEdgeCollapsedRows(rows);
+                if (collector.appendAndCheckLimit(row)) {
+                    return collector.finish();
                 }
             }
 
@@ -191,20 +198,20 @@ export function buildUnifiedDiffRows(
 
         if (hunk.noEOFCRDeletions || hunk.noEOFCRAdditions) {
             if (
-                pushRow({
+                collector.appendAndCheckLimit({
                     kind: "metadata",
                     text: "\\ No newline at end of file",
                     fg: palette.metadataFg,
                     bg: palette.metadataBg,
                 })
             ) {
-                return trimEdgeCollapsedRows(rows);
+                return collector.finish();
             }
         }
     }
 
     if (hasTrailingCollapsedLines(metadata)) {
-        pushRow({
+        collector.appendAndCheckLimit({
             kind: "collapsed",
             text: "...",
             fg: palette.metadataFg,
@@ -212,7 +219,7 @@ export function buildUnifiedDiffRows(
         });
     }
 
-    return trimEdgeCollapsedRows(rows);
+    return collector.finish();
 }
 
 export function buildSplitDiffRows(
@@ -221,51 +228,19 @@ export function buildSplitDiffRows(
     palette: PierreTerminalPalette,
     options: DiffRowBuildOptions = {},
 ): ReadonlyArray<SplitDiffRow> {
-    const rows: SplitDiffRow[] = [];
-    let sourceRowIndex = 0;
-    const lastIncludedRow = maximumSetValue(options.includedRowIndices);
-
-    const pushRow = (row: SplitDiffRow): boolean => {
-        const currentIndex = sourceRowIndex;
-        sourceRowIndex += 1;
-        let budgetReached = false;
-        if (
-            options.includedRowIndices === undefined ||
-            options.includedRowIndices.has(currentIndex)
-        ) {
-            options.onRowBuilt?.();
-            budgetReached = pushBudgetedRow(rows, row, options.maxRows);
-        }
-
-        return budgetReached || (lastIncludedRow !== undefined && currentIndex >= lastIncludedRow);
-    };
-
-    const pushLazyRow = (createRow: () => SplitDiffRow): boolean => {
-        const currentIndex = sourceRowIndex;
-        sourceRowIndex += 1;
-        let budgetReached = false;
-        if (
-            options.includedRowIndices === undefined ||
-            options.includedRowIndices.has(currentIndex)
-        ) {
-            options.onRowBuilt?.();
-            budgetReached = pushBudgetedRow(rows, createRow(), options.maxRows);
-        }
-
-        return budgetReached || (lastIncludedRow !== undefined && currentIndex >= lastIncludedRow);
-    };
+    const collector = new BudgetedRowCollector<SplitDiffRow>(options);
 
     for (const hunk of metadata.hunks) {
         if (hunk.collapsedBefore > 0) {
             if (
-                pushRow({
+                collector.appendAndCheckLimit({
                     kind: "collapsed",
                     text: "...",
                     fg: palette.metadataFg,
                     bg: palette.metadataBg,
                 })
             ) {
-                return trimEdgeCollapsedRows(rows);
+                return collector.finish();
             }
         }
 
@@ -278,7 +253,7 @@ export function buildSplitDiffRows(
             if (content.type === "context") {
                 for (let offset = 0; offset < content.lines; offset += 1) {
                     if (
-                        pushLazyRow(() => {
+                        collector.appendLazyAndCheckLimit(() => {
                             const spans = flattenHighlightedLine(
                                 highlighted.additionLines[additionLineIndex + offset],
                                 palette.contextRowBg,
@@ -306,7 +281,7 @@ export function buildSplitDiffRows(
                             };
                         })
                     ) {
-                        return trimEdgeCollapsedRows(rows);
+                        return collector.finish();
                     }
                 }
 
@@ -320,7 +295,7 @@ export function buildSplitDiffRows(
             const rowCount = Math.max(content.deletions, content.additions);
             for (let offset = 0; offset < rowCount; offset += 1) {
                 if (
-                    pushLazyRow(() => ({
+                    collector.appendLazyAndCheckLimit(() => ({
                         kind: "line",
                         deletion:
                             offset < content.deletions
@@ -370,7 +345,7 @@ export function buildSplitDiffRows(
                                 : makeEmptySplitCell(palette),
                     }))
                 ) {
-                    return trimEdgeCollapsedRows(rows);
+                    return collector.finish();
                 }
             }
 
@@ -382,20 +357,20 @@ export function buildSplitDiffRows(
 
         if (hunk.noEOFCRDeletions || hunk.noEOFCRAdditions) {
             if (
-                pushRow({
+                collector.appendAndCheckLimit({
                     kind: "metadata",
                     text: "\\ No newline at end of file",
                     fg: palette.metadataFg,
                     bg: palette.metadataBg,
                 })
             ) {
-                return trimEdgeCollapsedRows(rows);
+                return collector.finish();
             }
         }
     }
 
     if (hasTrailingCollapsedLines(metadata)) {
-        pushRow({
+        collector.appendAndCheckLimit({
             kind: "collapsed",
             text: "...",
             fg: palette.metadataFg,
@@ -403,7 +378,7 @@ export function buildSplitDiffRows(
         });
     }
 
-    return trimEdgeCollapsedRows(rows);
+    return collector.finish();
 }
 
 function orderUnifiedReplacementRows(
@@ -476,7 +451,7 @@ function unifiedRowText(row: UnifiedLineRow): string {
     return row.spans.map((span) => span.text).join("");
 }
 
-function pushBudgetedRow<TRow>(rows: TRow[], row: TRow, maxRows: number | undefined): boolean {
+function pushBudgetedRow<Row>(rows: Row[], row: Row, maxRows: number | undefined): boolean {
     if (maxRows !== undefined && rows.length >= Math.max(1, Math.floor(maxRows))) {
         return true;
     }
@@ -497,9 +472,9 @@ function maximumSetValue(values: ReadonlySet<number> | undefined): number | unde
     return maximum;
 }
 
-function trimEdgeCollapsedRows<TRow extends { readonly kind: string }>(
-    rows: ReadonlyArray<TRow>,
-): ReadonlyArray<TRow> {
+function trimEdgeCollapsedRows<Row extends { readonly kind: string }>(
+    rows: ReadonlyArray<Row>,
+): ReadonlyArray<Row> {
     let start = 0;
     let end = rows.length;
 

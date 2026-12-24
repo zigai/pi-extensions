@@ -1,7 +1,7 @@
 import { type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { stringParser } from "../../json-scalar.ts";
 import Type from "typebox";
-import { isRecord, lazyCompile } from "../../unknown-values.ts";
+import { isJsonObject, lazyCompile } from "../../unknown-values.ts";
 import { isJsonArray, jsonValueParser, type JsonValue } from "../../json-value.ts";
 import { canonicalBuiltInToolName } from "./names.ts";
 import { emptyComponent } from "../../rendering/component.ts";
@@ -241,13 +241,13 @@ export function isExplorationToolName(toolName: string): boolean {
 
 export function hasVisibleAssistantText(message: unknown): boolean {
     const parsed = jsonValueParser.parse(message);
-    if (!isRecord(parsed) || parsed.role !== "assistant" || !isJsonArray(parsed.content)) {
+    if (!isJsonObject(parsed) || parsed.role !== "assistant" || !isJsonArray(parsed.content)) {
         return false;
     }
 
     return parsed.content.some(
         (content) =>
-            isRecord(content) &&
+            isJsonObject(content) &&
             content.type === "text" &&
             stringParser.parse(content.text)?.trim().length !== 0,
     );

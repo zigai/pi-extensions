@@ -29,59 +29,58 @@ const rowValidator = lazyCompile(rowSchema);
 
 type RenderedRow = Static<typeof rowSchema>;
 
-const rows = new Set<WeakRef<RenderedRow>>();
-let observedRows = new WeakSet();
+export class ToolRowRegistry {
+    private readonly rows = new Set<WeakRef<RenderedRow>>();
+    private observedRows = new WeakSet();
 
-export function observeToolRow(row: ToolExecutionInstance | ToolExecutionComponent): void {
-    if (observedRows.has(row)) return;
+    observe(row: ToolExecutionInstance | ToolExecutionComponent): void {
+        if (this.observedRows.has(row)) return;
 
-    if (!rowValidator.Check(row)) {
-        warnPiInternalPatchUnavailable("pi-glowup", "tool row invalidation");
-        return;
-    }
-
-    observedRows.add(row);
-    rows.add(new WeakRef(row));
-}
-
-export function clearToolRows(): void {
-    rows.clear();
-    observedRows = new WeakSet();
-}
-
-export function requestToolRender(context: Pick<ExtensionContext, "mode">): void {
-    if (context.mode !== "tui") return;
-
-    for (const reference of rows) {
-        const row = reference.deref();
-        if (row === undefined) {
-            rows.delete(reference);
-            continue;
+        if (!rowValidator.Check(row)) {
+            warnPiInternalPatchUnavailable("pi-glowup", "tool row invalidation");
+            return;
         }
 
-        row.ui.requestRender();
-
-        return;
+        this.observedRows.add(row);
+        this.rows.add(new WeakRef(row));
     }
-}
 
-export function refreshToolRows(
-    context: Pick<ExtensionContext, "mode">,
-    toolCallId?: string,
-): void {
-    if (context.mode !== "tui") return;
+    clear(): void {
+        this.rows.clear();
+        this.observedRows = new WeakSet();
+    }
 
-    for (const reference of rows) {
-        const row = reference.deref();
-        if (row === undefined) {
-            rows.delete(reference);
-            continue;
+    requestRender(context: Pick<ExtensionContext, "mode">): void {
+        if (context.mode !== "tui") return;
+
+        for (const reference of this.rows) {
+            const row = reference.deref();
+            if (row === undefined) {
+                this.rows.delete(reference);
+                continue;
+            }
+
+            row.ui.requestRender();
+
+            return;
         }
+    }
 
-        if (toolCallId !== undefined && row.toolCallId !== toolCallId) continue;
+    refresh(context: Pick<ExtensionContext, "mode">, toolCallId?: string): void {
+        if (context.mode !== "tui") return;
 
-        row.invalidate();
-        row.ui.requestRender();
+        for (const reference of this.rows) {
+            const row = reference.deref();
+            if (row === undefined) {
+                this.rows.delete(reference);
+                continue;
+            }
+
+            if (toolCallId !== undefined && row.toolCallId !== toolCallId) continue;
+
+            row.invalidate();
+            row.ui.requestRender();
+        }
     }
 }
 

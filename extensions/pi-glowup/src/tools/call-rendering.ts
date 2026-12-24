@@ -16,7 +16,7 @@ import type {
     ThirdPartyToolResult,
 } from "./types.ts";
 import { displayToolName } from "./tool-values.ts";
-import { detailsOutput, previewArgsForContext, textOutput } from "./previews.ts";
+import { detailsOutput, previewArgsForContext, joinedTextOutput } from "./previews.ts";
 import { renderExpandableSection } from "./section-expansion.ts";
 
 export const DEFAULT_TOOL_CALL_PREVIEW_LINES = 6;
@@ -76,7 +76,7 @@ export function renderSimpleResult(
     options: { readonly expanded: boolean; readonly isPartial: boolean },
     context: Pick<ThirdPartyToolRenderContext, "invalidate">,
 ): Component {
-    const rawOutput = textOutput(result) ?? detailsOutput(result);
+    const rawOutput = joinedTextOutput(result) ?? detailsOutput(result);
     const output = options.expanded ? boundedExpandedResult(rawOutput) : rawOutput;
     const language = detectStructuredOutputLanguage(output);
     let renderOptions: GlowupOutputRenderOptions = {

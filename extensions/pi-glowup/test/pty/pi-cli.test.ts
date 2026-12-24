@@ -13,7 +13,7 @@ const oxfmtExecutable = join(
     "bin",
     "oxfmt",
 );
-const PTY_TIMEOUT_MS = process.env.CI !== undefined ? 40_000 : 20_000;
+const ptyTimeoutMs = process.env.CI !== undefined ? 40_000 : 20_000;
 
 type FixtureWorkspace = {
     readonly root: string;
@@ -177,7 +177,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("ASK_RESTORE_SENTINEL") &&
                     frame.text.includes("Asked User") &&
                     frame.text.includes("Choose one:"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             expectTerminalInvariants(initial, [
                 resolve("test/pty/fixtures/offline-provider.ts"),
@@ -195,7 +195,7 @@ describe("actual Pi CLI in a real PTY", () => {
             pi.sendKey(CTRL_O);
             const expanded = await pi.waitForFrame(
                 (frame) => frame.text.includes("restored5"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence,
             );
             expectTerminalInvariants(expanded, [resolve("test/pty/fixtures/offline-provider.ts")]);
@@ -208,7 +208,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("Patched restored.ts") &&
                     frame.text.includes("SESSION_SENTINEL") &&
                     !frame.text.includes("restored5"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence,
             );
             expect(mutationBlock(collapsed, "restored.ts", "SESSION_SENTINEL")).toBe(initialBlock);
@@ -217,7 +217,7 @@ describe("actual Pi CLI in a real PTY", () => {
             pi.resize(70, 42);
             const narrow = await pi.waitForFrame(
                 (frame) => frame.columns === 70 && frame.text.includes("Patched restored.ts"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence,
             );
             expectTerminalInvariants(narrow, [resolve("test/pty/fixtures/offline-provider.ts")]);
@@ -226,7 +226,7 @@ describe("actual Pi CLI in a real PTY", () => {
             pi.resize(160, 42);
             const widened = await pi.waitForFrame(
                 (frame) => frame.columns === 160 && frame.text.includes("SESSION_SENTINEL"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence,
             );
             expect(mutationBlock(widened, "restored.ts", "SESSION_SENTINEL")).toBe(initialBlock);
@@ -235,7 +235,7 @@ describe("actual Pi CLI in a real PTY", () => {
             pi.sendText("/reload\r");
             await pi.waitForFrame(
                 (frame) => frame.text.includes("Reloading keybindings"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence,
             );
             const reloaded = await pi.waitForFrame(
@@ -243,7 +243,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("Patched restored.ts") &&
                     frame.text.includes("SESSION_SENTINEL") &&
                     !frame.text.includes("Reloading keybindings"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence + 1,
             );
             expect(mutationBlock(reloaded, "restored.ts", "SESSION_SENTINEL")).toBe(initialBlock);
@@ -255,7 +255,7 @@ describe("actual Pi CLI in a real PTY", () => {
                 (frame) =>
                     frame.text.includes("Patched restored.ts") &&
                     frame.text.includes("SESSION_SENTINEL"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             expect(mutationBlock(resumed, "restored.ts", "SESSION_SENTINEL")).toBe(initialBlock);
             expectTerminalInvariants(resumed, [resolve("test/pty/fixtures/offline-provider.ts")]);
@@ -289,7 +289,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("Patched restored.ts") &&
                     frame.text.includes("restored9") &&
                     frame.text.includes("SESSION_SENTINEL"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             const wideBlock = mutationBlock(wide, "restored.ts", "SESSION_SENTINEL");
             expect(wideBlock).toContain("restored1");
@@ -306,7 +306,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("restored9") &&
                     frame.text.includes("SESSION_SENTINEL") &&
                     !mutationBlock(frame, "restored.ts", "SESSION_SENTINEL").includes(" │ "),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 nextSequence,
             );
             const narrowBlock = mutationBlock(narrow, "restored.ts", "SESSION_SENTINEL");
@@ -343,7 +343,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("Edited src/layout.ts") &&
                     frame.text.includes("old") &&
                     frame.text.includes("new"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             const changedRows = unified.rows.filter(
                 (row) =>
@@ -369,7 +369,7 @@ describe("actual Pi CLI in a real PTY", () => {
                             row.text.includes("old") &&
                             row.text.includes("new"),
                     ),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
                 wideSequence,
             );
             expectTerminalInvariants(split, [resolve("test/pty/fixtures/offline-provider.ts")]);
@@ -398,7 +398,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     (frame) =>
                         frame.text.includes("STREAM_COMPLETE") &&
                         frame.rows.some((row) => row.text.includes("$ printf 'CHAIN_ALPHA")),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
                 const wideCallRows = wide.rows.filter((row) =>
                     row.text.includes("$ printf 'CHAIN_ALPHA"),
@@ -418,7 +418,7 @@ describe("actual Pi CLI in a real PTY", () => {
                                 !row.text.includes("CHAIN_BETA"),
                         ) &&
                         frame.rows.some((row) => row.text.includes("printf 'CHAIN_BETA\\n'")),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                     narrowSequence,
                 );
                 expect(
@@ -444,7 +444,7 @@ describe("actual Pi CLI in a real PTY", () => {
                                 row.text.includes("$ printf 'CHAIN_ALPHA") &&
                                 row.text.includes("&& printf 'CHAIN_BETA"),
                         ),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                     restoredSequence,
                 );
                 expect(
@@ -488,7 +488,7 @@ describe("actual Pi CLI in a real PTY", () => {
                         ) &&
                         frame.rows.some((row) => row.text.includes("    if test")) &&
                         frame.rows.some((row) => row.text.includes("  done | sort")),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
 
                 expect(completed.text).not.toContain("• Bash");
@@ -565,7 +565,7 @@ describe("actual Pi CLI in a real PTY", () => {
         try {
             const frame = await pi.waitForFrame(
                 (current) => current.text.includes("result-marker"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             expect(frame.text).toContain("printf");
         } catch (cause: unknown) {
@@ -650,7 +650,7 @@ describe("actual Pi CLI in a real PTY", () => {
                 (frame) =>
                     frame.rows.some((row) => row.text.startsWith("  const value")) &&
                     frame.rows.some((row) => row.text.startsWith("  console.log(value)")),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(formatted.text).toMatch(/^\$ node -e\b/mu);
@@ -685,7 +685,7 @@ describe("actual Pi CLI in a real PTY", () => {
                         frame.text.includes("const POLICY_READY = 1;") &&
                         frame.text.includes("POLICY_PROSE_READY.") &&
                         frame.text.includes("POLICY_STDOUT_IMMEDIATE"),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
                 expect(partial.text).not.toContain("POLICY_PENDING");
                 expect(partial.text).not.toContain("POLICY_PROSE_PENDING");
@@ -694,7 +694,7 @@ describe("actual Pi CLI in a real PTY", () => {
                 pi.resize(80, 42);
                 const expanded = await pi.waitForFrame(
                     (frame) => frame.columns === 80 && frame.text.includes("POLICY_READY"),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                     expandedSequence,
                 );
                 expect(expanded.text).not.toContain("POLICY_PENDING");
@@ -711,7 +711,7 @@ describe("actual Pi CLI in a real PTY", () => {
                         frame.text.includes("STREAM_COMPLETE") &&
                         frame.text.includes("const POLICY_PENDING = 2;") &&
                         frame.text.includes("POLICY_PROSE_PENDING"),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
                 expectTerminalInvariants(completed, [
                     resolve("test/pty/fixtures/offline-provider.ts"),
@@ -737,11 +737,11 @@ describe("actual Pi CLI in a real PTY", () => {
             );
             const pi = new PiPtyProcess(launchOptions(fixture));
             try {
-                await pi.waitForText("POLICY_FIXTURE_READY", PTY_TIMEOUT_MS);
+                await pi.waitForText("POLICY_FIXTURE_READY", ptyTimeoutMs);
                 pi.sendText(`${prefix}printf '%s' SHELL_RAW_MARKER\r`);
                 await pi.waitForFrame(
                     (frame) => frame.rows.some((row) => row.text.trim() === "SHELL_RAW_MARKER"),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
             } catch (cause: unknown) {
                 await pi.writeFailureArtifacts(`untouched-shell-${prefix.length}`, cause);
@@ -775,7 +775,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("STREAM_COMPLETE") &&
                     frame.rows.some((row) => row.text.includes("│ const message")) &&
                     frame.rows.some((row) => row.text.includes("│ text(message);")),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(formatted.text).toContain("Codemode");
@@ -812,7 +812,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("STRUCTURAL_SOURCE_COMPLETE") &&
                     frame.text.includes("export async function verify()") &&
                     frame.text.includes("await new Promise<void>((resolve, reject) => {"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             expect(rendered.text).toContain("ready(resolve, reject);");
             expect(rendered.text).not.toContain("exportasync");
@@ -861,7 +861,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     candidate.text.includes("STREAM_COMPLETE") &&
                     candidate.text.includes(warning) &&
                     candidate.text.includes("DIAGNOSTIC_DRAFT"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             expect(pi.unframedOutput()).not.toContain(warning);
             const drafts = frame.rows.filter((row) => row.text.includes("DIAGNOSTIC_DRAFT"));
@@ -912,7 +912,7 @@ describe("actual Pi CLI in a real PTY", () => {
                 (frame) =>
                     frame.text.includes("NODE_BEGIN") &&
                     !frame.rows.some((row) => row.text.trim() === "NODE_DONE"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(running.text).toMatch(/^\$ node --input-type=module -e\b/mu);
@@ -925,7 +925,7 @@ describe("actual Pi CLI in a real PTY", () => {
                 (frame) =>
                     frame.text.includes("STREAM_COMPLETE") &&
                     frame.rows.some((row) => row.text.startsWith("  await new Promise")),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
             expectTerminalInvariants(completed, [resolve("test/pty/fixtures/offline-provider.ts")]);
             expectTerminalInvariants(running, [resolve("test/pty/fixtures/offline-provider.ts")]);
@@ -966,7 +966,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("STREAM_COMPLETE") &&
                     frame.rows.some((row) => row.text.startsWith("  const value")) &&
                     frame.rows.some((row) => row.text.startsWith("  console.log(value)")),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(formatted.text).toMatch(/^\$ node -e\b/mu);
@@ -1009,7 +1009,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("STREAM_COMPLETE") &&
                     frame.rows.some((row) => row.text.startsWith("  import os")) &&
                     frame.rows.some((row) => row.text.startsWith("  print(os.getcwd())")),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(formatted.text).toMatch(/^\$ python -c\b/mu);
@@ -1042,7 +1042,7 @@ describe("actual Pi CLI in a real PTY", () => {
                         frame.text.includes(UV_PYTHON_LAUNCHER) &&
                         frame.rows.some((row) => row.text.includes('"argv"')) &&
                         frame.rows.some((row) => row.text.includes('"median_ms"')),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
                 expect(collapsed.text).not.toContain("import json");
                 expect(collapsed.text).not.toContain("import/setup lines omitted");
@@ -1069,7 +1069,7 @@ describe("actual Pi CLI in a real PTY", () => {
                         frame.text.includes(UV_PYTHON_LAUNCHER) &&
                         frame.text.includes("import json") &&
                         frame.text.includes("from collections import Counter"),
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                     nextSequence,
                 );
 
@@ -1101,7 +1101,7 @@ describe("actual Pi CLI in a real PTY", () => {
                     frame.text.includes("$ printf '%s\\n' '8 read'") &&
                     frame.text.includes("python3 -c 'import sys") &&
                     frame.text.includes("0013 patch"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(completed.text).toContain("| sort -nr | head -n 3");
@@ -1126,7 +1126,7 @@ describe("actual Pi CLI in a real PTY", () => {
                 (frame) =>
                     frame.text.includes("STREAM_COMPLETE") &&
                     frame.text.includes("FINAL_BASH_RENDER"),
-                PTY_TIMEOUT_MS,
+                ptyTimeoutMs,
             );
 
             expect(completed.text).toContain("$ printf 'FINAL_BASH_PREFIX\\n' || true");
@@ -1172,7 +1172,7 @@ describe("actual Pi CLI in a real PTY", () => {
             try {
                 const initial = await pi.waitForFrame(
                     (frame) => new Set(colors(frame)).size > 2,
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                 );
                 const initialColors = colors(initial);
                 const omission = /… \+(\d+) lines/u.exec(initial.text)?.[1];
@@ -1183,11 +1183,11 @@ describe("actual Pi CLI in a real PTY", () => {
                     (frame) =>
                         frame.text.includes(`+${Number(omission) + 1} lines`) &&
                         new Set(colors(frame)).size > 2,
-                    PTY_TIMEOUT_MS,
+                    ptyTimeoutMs,
                     initial.sequence + 1,
                 );
                 writeFileSync(join(fixture.cwd, "release-compound-1"), "");
-                const completed = await pi.waitForText("STREAM_COMPLETE", PTY_TIMEOUT_MS);
+                const completed = await pi.waitForText("STREAM_COMPLETE", ptyTimeoutMs);
                 let checked = 0;
                 for (const frame of pi.frames()) {
                     if (frame.sequence < initial.sequence || frame.sequence > completed.sequence)
@@ -1224,7 +1224,7 @@ describe("actual Pi CLI in a real PTY", () => {
             launchOptions(fixture, { initialPrompt: "run the deterministic patch stream" }),
         );
         try {
-            const completed = await pi.waitForText("STREAM_COMPLETE", PTY_TIMEOUT_MS);
+            const completed = await pi.waitForText("STREAM_COMPLETE", ptyTimeoutMs);
             const frames = pi.frames();
             const firstLifecycle = frames.findIndex((frame) => lifecycleState(frame) !== undefined);
             expect(firstLifecycle).toBeGreaterThanOrEqual(0);
