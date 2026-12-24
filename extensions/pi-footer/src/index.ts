@@ -102,10 +102,20 @@ export function registerFooterPickerShortcuts(
     }
 }
 
-export default function uiEnhancements(pi: ExtensionAPI) {
+export default function uiEnhancements(
+    pi: Pick<
+        ExtensionAPI,
+        | "on"
+        | "registerShortcut"
+        | "getThinkingLevel"
+        | "setThinkingLevel"
+        | "setModel"
+        | "getAllTools"
+    >,
+) {
     patchFooterReset();
 
-    const shrinkPaddingHandle = installFooterShrinkPaddingPatch();
+    let shrinkPaddingHandle = installFooterShrinkPaddingPatch();
     const getThinkingLevel = () => pi.getThinkingLevel();
     let activeFooterConfig = DEFAULT_FOOTER_CONFIG;
     let activeFooterHandle: LiveFooterHandle | undefined;
@@ -183,12 +193,17 @@ export default function uiEnhancements(pi: ExtensionAPI) {
         activeFooterHandle = {
             openSlotFromKeyboard(slot: FooterSlotId): void {
                 triggerSource = "shortcut";
-                handle.openSlotFromKeyboard(slot);
+                try {
+                    handle.openSlotFromKeyboard(slot);
+                } finally {
+                    triggerSource = "click";
+                }
             },
         };
     };
 
     pi.on("session_start", async (_event, ctx) => {
+        shrinkPaddingHandle ??= installFooterShrinkPaddingPatch();
         installFooter(ctx);
     });
 
@@ -202,5 +217,6 @@ export default function uiEnhancements(pi: ExtensionAPI) {
         );
 
         shrinkPaddingHandle?.dispose();
+        shrinkPaddingHandle = undefined;
     });
 }

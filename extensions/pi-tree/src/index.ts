@@ -2,7 +2,7 @@ import { registerExtensionDiagnostics } from "@zigai/pi-extension-internals";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { restoreTreeHeaderText } from "./patch-tree-header.ts";
-import { patchTreeSelector } from "./patch-tree-selector.ts";
+import { patchTreeSelector, restoreTreeSelector } from "./patch-tree-selector.ts";
 import {
     flushSettingsWrites,
     getPersistedMode,
@@ -31,6 +31,7 @@ export default function treeTimestampsExtension(pi: Pick<ExtensionAPI, "on">): v
     pi.on("session_shutdown", async () => {
         await flushSettingsWrites();
         restoreTreeHeaderText();
+        restoreTreeSelector();
     });
     registerExtensionDiagnostics(pi);
 }

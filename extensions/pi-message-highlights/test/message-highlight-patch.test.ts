@@ -204,3 +204,56 @@ test("reinstall updates current policy without stacking; disposal preserves succ
     successor.dispose();
     expect(assistantPrototype.render).toBe(original);
 });
+
+test("reinstalling message highlights updates the theme provider closure", () => {
+    const seen: string[] = [];
+    const targets = {
+        assistantPrototype: { render: (_width: number) => [] },
+        userPrototype: { render: (_width: number) => ["https://example.com"] },
+        editorPrototype: { render: (_width: number) => [] },
+    };
+    const oldTheme = {
+        getColorMode: () => "truecolor" as const,
+        fg: (color: string, text: string) => {
+            seen.push(`old:${color}`);
+            return text;
+        },
+        getFgAnsi: (color: string) => {
+            seen.push(`old:${color}`);
+            return "\u001b[31m";
+        },
+        getBgAnsi: () => "",
+        bold: (text: string) => text,
+    };
+    const newTheme = {
+        getColorMode: () => "truecolor" as const,
+        fg: (color: string, text: string) => {
+            seen.push(`new:${color}`);
+            return text;
+        },
+        getFgAnsi: (color: string) => {
+            seen.push(`new:${color}`);
+            return "\u001b[32m";
+        },
+        getBgAnsi: () => "",
+        bold: (text: string) => text,
+    };
+
+    const first = installMessageHighlightPatch(
+        targets,
+        DEFAULT_MESSAGE_HIGHLIGHTS_CONFIG,
+        () => oldTheme,
+    );
+    const second = installMessageHighlightPatch(
+        targets,
+        DEFAULT_MESSAGE_HIGHLIGHTS_CONFIG,
+        () => newTheme,
+    );
+    try {
+        targets.userPrototype.render(80);
+        expect(seen.some((entry) => entry.startsWith("new:"))).toBe(true);
+    } finally {
+        second.dispose();
+        first.dispose();
+    }
+});

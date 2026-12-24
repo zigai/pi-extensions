@@ -72,7 +72,7 @@ export function createSkillProvider(
 ): Provider {
     const provider = createListProvider(async (request) => {
         request.signal.throwIfAborted();
-        const commands = loadCommands();
+        const commands = [...loadCommands()];
         if (options.projectSkillsFirst) {
             commands.sort((left, right) => {
                 const leftProject = left.sourceInfo.scope === "project";

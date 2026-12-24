@@ -10,10 +10,11 @@ import {
     type SessionTreeNode,
 } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, setKeybindings } from "@earendil-works/pi-tui";
+import { installLinkedMethodPatch, installLinkedRenderPatch } from "@zigai/pi-extension-internals";
 import { test } from "vitest";
 
 import treeTimestampsExtension from "../src/index.ts";
-import { PATCH_KEY, patchTreeSelector } from "../src/patch-tree-selector.ts";
+import { PATCH_KEY, patchTreeSelector, restoreTreeSelector } from "../src/patch-tree-selector.ts";
 import { previewLayout } from "../src/preview.ts";
 import type { FlatTreeNode, TreeNode } from "../src/tree-node.ts";
 import { TREE_PREVIEW_LEFT_WIDTH_KEY, type TreeListInstance } from "../src/tree-state.ts";
@@ -733,3 +734,210 @@ test("registered session lifecycle patches and exercises the installed Pi tree s
         }
     }
 });
+
+test("restoreTreeSelector allows patchTreeSelector to reinstall header and selector patches after shutdown", async () => {
+    let headerCalls = 0;
+    const theme = {
+        fg: (_role: string, text: string) => text,
+        bg: (_role: string, text: string) => text,
+        bold: (text: string) => text,
+    };
+    class ReloadTreeList {
+        handleInput() {}
+
+        getStatusLabels() {
+            return "";
+        }
+
+        render() {
+            return [];
+        }
+    }
+    class ReloadSelector {
+        private readonly list = new ReloadTreeList();
+
+        addChild() {}
+
+        getTreeList() {
+            return this.list;
+        }
+    }
+
+    const originalGetTreeList = ReloadSelector.prototype.getTreeList;
+    try {
+        await patchTreeSelector({
+            treeSelectorComponent: ReloadSelector,
+            theme: () => theme,
+            patchTreeHeaderText() {
+                headerCalls += 1;
+            },
+        });
+        assert.equal(headerCalls, 1);
+
+        restoreTreeSelector();
+        assert.equal(ReloadSelector.prototype.getTreeList, originalGetTreeList);
+
+        await patchTreeSelector({
+            treeSelectorComponent: ReloadSelector,
+            theme: () => theme,
+            patchTreeHeaderText() {
+                headerCalls += 1;
+            },
+        });
+        assert.equal(headerCalls, 2);
+    } finally {
+        restoreTreeSelector();
+    }
+});
+
+for (const disposeOrder of ["tree-first", "other-first"] as const) {
+    test(`restoring and reinstalling with an overlapping linked patch does not duplicate behavior (${disposeOrder})`, async () => {
+        const persistedModes: string[] = [];
+        let mode: "off" | "relative" | "absolute" = "off";
+        const theme = {
+            fg: (_role: string, text: string) => text,
+            bg: (_role: string, text: string) => text,
+            bold: (text: string) => text,
+        };
+        const node: TreeNode = {
+            entry: {
+                id: "entry-1",
+                timestamp: "2024-01-02T03:04:00.000Z",
+                type: "message",
+                message: {
+                    role: "assistant",
+                    content: [{ type: "text", text: "Reply" }],
+                },
+            },
+        };
+        class OverlappingTreeList implements TreeListInstance {
+            filteredNodes: FlatTreeNode[] = [];
+            maxVisibleLines: number | undefined;
+            selectedIndex = 0;
+            showLabelTimestamps = false;
+
+            handleInput(_keyData: string): void {}
+
+            getStatusLabels(): string {
+                return "";
+            }
+
+            getEntryDisplayText(_node: TreeNode, _selected: boolean): string {
+                return "entry";
+            }
+
+            render(_width: number): string[] {
+                return [];
+            }
+        }
+        class OverlappingSelector {
+            private readonly list = new OverlappingTreeList();
+
+            addChild(): void {}
+
+            getTreeList(): OverlappingTreeList {
+                return this.list;
+            }
+        }
+
+        const settings = {
+            getPersistedMode: () => mode,
+            getPersistedPreviewEnabled: () => false,
+            getPersistedMaxVisibleLines: () => null,
+            getPersistedPreviewFullHeight: () => false,
+            persistMode: (nextMode: "off" | "relative" | "absolute") => {
+                persistedModes.push(nextMode);
+                mode = nextMode;
+            },
+            persistPreviewEnabled: () => {},
+        };
+
+        setKeybindings(
+            new KeybindingsManager({
+                "app.tree.toggleLabelTimestamp": {
+                    defaultKeys: "shift+t",
+                    description: "Toggle tree label timestamps",
+                },
+            }),
+        );
+
+        let secondPatches: Array<{ dispose(): void }> = [];
+        try {
+            await patchTreeSelector({
+                treeSelectorComponent: OverlappingSelector,
+                theme: () => theme,
+                patchTreeHeaderText() {},
+                settings,
+            });
+
+            secondPatches = [
+                installLinkedMethodPatch(
+                    OverlappingSelector.prototype,
+                    "getTreeList",
+                    (predecessor) =>
+                        function () {
+                            return predecessor.call(this);
+                        },
+                ),
+                installLinkedMethodPatch(
+                    OverlappingTreeList.prototype,
+                    "handleInput",
+                    (predecessor) =>
+                        function (keyData) {
+                            predecessor.call(this, keyData);
+                        },
+                ),
+                installLinkedMethodPatch(
+                    OverlappingTreeList.prototype,
+                    "getStatusLabels",
+                    (predecessor) =>
+                        function () {
+                            return predecessor.call(this);
+                        },
+                ),
+                installLinkedMethodPatch(
+                    OverlappingTreeList.prototype,
+                    "getEntryDisplayText",
+                    (predecessor) =>
+                        function (targetNode, selected) {
+                            return predecessor.call(this, targetNode, selected);
+                        },
+                ),
+                installLinkedRenderPatch(
+                    OverlappingTreeList.prototype,
+                    (predecessor) =>
+                        function (width) {
+                            return predecessor.call(this, width);
+                        },
+                ),
+            ];
+
+            if (disposeOrder === "tree-first") {
+                restoreTreeSelector();
+                for (const handle of secondPatches) handle.dispose();
+            } else {
+                for (const handle of secondPatches) handle.dispose();
+                restoreTreeSelector();
+            }
+
+            secondPatches = [];
+
+            await patchTreeSelector({
+                treeSelectorComponent: OverlappingSelector,
+                theme: () => theme,
+                patchTreeHeaderText() {},
+                settings,
+            });
+
+            const tree = new OverlappingSelector().getTreeList();
+            tree.handleInput("T");
+            assert.deepEqual(persistedModes, ["relative"]);
+
+            const display = tree.getEntryDisplayText(node, false);
+            assert.equal(display.match(/ago /g)?.length ?? 0, 1);
+        } finally {
+            for (const handle of secondPatches) handle.dispose();
+            restoreTreeSelector();
+        }
+    });
+}

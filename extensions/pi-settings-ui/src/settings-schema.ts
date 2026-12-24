@@ -496,8 +496,18 @@ class SchemaNormalizer {
         return parseSchemaObject(this.resolveSchemaNode(value));
     }
 
-    private choiceValues(value: JsonValue | undefined): readonly JsonPrimitive[] | undefined {
-        const resolved = this.resolveSchemaNode(value);
+    private choiceValues(
+        value: JsonValue | undefined,
+        references: ReadonlySet<string> = new Set(),
+    ): readonly JsonPrimitive[] | undefined {
+        const incoming = parseSchemaObject(value);
+        let nextReferences = references;
+        if (isJsonString(incoming?.$ref)) {
+            if (references.has(incoming.$ref)) return undefined;
+            nextReferences = new Set([...references, incoming.$ref]);
+        }
+
+        const resolved = this.resolveSchemaNode(value, references);
         const schema = parseSchemaObject(resolved);
         if (schema === undefined) return undefined;
         if (isJsonPrimitive(schema.const)) return [schema.const];
@@ -512,7 +522,7 @@ class SchemaNormalizer {
 
         const choices: JsonPrimitive[] = [];
         for (const branch of branches) {
-            const branchChoices = this.choiceValues(branch);
+            const branchChoices = this.choiceValues(branch, nextReferences);
             if (branchChoices === undefined) return undefined;
 
             for (const choice of branchChoices) {
@@ -952,8 +962,18 @@ class SchemaNormalizer {
         return { _tag: "JsonControl", expected: "JSON value matching the extension schema" };
     }
 
-    private defaultForSchema(value: JsonValue | undefined): JsonValue | typeof NO_DEFAULT {
-        const resolved = this.resolveSchemaNode(value);
+    private defaultForSchema(
+        value: JsonValue | undefined,
+        references: ReadonlySet<string> = new Set(),
+    ): JsonValue | typeof NO_DEFAULT {
+        const incoming = parseSchemaObject(value);
+        let nextReferences = references;
+        if (isJsonString(incoming?.$ref)) {
+            if (references.has(incoming.$ref)) return NO_DEFAULT;
+            nextReferences = new Set([...references, incoming.$ref]);
+        }
+
+        const resolved = this.resolveSchemaNode(value, references);
         const schema = parseSchemaObject(resolved);
         if (schema === undefined || !("default" in schema) || !isJsonValue(schema.default)) {
             return NO_DEFAULT;
@@ -969,7 +989,7 @@ class SchemaNormalizer {
         for (const [key, childSchema] of Object.entries(properties)) {
             if (key in defaults) continue;
 
-            const childDefault = this.defaultForSchema(childSchema);
+            const childDefault = this.defaultForSchema(childSchema, nextReferences);
             if (childDefault !== NO_DEFAULT) defaults[key] = childDefault;
         }
 

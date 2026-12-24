@@ -286,6 +286,10 @@ class PersistenceStore {
         const path = this.path;
         if (path === undefined) return;
 
+        const pendingWrite = persistenceWriters.get(path);
+        if (pendingWrite !== undefined) await pendingWrite;
+        if (!isCurrent()) return;
+
         try {
             const text = await readPersistence(path);
             if (!isCurrent()) return;

@@ -58,6 +58,7 @@ export type WorkedForWidgetContext = Pick<ExtensionContext, "hasUI"> & {
 };
 
 export class WorkedForWidgetController {
+    private static readonly owners = new WeakMap<object, WorkedForWidgetController>();
     private signatures = new WeakMap<object, string>();
     private anchors = new WeakMap<object, WorkedForWidgetAnchorLookup>();
 
@@ -75,6 +76,11 @@ export class WorkedForWidgetController {
 
         this.signatures.delete(ctx.ui);
         this.anchors.delete(ctx.ui);
+
+        const owner = WorkedForWidgetController.owners.get(ctx.ui);
+        if (owner !== undefined && owner !== this) return;
+
+        WorkedForWidgetController.owners.delete(ctx.ui);
         ctx.ui.setWidget(WIDGET_KEY, undefined);
     }
 
@@ -88,9 +94,7 @@ export class WorkedForWidgetController {
 
         const snapshot = getStatusBarSnapshot();
         if (!snapshot.idle.visible) {
-            ctx.ui.setWidget(WIDGET_KEY, undefined);
-            this.signatures.delete(ctx.ui);
-            this.anchors.delete(ctx.ui);
+            this.clear(ctx);
             return;
         }
 
@@ -117,17 +121,19 @@ export class WorkedForWidgetController {
             nextSignature = `${snapshot.idle.text ?? ""}\0${idleSegmentSignature}\0${workedForText ?? ""}\0${tokensPerSecond ?? ""}\0${String(snapshot.idle.showLastRunSummary)}\0${String(snapshot.idle.showTokensPerSecond)}\0${String(interactiveMouse)}`;
         }
 
-        if (nextSignature === this.signatures.get(ctx.ui)) {
+        if (
+            nextSignature === this.signatures.get(ctx.ui) &&
+            (nextSignature === undefined || WorkedForWidgetController.owners.get(ctx.ui) === this)
+        ) {
             return;
         }
 
         if (nextSignature === undefined) {
-            this.signatures.delete(ctx.ui);
-            this.anchors.delete(ctx.ui);
-            ctx.ui.setWidget(WIDGET_KEY, undefined);
+            this.clear(ctx);
             return;
         }
 
+        WorkedForWidgetController.owners.set(ctx.ui, this);
         this.signatures.set(ctx.ui, nextSignature);
 
         ctx.ui.setWidget(WIDGET_KEY, (tui, theme) => {
@@ -241,17 +247,22 @@ export class WorkedForWidgetController {
                         const segment = idleSegments.at(index);
                         if (segment === undefined || remaining <= 0) break;
 
-                        if (index > 0) {
+                        const needsSeparator = renderedRightParts.length > 0;
+                        let segmentBudget = remaining;
+                        if (needsSeparator) {
                             if (remaining <= separatorWidth) break;
+                            segmentBudget = remaining - separatorWidth;
+                        }
 
+                        const clampedText = truncateToWidth(segment.text, segmentBudget, "");
+                        const segWidth = visibleWidth(clampedText);
+                        if (segWidth === 0) continue;
+
+                        if (needsSeparator) {
                             renderedRightParts.push(theme.fg("dim", separator));
                             remaining -= separatorWidth;
                             cursorX += separatorWidth;
                         }
-
-                        const clampedText = truncateToWidth(segment.text, remaining, "");
-                        const segWidth = visibleWidth(clampedText);
-                        if (segWidth === 0) continue;
 
                         if (hasAnyInteractiveSegment && hasChromeItemAction(segment.action)) {
                             nextHitZones.push({

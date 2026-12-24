@@ -349,4 +349,67 @@ describe("Pi settings tab", () => {
         expect(settings.getTuiMode()).toBe("regular");
         expect(notifications).toContain("TUI mode will change to regular in the next Pi session.");
     });
+
+    it("keeps live runtime and theme unchanged when a project write fails", async () => {
+        const cwd = await mkdtemp(join(tmpdir(), "pi-settings-project-fail-"));
+        const settingsPath = join(cwd, ".pi", "settings.json");
+        initTheme("dark", false);
+        const { mkdir, writeFile } = await import("node:fs/promises");
+        await mkdir(join(cwd, ".pi"), { recursive: true });
+        await writeFile(settingsPath, '{"theme":"dark"}\n', "utf8");
+
+        let liveHardwareCursor = false;
+        let liveClearOnShrink = false;
+        let liveTheme: string | undefined = "dark";
+        const tab = new PiSettingsTab({
+            globalSettings: SettingsManager.inMemory({ theme: "dark" }),
+            projectSettings: SettingsManager.inMemory({ theme: "dark" }),
+            projectSnapshot: {
+                _tag: "ReadyProjectSettings",
+                path: settingsPath,
+                sourceText: '{"theme":"dark"}\n',
+                document: { theme: "dark" },
+            },
+            pi: { getThinkingLevel: () => "high", setThinkingLevel() {} },
+            ui: {
+                getAllThemes: () => [
+                    { name: "dark", path: undefined },
+                    { name: "light", path: undefined },
+                ],
+                notify() {},
+                setTheme: (name) => {
+                    liveTheme = String(name);
+                    return { success: true };
+                },
+            },
+            runtime: {
+                mode: "regular",
+                setClearOnShrink: (enabled) => {
+                    liveClearOnShrink = enabled;
+                },
+                setShowHardwareCursor: (enabled) => {
+                    liveHardwareCursor = enabled;
+                },
+            },
+            model: undefined,
+            availableDefaultModels: [],
+            terminalTheme: "dark",
+            onCancel() {},
+            requestRender() {},
+        });
+
+        expect(tab.selectScope("project")).toBe(true);
+        await writeFile(settingsPath, '{"theme":"external"}\n', "utf8");
+        expect(tab.focusSetting("show-hardware-cursor")).toBe(true);
+        tab.handleInput("\r");
+        expect(tab.focusSetting("clear-on-shrink")).toBe(true);
+        tab.handleInput("\r");
+        expect(tab.focusSetting("theme")).toBe(true);
+        tab.handleInput("\r");
+        await tab.flush();
+
+        expect(liveHardwareCursor).toBe(false);
+        expect(liveClearOnShrink).toBe(false);
+        expect(liveTheme).toBe("dark");
+    });
 });

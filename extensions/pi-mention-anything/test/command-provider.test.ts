@@ -254,6 +254,22 @@ test("invalid protocol envelopes and nonzero exits reject safely", async () => {
         }),
         /invalid protocol v1 response/,
     );
+
+    const noStdin = createCommandProvider(
+        nodeCommand(
+            `process.stdout.write(JSON.stringify({version:1,method:"discover",result:{items:[{id:"a",label:"A",segment:"a",selectable:true,navigable:false}]}})); process.exit(0);`,
+        ),
+    );
+    const noStdinResult = await noStdin.discover({
+        sourceId: "source",
+        cwd,
+        trusted: false,
+        query: "q".repeat(256 * 1024),
+        path: [],
+        limit: 10,
+        signal: new AbortController().signal,
+    });
+    assert.equal(noStdinResult.items[0]?.id, "a");
     await assert.rejects(
         executeJsonCommand(
             nodeCommand(`process.stderr.write("secret"); process.exit(7);`),

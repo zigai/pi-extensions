@@ -162,6 +162,8 @@ export function installModelSelectorPeakPatch(
     let holidays = indexHolidayCalendar(config.deepseekHolidayCalendar);
     let disposed = false;
     const timers = new Map<Target, ReturnType<typeof setTimeout>>();
+    const childLabels = new WeakMap<object, string | undefined>();
+    const wrappedChildren = new WeakSet();
     const requests = new Map<
         Target,
         {
@@ -268,25 +270,33 @@ export function installModelSelectorPeakPatch(
                     const start = Math.max(0, Math.min(selected - 5, models.length - 10));
                     const child: unknown = children[selected - start];
                     if (Value.Check(renderableSchema, child)) {
-                        const render = child.render;
+                        childLabels.set(child, value);
 
-                        child.render = function (width: number): string[] {
-                            const result: unknown = render.call(this, width);
-                            if (!isStringArray(result)) return [];
+                        if (!wrappedChildren.has(child)) {
+                            wrappedChildren.add(child);
+                            const render = child.render;
 
-                            const lines: string[] = [...result];
-                            const first = lines[0];
-                            if (first === undefined || lines.length !== 1) return lines;
+                            child.render = function (width: number): string[] {
+                                const result: unknown = render.call(this, width);
+                                if (!isStringArray(result)) return [];
 
-                            const row = first.trimEnd();
-                            const suffix = `  ${value}`;
-                            if (visibleWidth(row) + visibleWidth(suffix) > width) return lines;
+                                const activeValue = childLabels.get(child);
+                                if (disposed || activeValue === undefined) return result;
 
-                            let color = "muted";
-                            if (value.startsWith("off-peak")) color = "success";
-                            lines[0] = `${row}  ${theme.fg(color, value)}`;
-                            return lines;
-                        };
+                                const lines: string[] = [...result];
+                                const first = lines[0];
+                                if (first === undefined || lines.length !== 1) return lines;
+
+                                const row = first.trimEnd();
+                                const suffix = `  ${activeValue}`;
+                                if (visibleWidth(row) + visibleWidth(suffix) > width) return lines;
+
+                                let color = "muted";
+                                if (activeValue.startsWith("off-peak")) color = "success";
+                                lines[0] = `${row}  ${theme.fg(color, activeValue)}`;
+                                return lines;
+                            };
+                        }
                     }
                 }
 

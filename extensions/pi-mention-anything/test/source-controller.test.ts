@@ -728,6 +728,48 @@ test("file watching resolves cwd and home paths, observes atomic replacement, an
     }
 });
 
+test("a new controller waits for an in-flight persistent save on the same cache path", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "mention-persist-race-"));
+    const cachePath = join(directory, "cache.json");
+    const first = createSourceController(
+        unresolvedProvider(async () => ({ items: [candidate("first")] })),
+        {
+            sourceId: "shared",
+            cwd: directory,
+            trusted: true,
+            configurationKey: "cfg-1",
+            cache: true,
+            persistentCachePath: cachePath,
+        },
+    );
+    let secondCalls = 0;
+    let second: ReturnType<typeof createSourceController> | undefined;
+    try {
+        await first.discover({ query: "q", path: [] });
+        second = createSourceController(
+            unresolvedProvider(async () => {
+                secondCalls += 1;
+                return { items: [candidate("second")] };
+            }),
+            {
+                sourceId: "shared",
+                cwd: directory,
+                trusted: true,
+                configurationKey: "cfg-1",
+                cache: true,
+                persistentCachePath: cachePath,
+            },
+        );
+        const result = await second.discover({ query: "q", path: [] });
+        assert.equal(secondCalls, 0);
+        assert.deepEqual(result, { items: [candidate("first")] });
+    } finally {
+        await first.dispose();
+        await second?.dispose();
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("fresh same-key requests do not join aborted discovery or resolution work", async () => {
     let discoveryCalls = 0;
     let resolutionCalls = 0;

@@ -213,17 +213,22 @@ export function renderRightMessage(
             const segment = activeSegments.at(index);
             if (segment === undefined || remaining <= 0) break;
 
-            if (index > 0) {
+            const needsSeparator = offset > 0;
+            let segmentBudget = remaining;
+            if (needsSeparator) {
                 if (remaining <= separatorWidth) break;
+                segmentBudget = remaining - separatorWidth;
+            }
 
+            const rawText = sliceByColumn(segment.text, 0, segmentBudget);
+            const segWidth = visibleWidth(rawText);
+            if (segWidth === 0) continue;
+
+            if (needsSeparator) {
                 parts.push(color(separator));
                 remaining -= separatorWidth;
                 offset += separatorWidth;
             }
-
-            const rawText = sliceByColumn(segment.text, 0, remaining);
-            const segWidth = visibleWidth(rawText);
-            if (segWidth === 0) continue;
 
             const interactive = hasChromeItemAction(segment.action);
             if (interactive && hoveredSegmentId === segment.id) {

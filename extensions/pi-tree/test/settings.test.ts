@@ -8,6 +8,7 @@ import { bindExtensionDiagnostics } from "@zigai/pi-extension-internals";
 import {
     flushSettingsWrites,
     persistMode,
+    persistPreviewEnabled,
     getPersistedMaxVisibleLines,
     getPersistedMode,
     getPersistedPreviewEnabled,
@@ -124,6 +125,35 @@ test("failed tree settings writes notify their owner, not a replacement session"
         assert.deepEqual(notices, []);
     } finally {
         binding.dispose();
+        await rm(agentDir, { recursive: true, force: true });
+
+        if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+        else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
+    }
+});
+
+test("persistPreviewEnabled updates cached reads immediately and rolls back on write failure", async () => {
+    const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+    const agentDir = await mkdtemp(path.join(tmpdir(), "pi-tree-optimistic-"));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+
+    try {
+        const context = { cwd: agentDir, isProjectTrusted: () => false };
+        setSettingsContext(context);
+        assert.equal(getPersistedPreviewEnabled(), false);
+
+        persistPreviewEnabled(true);
+        assert.equal(getPersistedPreviewEnabled(), true);
+        await flushSettingsWrites();
+        assert.equal(getPersistedPreviewEnabled(), true);
+
+        const configPath = path.join(agentDir, "extension-settings", "pi-tree.json");
+        await writeFile(configPath, "{broken");
+        persistPreviewEnabled(false);
+        assert.equal(getPersistedPreviewEnabled(), false);
+        await flushSettingsWrites();
+        assert.equal(getPersistedPreviewEnabled(), true);
+    } finally {
         await rm(agentDir, { recursive: true, force: true });
 
         if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;

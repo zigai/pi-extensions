@@ -24,7 +24,11 @@ type PatchState = typeof globalThis & {
     [USER_MESSAGE_PLAINTEXT_PATCH_KEY]?: UserMessagePatchHandle | true;
 };
 
+let activationGeneration = 0;
+
 function restoreUserMessageRenderingPatch(): void {
+    activationGeneration += 1;
+
     const state: PatchState = globalThis;
     const patch = state[USER_MESSAGE_PLAINTEXT_PATCH_KEY];
     if (patch === undefined || patch === true) return;
@@ -33,12 +37,15 @@ function restoreUserMessageRenderingPatch(): void {
     delete state[USER_MESSAGE_PLAINTEXT_PATCH_KEY];
 }
 
-async function patchUserMessageRendering(): Promise<void> {
+async function patchUserMessageRendering(expectedGeneration: number): Promise<void> {
     const state: PatchState = globalThis;
     if (state[USER_MESSAGE_PLAINTEXT_PATCH_KEY] !== undefined) return;
 
     // The public export resolves to Pi's active bundle in a running TUI.
     const component = userMessageRuntime.parse(await import("@earendil-works/pi-coding-agent"));
+    if (expectedGeneration !== activationGeneration) return;
+    if (state[USER_MESSAGE_PLAINTEXT_PATCH_KEY] !== undefined) return;
+
     if (component === undefined) {
         warnPiInternalPatchUnavailable(SCOPE, "user message patch");
         return;
@@ -60,8 +67,8 @@ async function patchUserMessageRendering(): Promise<void> {
 export default async function plainUserMessagesExtension(
     pi?: ExtensionDiagnosticsApi,
 ): Promise<void> {
-    await patchUserMessageRendering();
     pi?.on("session_shutdown", restoreUserMessageRenderingPatch);
 
     if (pi !== undefined) registerExtensionDiagnostics(pi);
+    await patchUserMessageRendering(activationGeneration);
 }

@@ -12,11 +12,15 @@ let listContinuationHandle: ListContinuationHandle | undefined;
 let cancelUndoHandle: CancelUndoHandle | undefined;
 let sessionSettings: LoadedKeymapTweaksConfig | undefined;
 
-export default function piKeymap(pi: ExtensionAPI): void {
+export default function piKeymap(
+    pi: Pick<ExtensionAPI, "on" | "getThinkingLevel" | "setThinkingLevel">,
+): void {
     submitModeHandle?.dispose();
     submitModeHandle = applySubmitModeKeymap();
 
     pi.on("session_start", async (_event, ctx) => {
+        submitModeHandle?.dispose();
+        submitModeHandle = applySubmitModeKeymap();
         sessionSettings = loadKeymapTweaksSettings(ctx.cwd, ctx.isProjectTrusted());
         if (ctx.hasUI && sessionSettings.errors.length > 0) {
             for (const error of sessionSettings.errors) {

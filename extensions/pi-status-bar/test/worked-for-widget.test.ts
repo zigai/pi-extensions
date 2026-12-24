@@ -249,3 +249,37 @@ test("clearing the last idle segment removes an otherwise empty status line", ()
     assert.equal(currentWidget(), undefined);
     segment.dispose();
 });
+
+test("late clear by an old controller does not remove a replacement controller widget on the same ui", () => {
+    const { ctx, currentWidget } = widgetContext();
+    const oldController = new WorkedForWidgetController();
+    const newController = new WorkedForWidgetController();
+
+    oldController.set(ctx, "10s");
+    newController.set(ctx, "20s");
+    const replacementWidget = currentWidget();
+    assert.notEqual(replacementWidget, undefined);
+
+    oldController.clear(ctx);
+    assert.equal(currentWidget(), replacementWidget);
+
+    newController.clear(ctx);
+    assert.equal(currentWidget(), undefined);
+});
+
+test("idle right segments skip trailing separator when a later segment has zero visible width", () => {
+    registerStatusBarSegment({ id: "ext.first", text: "first", states: ["idle"], priority: 1 });
+    registerStatusBarSegment({
+        id: "ext.zero",
+        text: "\x1b[2m\x1b[22m",
+        states: ["idle"],
+        priority: 2,
+    });
+    const { ctx, currentWidget } = widgetContext();
+    widgetController.set(ctx);
+    const widget = currentWidget();
+    if (widget === undefined) throw new Error("Expected widget factory");
+
+    const lines = widget(new RenderCountingTui(), { fg: (_role, text) => text }).render(80);
+    assert.equal(lines[0]?.endsWith(" · "), false);
+});

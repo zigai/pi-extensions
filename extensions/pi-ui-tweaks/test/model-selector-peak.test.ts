@@ -176,4 +176,32 @@ describe("model picker off-peak indicator", () => {
         selector.dispose();
         handle.dispose();
     });
+
+    it("does not double-wrap child.render when updateList runs repeatedly on the same child", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-01-05T15:58:30Z"));
+        const child = new Text("  display [display-provider]", 0, 0);
+        class ReuseSelector extends Selector {
+            override updateList() {
+                this.listContainer.children = [child];
+            }
+        }
+        const handle = installModelSelectorPeakPatch(
+            config,
+            () => ({ fg: (_color, value) => value }),
+            ReuseSelector.prototype,
+        );
+        const reuseSelector = new ReuseSelector();
+        try {
+            reuseSelector.updateList();
+            const first = child.render(100).join("").trimEnd();
+            reuseSelector.updateList();
+            const second = child.render(100).join("").trimEnd();
+            expect(first).toBe("  display [display-provider]  peak · off-peak starts in 2m");
+            expect(second).toBe(first);
+        } finally {
+            reuseSelector.dispose();
+            handle.dispose();
+        }
+    });
 });

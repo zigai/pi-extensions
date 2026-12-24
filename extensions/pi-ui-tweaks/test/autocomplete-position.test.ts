@@ -477,3 +477,35 @@ test("autocomplete position patch restores handleMouse on dispose", async () => 
     autocompletePosition.disposeAutocompletePositionPatch();
     assert.deepEqual(Object.getOwnPropertyDescriptor(prototype, "handleMouse"), original);
 });
+
+test("autocomplete position patch cancels pending deferred redraw on dispose", async () => {
+    const autocompletePosition = await importAutocompletePositionModule();
+    let forcedRenders = 0;
+    const prototype: AutocompletePositionPatchTarget = {
+        render(this: AutocompletePositionPatchTarget) {
+            if (this.autocompleteState === null) return ["input"];
+            return ["input", "suggestion"];
+        },
+    };
+    const target: AutocompletePositionPatchTarget = {
+        ...prototype,
+        autocompleteState: {},
+        autocompleteList: { render: () => ["suggestion"] },
+        paddingX: 0,
+        tui: {
+            requestRender(force?: boolean) {
+                if (force === true) forcedRenders += 1;
+            },
+        },
+    };
+
+    autocompletePosition.updateAutocompleteAboveInput(true);
+    autocompletePosition.updateRestoreContentAfterAutocompleteClose(true);
+    autocompletePosition.installAutocompletePositionPatch(prototype);
+    prototype.render.call(target, 20);
+    target.autocompleteState = null;
+    prototype.render.call(target, 20);
+    autocompletePosition.disposeAutocompletePositionPatch();
+    await setImmediate();
+    assert.equal(forcedRenders, 0);
+});

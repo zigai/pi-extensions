@@ -63,6 +63,8 @@ class TreeSettingsStore {
     private cachedPreviewEnabled: boolean | null = null;
     private cachedMaxVisibleLines: number | null | undefined;
     private cachedPreviewFullHeight: boolean | undefined;
+    private previewWriteSeq = 0;
+    private modeWriteSeq = 0;
     private readonly pendingWrites = new Set<Promise<void>>();
 
     setContext(ctx: TreeSettingsContext): void {
@@ -133,30 +135,36 @@ class TreeSettingsStore {
 
     persistPreviewEnabled(enabled: boolean): void {
         const current = this.generation;
+        const previous = this.getPreviewEnabled();
+        const sequence = ++this.previewWriteSeq;
+        this.cachedPreviewEnabled = enabled;
+
         const write = this.updateSettingsObject((settings) => {
             settings[PREVIEW_SETTINGS_KEY] = enabled;
-        })
-            .then(() => {
-                if (current === this.generation) this.cachedPreviewEnabled = enabled;
-            })
-            .catch((cause: unknown) => {
-                if (current === this.generation) warnSettingsWriteFailed(cause);
-            });
+        }).catch((cause: unknown) => {
+            if (current === this.generation) {
+                if (sequence === this.previewWriteSeq) this.cachedPreviewEnabled = previous;
+                warnSettingsWriteFailed(cause);
+            }
+        });
 
         this.trackWrite(write);
     }
 
     persistMode(mode: TreeTimestampMode): void {
         const current = this.generation;
+        const previous = this.getMode();
+        const sequence = ++this.modeWriteSeq;
+        this.cachedMode = mode;
+
         const write = this.updateSettingsObject((settings) => {
             settings[SETTINGS_KEY] = mode;
-        })
-            .then(() => {
-                if (current === this.generation) this.cachedMode = mode;
-            })
-            .catch((cause: unknown) => {
-                if (current === this.generation) warnSettingsWriteFailed(cause);
-            });
+        }).catch((cause: unknown) => {
+            if (current === this.generation) {
+                if (sequence === this.modeWriteSeq) this.cachedMode = previous;
+                warnSettingsWriteFailed(cause);
+            }
+        });
 
         this.trackWrite(write);
     }

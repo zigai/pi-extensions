@@ -172,8 +172,8 @@ export async function executeJsonCommand<const Schema extends TSchema>(
             finishFailure(new Error("command could not be started"));
         });
 
-        child.stdin.once("error", () => {
-            if (!settled) failure = new Error("command stdin failed");
+        child.stdin.once("error", (cause: NodeJS.ErrnoException) => {
+            if (!settled && cause.code !== "EPIPE") failure = new Error("command stdin failed");
         });
 
         child.stdout.on("data", (chunk: Buffer) => {

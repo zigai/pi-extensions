@@ -1,5 +1,6 @@
 import { TreeSelectorComponent, type SessionTreeNode } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { installLinkedMethodPatch, installLinkedRenderPatch } from "@zigai/pi-extension-internals";
 
 import { patchTreeHeaderText, type TreeHeaderPatchTarget } from "./patch-tree-header.ts";
 import { previewLayout, getPreviewText, padToWidth } from "./preview.ts";
@@ -86,12 +87,28 @@ function getWrappedPreviewLines(
     return lines;
 }
 
-type TreeListPrototype = {
+type TreeListPrototype = Omit<TreeListInstance, "handleInput" | "getStatusLabels"> & {
     getEntryDisplayText?: NonNullable<TreeListInstance["getEntryDisplayText"]>;
     getStatusLabels: NonNullable<TreeListInstance["getStatusLabels"]>;
     handleInput: NonNullable<TreeListInstance["handleInput"]>;
     render?: (width: number) => string[];
 };
+
+type TreeListWithRender = TreeListPrototype & {
+    render: (width: number) => string[];
+};
+
+type TreeListWithDisplayText = TreeListPrototype & {
+    getEntryDisplayText: NonNullable<TreeListInstance["getEntryDisplayText"]>;
+};
+
+function hasTreeRender(value: TreeListPrototype): value is TreeListWithRender {
+    return typeof value.render === "function";
+}
+
+function hasTreeDisplayText(value: TreeListPrototype): value is TreeListWithDisplayText {
+    return typeof value.getEntryDisplayText === "function";
+}
 
 type TreeSelectorConstructor = new (
     entries: SessionTreeNode[],
@@ -285,6 +302,19 @@ function getTreePreviewEnabledFromState(
     return initialEnabled;
 }
 
+let installedPatchHandles: Array<{ dispose(): void }> = [];
+
+export function restoreTreeSelector(): void {
+    const handles = installedPatchHandles;
+    installedPatchHandles = [];
+
+    for (let index = handles.length - 1; index >= 0; index -= 1) {
+        handles[index]?.dispose();
+    }
+
+    Reflect.deleteProperty(globalThis, PATCH_KEY);
+}
+
 export async function patchTreeSelector(options: PatchTreeSelectorOptions): Promise<void> {
     const patchState = setTreePatchState({
         ...(options.settings ?? defaultTreePatchSettings()),
@@ -328,295 +358,359 @@ export async function patchTreeSelector(options: PatchTreeSelectorOptions): Prom
         });
     }
 
-    selectorPrototype.getTreeList = function patchedGetTreeList(this: TreeSelectorInstance) {
-        const treeListInstance = originalGetTreeList.call(this);
-        const configured = patchState.getPersistedMaxVisibleLines();
-        if (configured !== null && isObjectIdentity(treeListInstance)) {
-            Object.assign(treeListInstance, { maxVisibleLines: configured });
-        }
+    const handles: Array<{ dispose(): void }> = [];
 
-        return treeListInstance;
-    };
+    try {
+        handles.push(
+            installLinkedMethodPatch(
+                selectorPrototype,
+                "getTreeList",
+                (predecessor) =>
+                    function patchedGetTreeList(this: TreeSelectorInstance) {
+                        const treeListInstance = predecessor.call(this);
+                        const configured = patchState.getPersistedMaxVisibleLines();
+                        if (configured !== null && isObjectIdentity(treeListInstance)) {
+                            Object.assign(treeListInstance, { maxVisibleLines: configured });
+                        }
 
-    const originalHandleInput = treeListPrototype.handleInput;
-    const originalGetStatusLabels = treeListPrototype.getStatusLabels;
-    const originalGetEntryDisplayText = treeListPrototype.getEntryDisplayText;
-    const originalRender = treeListPrototype.render;
+                        return treeListInstance;
+                    },
+            ),
+        );
 
-    treeListPrototype.handleInput = function patchedHandleInput(
-        this: TreeListInstance,
-        keyData: string,
-    ) {
-        applyConfiguredMaxVisibleLinesFromState(this, patchState);
+        handles.push(
+            installLinkedMethodPatch(
+                treeListPrototype,
+                "handleInput",
+                (predecessor) =>
+                    function patchedHandleInput(this: TreeListPrototype, keyData: string) {
+                        applyConfiguredMaxVisibleLinesFromState(this, patchState);
 
-        const kb = getKeybindings();
-        if (kb.matches(keyData, "app.tree.toggleLabelTimestamp")) {
-            const nextMode = cycleMode(getTreeTimestampModeFromState(this, patchState));
-            setTreeTimestampMode(this, nextMode);
-            patchState.persistMode(nextMode);
-            return;
-        }
+                        const kb = getKeybindings();
+                        if (kb.matches(keyData, "app.tree.toggleLabelTimestamp")) {
+                            const nextMode = cycleMode(
+                                getTreeTimestampModeFromState(this, patchState),
+                            );
+                            setTreeTimestampMode(this, nextMode);
+                            patchState.persistMode(nextMode);
+                            return;
+                        }
 
-        if (keyData === PREVIEW_TOGGLE_KEY) {
-            const nextEnabled = !getTreePreviewEnabledFromState(this, patchState);
-            setTreePreviewEnabled(this, nextEnabled);
-            patchState.persistPreviewEnabled(nextEnabled);
-            return;
-        }
+                        if (keyData === PREVIEW_TOGGLE_KEY) {
+                            const nextEnabled = !getTreePreviewEnabledFromState(this, patchState);
+                            setTreePreviewEnabled(this, nextEnabled);
+                            patchState.persistPreviewEnabled(nextEnabled);
+                            return;
+                        }
 
-        return originalHandleInput.call(this, keyData);
-    };
+                        return predecessor.call(this, keyData);
+                    },
+            ),
+        );
 
-    treeListPrototype.getStatusLabels = function patchedGetStatusLabels(
-        this: TreeListInstance,
-    ): string {
-        const currentMode = getTreeTimestampModeFromState(this, patchState);
-        const originalLabelTimestampFlag = this.showLabelTimestamps;
-        this.showLabelTimestamps = false;
+        handles.push(
+            installLinkedMethodPatch(
+                treeListPrototype,
+                "getStatusLabels",
+                (predecessor) =>
+                    function patchedGetStatusLabels(this: TreeListPrototype): string {
+                        const currentMode = getTreeTimestampModeFromState(this, patchState);
+                        const originalLabelTimestampFlag = this.showLabelTimestamps;
+                        this.showLabelTimestamps = false;
 
-        const nativeLabels = originalGetStatusLabels.call(this);
+                        const nativeLabels = predecessor.call(this);
 
-        this.showLabelTimestamps = originalLabelTimestampFlag;
+                        this.showLabelTimestamps = originalLabelTimestampFlag;
 
-        const filterLabelByStatus = new Map<string, string>([
-            ["[no-tools]", "No Tools"],
-            ["[user]", "User"],
-            ["[labeled]", "Labeled"],
-            ["[all]", "All"],
-        ]);
+                        const filterLabelByStatus = new Map<string, string>([
+                            ["[no-tools]", "No Tools"],
+                            ["[user]", "User"],
+                            ["[labeled]", "Labeled"],
+                            ["[all]", "All"],
+                        ]);
 
-        let filterLabel = "Default";
-        for (const [statusLabel, label] of filterLabelByStatus) {
-            if (nativeLabels.includes(statusLabel)) {
-                filterLabel = label;
-                break;
-            }
-        }
+                        let filterLabel = "Default";
+                        for (const [statusLabel, label] of filterLabelByStatus) {
+                            if (nativeLabels.includes(statusLabel)) {
+                                filterLabel = label;
+                                break;
+                            }
+                        }
 
-        const timeLabelByMode = {
-            off: "Off",
-            relative: "Relative",
-            absolute: "Absolute",
-        } satisfies Record<TreeTimestampMode, string>;
-        let previewLabel = "Off";
-        if (getTreePreviewEnabledFromState(this, patchState)) {
-            previewLabel = "On";
-        }
+                        const timeLabelByMode = {
+                            off: "Off",
+                            relative: "Relative",
+                            absolute: "Absolute",
+                        } satisfies Record<TreeTimestampMode, string>;
+                        let previewLabel = "Off";
+                        if (getTreePreviewEnabledFromState(this, patchState)) {
+                            previewLabel = "On";
+                        }
 
-        return `  Filter: ${filterLabel} | Time: ${timeLabelByMode[currentMode]} | Preview: ${previewLabel}`;
-    };
+                        return `  Filter: ${filterLabel} | Time: ${timeLabelByMode[currentMode]} | Preview: ${previewLabel}`;
+                    },
+            ),
+        );
 
-    if (typeof originalRender === "function") {
-        treeListPrototype.render = function patchedRender(
-            this: TreeListInstance,
-            width: number,
-        ): string[] {
-            const layout = previewLayout(width);
+        if (hasTreeRender(treeListPrototype)) {
+            handles.push(
+                installLinkedRenderPatch(
+                    treeListPrototype,
+                    (predecessor) =>
+                        function patchedRender(this: TreeListWithRender, width: number): string[] {
+                            const layout = previewLayout(width);
 
-            applyConfiguredMaxVisibleLinesFromState(this, patchState);
-            this[TREE_PREVIEW_LEFT_WIDTH_KEY] = undefined;
+                            applyConfiguredMaxVisibleLinesFromState(this, patchState);
+                            this[TREE_PREVIEW_LEFT_WIDTH_KEY] = undefined;
 
-            if (!getTreePreviewEnabledFromState(this, patchState) || layout === null) {
-                return originalRender.call(this, width);
-            }
+                            if (
+                                !getTreePreviewEnabledFromState(this, patchState) ||
+                                layout === null
+                            ) {
+                                return predecessor.call(this, width);
+                            }
 
-            const filteredNodes = this.filteredNodes ?? [];
-            if (filteredNodes.length === 0) {
-                return originalRender.call(this, width);
-            }
+                            const filteredNodes = this.filteredNodes ?? [];
+                            if (filteredNodes.length === 0) {
+                                return predecessor.call(this, width);
+                            }
 
-            const candidateTheme = patchState.getTheme();
-            if (!isTreeTheme(candidateTheme)) return originalRender.call(this, width);
+                            const candidateTheme = patchState.getTheme();
+                            if (!isTreeTheme(candidateTheme)) return predecessor.call(this, width);
 
-            const theme = candidateTheme;
-            this[TREE_PREVIEW_LEFT_WIDTH_KEY] = layout.leftWidth;
+                            const theme = candidateTheme;
+                            this[TREE_PREVIEW_LEFT_WIDTH_KEY] = layout.leftWidth;
 
-            const selectedIndex = this.selectedIndex ?? 0;
-            const maxVisibleLines = this.maxVisibleLines ?? filteredNodes.length;
-            const startIndex = Math.max(
-                0,
-                Math.min(
-                    selectedIndex - Math.floor(maxVisibleLines / 2),
-                    filteredNodes.length - maxVisibleLines,
+                            const selectedIndex = this.selectedIndex ?? 0;
+                            const maxVisibleLines = this.maxVisibleLines ?? filteredNodes.length;
+                            const startIndex = Math.max(
+                                0,
+                                Math.min(
+                                    selectedIndex - Math.floor(maxVisibleLines / 2),
+                                    filteredNodes.length - maxVisibleLines,
+                                ),
+                            );
+                            const endIndex = Math.min(
+                                startIndex + maxVisibleLines,
+                                filteredNodes.length,
+                            );
+                            const selectedNode = filteredNodes[selectedIndex]?.node;
+                            const previewLines = getWrappedPreviewLines(
+                                this,
+                                selectedNode,
+                                layout.rightWidth,
+                                theme,
+                            );
+                            const lines: string[] = [];
+                            const treeRowCount = Math.max(0, endIndex - startIndex);
+                            let rowCount = maxVisibleLines;
+                            if (!patchState.getPersistedPreviewFullHeight()) {
+                                rowCount = Math.max(
+                                    treeRowCount,
+                                    Math.min(maxVisibleLines, previewLines.length),
+                                );
+                            }
+
+                            for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
+                                const index = startIndex + rowIndex;
+                                const flatNode = filteredNodes.at(index);
+                                let leftLine = "";
+
+                                if (flatNode !== undefined) {
+                                    const entry = flatNode.node.entry;
+                                    const selected = index === selectedIndex;
+                                    let cursor = "  ";
+                                    if (selected) {
+                                        cursor = theme.fg("accent", "› ");
+                                    }
+
+                                    let displayIndent = flatNode.indent;
+                                    if (this.multipleRoots === true) {
+                                        displayIndent = Math.max(0, flatNode.indent - 1);
+                                    }
+
+                                    let connector = "";
+                                    if (flatNode.showConnector && !flatNode.isVirtualRootChild) {
+                                        connector = "├─ ";
+                                        if (flatNode.isLast) {
+                                            connector = "└─ ";
+                                        }
+                                    }
+
+                                    let connectorPosition = -1;
+                                    if (connector.length > 0) {
+                                        connectorPosition = displayIndent - 1;
+                                    }
+
+                                    const totalChars = displayIndent * 3;
+                                    const prefixChars: string[] = [];
+                                    const isFolded = this.foldedNodes?.has(entry.id) === true;
+
+                                    for (
+                                        let charIndex = 0;
+                                        charIndex < totalChars;
+                                        charIndex += 1
+                                    ) {
+                                        const level = Math.floor(charIndex / 3);
+                                        const posInLevel = charIndex % 3;
+                                        const gutter = flatNode.gutters.find(
+                                            (item) => item.position === level,
+                                        );
+                                        if (gutter !== undefined) {
+                                            let gutterChar = " ";
+                                            if (posInLevel === 0 && gutter.show) {
+                                                gutterChar = "│";
+                                            }
+
+                                            prefixChars.push(gutterChar);
+                                        } else if (
+                                            connector.length > 0 &&
+                                            level === connectorPosition
+                                        ) {
+                                            if (posInLevel === 0) {
+                                                let connectorChar = "├";
+                                                if (flatNode.isLast) {
+                                                    connectorChar = "└";
+                                                }
+
+                                                prefixChars.push(connectorChar);
+                                            } else if (posInLevel === 1) {
+                                                const foldable =
+                                                    this.isFoldable?.(entry.id) === true;
+                                                let foldChar = "─";
+                                                if (foldable) {
+                                                    foldChar = "⊟";
+                                                }
+
+                                                if (isFolded) {
+                                                    foldChar = "⊞";
+                                                }
+
+                                                prefixChars.push(foldChar);
+                                            } else {
+                                                prefixChars.push(" ");
+                                            }
+                                        } else {
+                                            prefixChars.push(" ");
+                                        }
+                                    }
+
+                                    const prefix = prefixChars.join("");
+                                    const showsFoldInConnector =
+                                        flatNode.showConnector && !flatNode.isVirtualRootChild;
+                                    let foldMarker = "";
+                                    if (isFolded && !showsFoldInConnector) {
+                                        foldMarker = theme.fg("accent", "⊞ ");
+                                    }
+
+                                    const isOnActivePath =
+                                        this.activePathIds?.has(entry.id) === true;
+                                    let pathMarker = "";
+                                    if (isOnActivePath) {
+                                        pathMarker = theme.fg("accent", "• ");
+                                    }
+
+                                    let label = "";
+                                    if (
+                                        flatNode.node.label !== undefined &&
+                                        flatNode.node.label.length > 0
+                                    ) {
+                                        label = theme.fg("warning", `[${flatNode.node.label}] `);
+                                    }
+
+                                    let labelTimestamp = "";
+                                    if (
+                                        this.showLabelTimestamps === true &&
+                                        flatNode.node.label !== undefined &&
+                                        flatNode.node.labelTimestamp !== undefined
+                                    ) {
+                                        labelTimestamp = theme.fg(
+                                            "muted",
+                                            `${this.formatLabelTimestamp?.(flatNode.node.labelTimestamp) ?? ""} `,
+                                        );
+                                    }
+
+                                    const content =
+                                        this.getEntryDisplayText?.(flatNode.node, selected) ?? "";
+                                    leftLine =
+                                        cursor +
+                                        theme.fg("dim", prefix) +
+                                        foldMarker +
+                                        pathMarker +
+                                        label +
+                                        labelTimestamp +
+                                        content;
+                                    leftLine = padToWidth(leftLine, layout.leftWidth);
+                                    if (selected) {
+                                        leftLine = theme.bg("selectedBg", leftLine);
+                                    }
+                                } else {
+                                    leftLine = padToWidth("", layout.leftWidth);
+                                }
+
+                                const previewLine = padToWidth(
+                                    previewLines[rowIndex] ?? "",
+                                    layout.rightWidth,
+                                );
+                                lines.push(`${leftLine}${theme.fg("dim", " │ ")}${previewLine}`);
+                            }
+
+                            const status = theme.fg(
+                                "muted",
+                                `  (${selectedIndex + 1}/${filteredNodes.length})${this.getStatusLabels?.() ?? ""}`,
+                            );
+                            lines.push(truncateToWidth(status, width));
+
+                            return lines;
+                        },
                 ),
             );
-            const endIndex = Math.min(startIndex + maxVisibleLines, filteredNodes.length);
-            const selectedNode = filteredNodes[selectedIndex]?.node;
-            const previewLines = getWrappedPreviewLines(
-                this,
-                selectedNode,
-                layout.rightWidth,
-                theme,
-            );
-            const lines: string[] = [];
-            const treeRowCount = Math.max(0, endIndex - startIndex);
-            let rowCount = maxVisibleLines;
-            if (!patchState.getPersistedPreviewFullHeight()) {
-                rowCount = Math.max(treeRowCount, Math.min(maxVisibleLines, previewLines.length));
-            }
+        }
 
-            for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
-                const index = startIndex + rowIndex;
-                const flatNode = filteredNodes.at(index);
-                let leftLine = "";
+        if (hasTreeDisplayText(treeListPrototype)) {
+            handles.push(
+                installLinkedMethodPatch(
+                    treeListPrototype,
+                    "getEntryDisplayText",
+                    (predecessor) =>
+                        function patchedGetEntryDisplayText(
+                            this: TreeListWithDisplayText,
+                            node: TreeNode,
+                            selected: boolean,
+                        ): string {
+                            const content = predecessor.call(this, node, selected);
+                            const currentMode = getTreeTimestampModeFromState(this, patchState);
+                            if (currentMode === "off") return content;
 
-                if (flatNode !== undefined) {
-                    const entry = flatNode.node.entry;
-                    const selected = index === selectedIndex;
-                    let cursor = "  ";
-                    if (selected) {
-                        cursor = theme.fg("accent", "› ");
-                    }
+                            const formatted = formatEntryTimestamp(
+                                node.entry.timestamp,
+                                currentMode,
+                            );
+                            if (formatted.length === 0) return content;
 
-                    let displayIndent = flatNode.indent;
-                    if (this.multipleRoots === true) {
-                        displayIndent = Math.max(0, flatNode.indent - 1);
-                    }
+                            const candidateTheme = patchState.getTheme();
+                            if (!isTreeTheme(candidateTheme)) return content;
 
-                    let connector = "";
-                    if (flatNode.showConnector && !flatNode.isVirtualRootChild) {
-                        connector = "├─ ";
-                        if (flatNode.isLast) {
-                            connector = "└─ ";
-                        }
-                    }
-
-                    let connectorPosition = -1;
-                    if (connector.length > 0) {
-                        connectorPosition = displayIndent - 1;
-                    }
-
-                    const totalChars = displayIndent * 3;
-                    const prefixChars: string[] = [];
-                    const isFolded = this.foldedNodes?.has(entry.id) === true;
-
-                    for (let charIndex = 0; charIndex < totalChars; charIndex += 1) {
-                        const level = Math.floor(charIndex / 3);
-                        const posInLevel = charIndex % 3;
-                        const gutter = flatNode.gutters.find((item) => item.position === level);
-                        if (gutter !== undefined) {
-                            let gutterChar = " ";
-                            if (posInLevel === 0 && gutter.show) {
-                                gutterChar = "│";
+                            const theme = candidateTheme;
+                            const prefix = theme.fg("muted", `${formatted} `);
+                            let renderedPrefix = prefix;
+                            if (selected) {
+                                renderedPrefix = theme.bold(prefix);
                             }
 
-                            prefixChars.push(gutterChar);
-                        } else if (connector.length > 0 && level === connectorPosition) {
-                            if (posInLevel === 0) {
-                                let connectorChar = "├";
-                                if (flatNode.isLast) {
-                                    connectorChar = "└";
-                                }
-
-                                prefixChars.push(connectorChar);
-                            } else if (posInLevel === 1) {
-                                const foldable = this.isFoldable?.(entry.id) === true;
-                                let foldChar = "─";
-                                if (foldable) {
-                                    foldChar = "⊟";
-                                }
-
-                                if (isFolded) {
-                                    foldChar = "⊞";
-                                }
-
-                                prefixChars.push(foldChar);
-                            } else {
-                                prefixChars.push(" ");
-                            }
-                        } else {
-                            prefixChars.push(" ");
-                        }
-                    }
-
-                    const prefix = prefixChars.join("");
-                    const showsFoldInConnector =
-                        flatNode.showConnector && !flatNode.isVirtualRootChild;
-                    let foldMarker = "";
-                    if (isFolded && !showsFoldInConnector) {
-                        foldMarker = theme.fg("accent", "⊞ ");
-                    }
-
-                    const isOnActivePath = this.activePathIds?.has(entry.id) === true;
-                    let pathMarker = "";
-                    if (isOnActivePath) {
-                        pathMarker = theme.fg("accent", "• ");
-                    }
-
-                    let label = "";
-                    if (flatNode.node.label !== undefined && flatNode.node.label.length > 0) {
-                        label = theme.fg("warning", `[${flatNode.node.label}] `);
-                    }
-
-                    let labelTimestamp = "";
-                    if (
-                        this.showLabelTimestamps === true &&
-                        flatNode.node.label !== undefined &&
-                        flatNode.node.labelTimestamp !== undefined
-                    ) {
-                        labelTimestamp = theme.fg(
-                            "muted",
-                            `${this.formatLabelTimestamp?.(flatNode.node.labelTimestamp) ?? ""} `,
-                        );
-                    }
-
-                    const content = this.getEntryDisplayText?.(flatNode.node, selected) ?? "";
-                    leftLine =
-                        cursor +
-                        theme.fg("dim", prefix) +
-                        foldMarker +
-                        pathMarker +
-                        label +
-                        labelTimestamp +
-                        content;
-                    leftLine = padToWidth(leftLine, layout.leftWidth);
-                    if (selected) {
-                        leftLine = theme.bg("selectedBg", leftLine);
-                    }
-                } else {
-                    leftLine = padToWidth("", layout.leftWidth);
-                }
-
-                const previewLine = padToWidth(previewLines[rowIndex] ?? "", layout.rightWidth);
-                lines.push(`${leftLine}${theme.fg("dim", " │ ")}${previewLine}`);
-            }
-
-            const status = theme.fg(
-                "muted",
-                `  (${selectedIndex + 1}/${filteredNodes.length})${this.getStatusLabels?.() ?? ""}`,
+                            return renderedPrefix + content;
+                        },
+                ),
             );
-            lines.push(truncateToWidth(status, width));
+        }
+    } catch (cause) {
+        for (let index = handles.length - 1; index >= 0; index -= 1) {
+            handles[index]?.dispose();
+        }
 
-            return lines;
-        };
+        throw cause;
     }
 
-    if (typeof originalGetEntryDisplayText === "function") {
-        treeListPrototype.getEntryDisplayText = function patchedGetEntryDisplayText(
-            this: TreeListInstance,
-            node: TreeNode,
-            selected: boolean,
-        ): string {
-            const content = originalGetEntryDisplayText.call(this, node, selected);
-            const currentMode = getTreeTimestampModeFromState(this, patchState);
-            if (currentMode === "off") return content;
-
-            const formatted = formatEntryTimestamp(node.entry.timestamp, currentMode);
-            if (formatted.length === 0) return content;
-
-            const candidateTheme = patchState.getTheme();
-            if (!isTreeTheme(candidateTheme)) return content;
-
-            const theme = candidateTheme;
-            const prefix = theme.fg("muted", `${formatted} `);
-            let renderedPrefix = prefix;
-            if (selected) {
-                renderedPrefix = theme.bold(prefix);
-            }
-
-            return renderedPrefix + content;
-        };
-    }
-
+    installedPatchHandles = handles;
     Reflect.set(globalThis, PATCH_KEY, true);
 }

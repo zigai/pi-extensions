@@ -15,6 +15,7 @@ import { afterEach, test } from "vitest";
 import { registerStatusBarSegment } from "../src/api.ts";
 import { registerStatusBarSegmentShortcuts } from "../src/index.ts";
 import { installLoaderPatch, setStatusBarActiveSegmentInteraction } from "../src/loader-patch.ts";
+import { renderRightMessage } from "../src/right-message.ts";
 import { resetStatusBarStateForTests } from "../src/status-bar-api.ts";
 import {
     WorkedForWidgetController,
@@ -299,5 +300,29 @@ test("registerStatusBarSegmentShortcuts registers configured segment shortcuts",
         assert.deepEqual(registered, [{ shortcut: "alt+j", description: "Open background jobs" }]);
     } finally {
         segment.dispose();
+    }
+});
+
+test("renderRightMessage omits trailing separator when a later active segment has zero visible width", () => {
+    const first = registerStatusBarSegment({
+        id: "demo.active.first",
+        text: "first",
+        states: ["active"],
+        priority: 1,
+    });
+    const zero = registerStatusBarSegment({
+        id: "demo.active.zero",
+        text: "\x1b[2m\x1b[22m",
+        states: ["active"],
+        priority: 2,
+    });
+
+    try {
+        const rendered = renderRightMessage(0, 80, (text) => text);
+        assert.ok(rendered !== undefined);
+        assert.equal(rendered.text.endsWith(" · "), false);
+    } finally {
+        first.dispose();
+        zero.dispose();
     }
 });

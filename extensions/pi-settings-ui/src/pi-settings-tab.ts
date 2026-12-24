@@ -562,6 +562,15 @@ export class PiSettingsTab implements PiSettingsPane {
                 }
             },
             onThemeChange: (setting) => {
+                if (this.activeScopeValue === "project") {
+                    this.persistProject(["theme"], setting, () => {
+                        this.savedThemes.project = setting;
+                        this.previewActive = false;
+                        this.switchTheme(setting);
+                    });
+                    return;
+                }
+
                 this.savedThemes[this.activeScopeValue] = setting;
                 this.previewActive = false;
                 this.persist(["theme"], setting, () => settings.setTheme(setting));
@@ -599,6 +608,13 @@ export class PiSettingsTab implements PiSettingsPane {
             onTreeFilterModeChange: (mode) =>
                 this.persist(["treeFilterMode"], mode, () => settings.setTreeFilterMode(mode)),
             onShowHardwareCursorChange: (enabled) => {
+                if (this.activeScopeValue === "project") {
+                    this.persistProject(["showHardwareCursor"], enabled, () => {
+                        runtime.setShowHardwareCursor(enabled);
+                    });
+                    return;
+                }
+
                 runtime.setShowHardwareCursor(enabled);
                 this.persist(["showHardwareCursor"], enabled, () =>
                     settings.setShowHardwareCursor(enabled),
@@ -621,6 +637,13 @@ export class PiSettingsTab implements PiSettingsPane {
                     settings.setDefaultProjectTrust(projectTrust),
                 ),
             onClearOnShrinkChange: (enabled) => {
+                if (this.activeScopeValue === "project") {
+                    this.persistProject(["terminal", "clearOnShrink"], enabled, () => {
+                        runtime.setClearOnShrink(enabled);
+                    });
+                    return;
+                }
+
                 runtime.setClearOnShrink(enabled);
                 this.persist(["terminal", "clearOnShrink"], enabled, () =>
                     settings.setClearOnShrink(enabled),
@@ -708,7 +731,11 @@ export class PiSettingsTab implements PiSettingsPane {
         this.writeTail = this.writeTail.then(async () => this.flushGlobalSettings());
     }
 
-    private persistProject(path: readonly string[], value: JsonValue | undefined): void {
+    private persistProject(
+        path: readonly string[],
+        value: JsonValue | undefined,
+        onSaved?: () => void,
+    ): void {
         this.writeTail = this.writeTail.then(async () => {
             const outcome = await savePiProjectSetting(this.projectSnapshot, path, value);
             if (outcome._tag === "ProjectSettingSaveFailed") {
@@ -723,6 +750,7 @@ export class PiSettingsTab implements PiSettingsPane {
             }
 
             this.projectSnapshot = outcome.snapshot;
+            onSaved?.();
 
             try {
                 await this.options.projectSettings.reload();

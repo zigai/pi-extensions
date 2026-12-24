@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, TuiMainScreen, type Component, type Terminal } from "@earendil-works/pi-tui";
 import { installAnchorInputToBottomPatch } from "../../pi-ui-tweaks/src/anchor-input-to-bottom.ts";
 import { markFooterComponent } from "../src/footer-component.ts";
+import uiEnhancements from "../src/index.ts";
 import { installFooterShrinkPaddingPatch } from "../src/tui-footer-shrink-padding.ts";
 
 const ANSI_ESCAPE_PATTERN = "\\u001b";
@@ -531,4 +533,72 @@ test("footer shrink padding keeps worked-for widget attached to editor", () => {
         "FOOTER",
     ]);
     assert.doesNotMatch(output, new RegExp(`${ANSI_ESCAPE_PATTERN}\\[2J`));
+});
+
+test("footer shrink padding patch is reinstalled on session_start after session_shutdown", async () => {
+    const recorded = new Map<string, unknown[]>();
+    const on: Pick<ExtensionAPI, "on">["on"] = (event, handler) => {
+        const list = recorded.get(event) ?? [];
+        list.push(handler);
+        recorded.set(event, list);
+
+        return () => {};
+    };
+    const pi: Parameters<typeof uiEnhancements>[0] = {
+        on,
+        registerShortcut() {},
+        getThinkingLevel: () => "medium",
+        setThinkingLevel: () => {},
+        setModel: async () => true,
+        getAllTools: () => [],
+    };
+    // Earlier tests in this file leave the keyed patch installed; clear it first to observe the factory install.
+    installFooterShrinkPaddingPatch()?.dispose();
+    const originalRender = TuiMainScreen.prototype.render;
+    const ctx = {
+        hasUI: true,
+        cwd: process.cwd(),
+        isProjectTrusted: () => false,
+        model: undefined,
+        getContextUsage: () => undefined,
+        sessionManager: {
+            getSessionId: () => "s1",
+            getLeafId: () => "l1",
+            getEntries: () => [],
+        },
+        ui: {
+            notify() {},
+            setFooter() {},
+            theme: {
+                fg: (_role: string, text: string) => text,
+                bg: (_role: string, text: string) => text,
+                bold: (text: string) => text,
+            },
+        },
+    };
+    type RecordedHandler = (
+        event: { type: string; reason: string },
+        context: typeof ctx,
+    ) => Promise<void> | void;
+    const isRecordedHandler = (value: unknown): value is RecordedHandler =>
+        typeof value === "function";
+
+    const emit = async (event: string, reason: string): Promise<void> => {
+        for (const handler of recorded.get(event) ?? []) {
+            if (isRecordedHandler(handler)) await handler({ type: event, reason }, ctx);
+        }
+    };
+
+    try {
+        uiEnhancements(pi);
+        assert.notEqual(TuiMainScreen.prototype.render, originalRender);
+        await emit("session_start", "startup");
+        await emit("session_shutdown", "reload");
+        assert.equal(TuiMainScreen.prototype.render, originalRender);
+
+        await emit("session_start", "reload");
+        assert.notEqual(TuiMainScreen.prototype.render, originalRender);
+    } finally {
+        await emit("session_shutdown", "quit");
+    }
 });

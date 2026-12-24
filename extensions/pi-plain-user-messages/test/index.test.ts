@@ -79,3 +79,17 @@ test("renders Markdown heading syntax literally in bundled user messages", async
         else process.env.PI_CODING_AGENT = originalPiFlag;
     }
 });
+
+test("does not install the render patch when shutdown fires before activation resolves", async () => {
+    const UserMessageComponent = await loadUserMessageConstructor();
+    const originalRender = UserMessageComponent.prototype.render;
+    const lifecycle = createLifecycleApi();
+    const activation = plainUserMessagesExtension(lifecycle.api);
+    for (const handler of lifecycle.shutdownHandlers) handler();
+    await activation;
+    try {
+        assert.equal(UserMessageComponent.prototype.render, originalRender);
+    } finally {
+        for (const handler of lifecycle.shutdownHandlers) handler();
+    }
+});

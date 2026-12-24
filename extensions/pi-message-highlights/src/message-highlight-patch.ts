@@ -35,7 +35,7 @@ type RenderPatchHandle = LinkedMethodPatchHandle<
 >;
 
 export type MessageHighlightPatchHandle = {
-    update(config: MessageHighlightsConfig): void;
+    update(config: MessageHighlightsConfig, getTheme?: () => HighlightTheme | undefined): void;
     dispose(): void;
 };
 
@@ -590,13 +590,14 @@ export function installMessageHighlightPatch(
     const state: PatchState = globalThis;
     const existing = state[MESSAGE_HIGHLIGHTS_PATCH_KEY];
     if (existing !== undefined) {
-        existing.handle.update(config);
+        existing.handle.update(config, getTheme);
         return existing.handle;
     }
 
     let currentConfig = config;
+    let currentGetTheme = getTheme;
     let disposed = false;
-    const getStyles = () => buildHighlightStyles(getTheme(), currentConfig);
+    const getStyles = () => buildHighlightStyles(currentGetTheme(), currentConfig);
     const patches: RenderPatchHandle[] = [];
     const thinking = { active: 0 };
     const messageCache = new HighlightRenderCache();
@@ -674,8 +675,11 @@ export function installMessageHighlightPatch(
     }
 
     const handle: MessageHighlightPatchHandle = {
-        update(next): void {
-            if (!disposed) currentConfig = next;
+        update(next, nextGetTheme): void {
+            if (disposed) return;
+
+            currentConfig = next;
+            if (nextGetTheme !== undefined) currentGetTheme = nextGetTheme;
         },
         dispose(): void {
             if (disposed) return;

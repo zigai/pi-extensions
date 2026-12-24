@@ -86,3 +86,52 @@ test("skill provider resolves manually and preserves selected snapshots across r
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test("projectSkillsFirst does not mutate the caller-owned commands array", async () => {
+    const shared = [
+        {
+            name: "skill:user" as const,
+            source: "skill" as const,
+            description: "user",
+            sourceInfo: {
+                path: "/u/SKILL.md",
+                source: "user",
+                scope: "user" as const,
+                origin: "top-level" as const,
+            },
+        },
+        {
+            name: "skill:proj" as const,
+            source: "skill" as const,
+            description: "proj",
+            sourceInfo: {
+                path: "/p/SKILL.md",
+                source: "project",
+                scope: "project" as const,
+                origin: "top-level" as const,
+            },
+        },
+    ];
+    const provider = createSkillProvider(
+        () => shared,
+        async (target) => ({ ...target, body: "" }),
+        { projectSkillsFirst: true },
+    );
+    const result = await provider.discover({
+        sourceId: "skill",
+        cwd: "/p",
+        trusted: true,
+        query: "",
+        path: [],
+        limit: 10,
+        signal: signal(),
+    });
+    assert.deepEqual(
+        result.items.map((item) => item.id),
+        ["skill:proj", "skill:user"],
+    );
+    assert.deepEqual(
+        shared.map((item) => item.name),
+        ["skill:user", "skill:proj"],
+    );
+});

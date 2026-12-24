@@ -619,4 +619,34 @@ describe("extension settings schemas", () => {
             message: "Enter a valid JSON value.",
         });
     });
+
+    it("handles cyclic $ref definitions inside anyOf without overflowing the stack", () => {
+        const schema = {
+            $schema: "https://json-schema.org/draft/2020-12/schema",
+            $id: "https://example.com/cyclic.schema.json",
+            title: "Cyclic test settings",
+            description: "Test cyclic ref",
+            type: "object",
+            additionalProperties: false,
+            $defs: {
+                choice: {
+                    anyOf: [{ $ref: "#/$defs/choice" }, { const: "a" }],
+                },
+            },
+            properties: {
+                $schema: {
+                    type: "string",
+                    default: "./schemas/cyclic.schema.json",
+                    description: "JSON Schema used by editors for this settings file.",
+                },
+                mode: { $ref: "#/$defs/choice" },
+            },
+        };
+        const parsed = parseExtensionSettingsSchema(
+            "cyclic",
+            "/schemas/cyclic.schema.json",
+            JSON.stringify(schema),
+        );
+        expect(parsed._tag).toBe("ParsedSchema");
+    });
 });

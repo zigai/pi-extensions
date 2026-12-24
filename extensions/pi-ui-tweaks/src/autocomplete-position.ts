@@ -133,16 +133,23 @@ function getAutocompleteLineCount(target: AutocompletePositionPatchTarget, width
     return autocompleteList.render(contentWidth).length;
 }
 
+const pendingForceRenders = new Map<
+    ReturnType<typeof setImmediate>,
+    AutocompletePositionPatchTarget
+>();
+
 function requestDeferredForceRender(target: AutocompletePositionPatchTarget): void {
     const tui = target.tui;
     if (tui === undefined) return;
     if (target[AUTOCOMPLETE_RESTORE_RENDER_PENDING] === true) return;
 
     target[AUTOCOMPLETE_RESTORE_RENDER_PENDING] = true;
-    setImmediate(() => {
+    const handle = setImmediate(() => {
+        pendingForceRenders.delete(handle);
         target[AUTOCOMPLETE_RESTORE_RENDER_PENDING] = undefined;
         tui.requestRender(true);
     });
+    pendingForceRenders.set(handle, target);
 }
 
 function getSelectedAutocompleteItem(
@@ -374,6 +381,12 @@ export function installAutocompletePositionPatch(
             if (disposed) return;
 
             disposed = true;
+            for (const [pending, target] of pendingForceRenders) {
+                clearImmediate(pending);
+                target[AUTOCOMPLETE_RESTORE_RENDER_PENDING] = undefined;
+            }
+
+            pendingForceRenders.clear();
             renderPatch.dispose();
             inputPatch?.dispose();
             mousePatch?.dispose();
