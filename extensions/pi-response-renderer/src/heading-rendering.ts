@@ -69,36 +69,38 @@ type HeadingTheme = {
 function isHeadingTheme(value: unknown): value is HeadingTheme {
     if (typeof value !== "object" || value === null) return false;
 
-    if (!(
-        "heading" in value &&
-        typeof value.heading === "function" &&
-        "link" in value &&
-        typeof value.link === "function" &&
-        "linkUrl" in value &&
-        typeof value.linkUrl === "function" &&
-        "code" in value &&
-        typeof value.code === "function" &&
-        "codeBlock" in value &&
-        typeof value.codeBlock === "function" &&
-        "codeBlockBorder" in value &&
-        typeof value.codeBlockBorder === "function" &&
-        "quote" in value &&
-        typeof value.quote === "function" &&
-        "quoteBorder" in value &&
-        typeof value.quoteBorder === "function" &&
-        "hr" in value &&
-        typeof value.hr === "function" &&
-        "listBullet" in value &&
-        typeof value.listBullet === "function" &&
-        "bold" in value &&
-        typeof value.bold === "function" &&
-        "italic" in value &&
-        typeof value.italic === "function" &&
-        "strikethrough" in value &&
-        typeof value.strikethrough === "function" &&
-        "underline" in value &&
-        typeof value.underline === "function"
-    )) {
+    if (
+        !(
+            "heading" in value &&
+            typeof value.heading === "function" &&
+            "link" in value &&
+            typeof value.link === "function" &&
+            "linkUrl" in value &&
+            typeof value.linkUrl === "function" &&
+            "code" in value &&
+            typeof value.code === "function" &&
+            "codeBlock" in value &&
+            typeof value.codeBlock === "function" &&
+            "codeBlockBorder" in value &&
+            typeof value.codeBlockBorder === "function" &&
+            "quote" in value &&
+            typeof value.quote === "function" &&
+            "quoteBorder" in value &&
+            typeof value.quoteBorder === "function" &&
+            "hr" in value &&
+            typeof value.hr === "function" &&
+            "listBullet" in value &&
+            typeof value.listBullet === "function" &&
+            "bold" in value &&
+            typeof value.bold === "function" &&
+            "italic" in value &&
+            typeof value.italic === "function" &&
+            "strikethrough" in value &&
+            typeof value.strikethrough === "function" &&
+            "underline" in value &&
+            typeof value.underline === "function"
+        )
+    ) {
         return false;
     }
 
