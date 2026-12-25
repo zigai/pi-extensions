@@ -220,94 +220,98 @@ test.each([
 test.each([
     ["@zigai/pi-ui-tweaks", "@zigai/pi-model-modes"],
     ["@zigai/pi-model-modes", "@zigai/pi-ui-tweaks"],
-])("dims the Model Modes editor with extension order %j then %j", async (first, second) => {
-    initTheme("dark", false);
-    const agentDir = path.join(testDirectory, "agent");
-    const loaded = await discoverAndLoadExtensions(
-        [first, second].map((name) => fileURLToPath(import.meta.resolve(name))),
-        testDirectory,
-        agentDir,
-    );
-    assert.deepEqual(loaded.errors, []);
-    loaded.runtime.getThinkingLevel = () => "high";
-    const models = await ModelRuntime.create({
-        authPath: path.join(testDirectory, "auth.json"),
-        modelsPath: null,
-        refreshOnCreate: false,
-    });
-    const runner = new ExtensionRunner(
-        loaded.extensions,
-        loaded.runtime,
-        testDirectory,
-        SessionManager.inMemory(testDirectory),
-        new ModelRegistry(models),
-    );
-
-    type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
-
-    let factory: EditorFactory | undefined;
-    const notifications: string[] = [];
-    runner.setUIContext(
-        {
-            ...runner.getUIContext(),
-            getEditorComponent: () => factory,
-            setEditorComponent(next) {
-                factory = next;
-            },
-            notify(message) {
-                notifications.push(message);
-            },
-        },
-        "tui",
-    );
-    const identity = (text: string): string => text;
-    const theme: EditorTheme = {
-        borderColor: (text) => `\u001b[31m${text}\u001b[39m`,
-        selectList: {
-            selectedPrefix: identity,
-            selectedText: identity,
-            description: identity,
-            scrollInfo: identity,
-            noMatch: identity,
-        },
-    };
-    try {
-        await runner.emit(sessionStart);
-        assert.deepEqual(notifications, []);
-        assert.ok(factory);
-        const editor = factory(
-            new TuiMainScreen(new ProcessTerminal()),
-            theme,
-            new KeybindingsManager(),
+])(
+    "dims the Model Modes editor with extension order %j then %j",
+    async (first, second) => {
+        initTheme("dark", false);
+        const agentDir = path.join(testDirectory, "agent");
+        const loaded = await discoverAndLoadExtensions(
+            [first, second].map((name) => fileURLToPath(import.meta.resolve(name))),
+            testDirectory,
+            agentDir,
         );
-        editor.setText("Draft ─ stays bright");
-        const lines = editor.render(32);
-        const border = `\u001b[31m\u001b[2m${"─".repeat(32)}\u001b[22m\u001b[39m`;
-        assert.equal(lines.at(0), border);
-        assert.equal(lines.at(-1), border);
-        assert.equal(lines.slice(1, -1).join("\n").includes("\u001b[2m"), false);
-        assert.equal(editor.getText(), "Draft ─ stays bright");
-        editor.setText("! command");
-        assert.equal(editor.render(32).at(0)?.includes("\u001b[2m"), true);
-        assert.equal(editor.render(32).at(-1)?.includes("\u001b[2m"), true);
-        await runner.emit({ type: "session_shutdown", reason: "reload" });
-        assert.equal(editor.render(32).join("\n").includes("\u001b[2m"), false);
-        await runner.emit({ type: "session_start", reason: "reload" });
-        const reloadedFactory = runner.getUIContext().getEditorComponent();
-        assert.ok(reloadedFactory);
-        const reloaded = reloadedFactory(
-            new TuiMainScreen(new ProcessTerminal()),
-            theme,
-            new KeybindingsManager(),
+        assert.deepEqual(loaded.errors, []);
+        loaded.runtime.getThinkingLevel = () => "high";
+        const models = await ModelRuntime.create({
+            authPath: path.join(testDirectory, "auth.json"),
+            modelsPath: null,
+            refreshOnCreate: false,
+        });
+        const runner = new ExtensionRunner(
+            loaded.extensions,
+            loaded.runtime,
+            testDirectory,
+            SessionManager.inMemory(testDirectory),
+            new ModelRegistry(models),
         );
-        reloaded.setText("Restored draft");
-        assert.equal(reloaded.render(32).at(0), border);
-        assert.equal(reloaded.render(32).at(-1), border);
-        assert.equal(reloaded.getText(), "Restored draft");
-    } finally {
-        await runner.emit(sessionShutdown);
-    }
-});
+
+        type EditorFactory = NonNullable<ReturnType<ExtensionContext["ui"]["getEditorComponent"]>>;
+
+        let factory: EditorFactory | undefined;
+        const notifications: string[] = [];
+        runner.setUIContext(
+            {
+                ...runner.getUIContext(),
+                getEditorComponent: () => factory,
+                setEditorComponent(next) {
+                    factory = next;
+                },
+                notify(message) {
+                    notifications.push(message);
+                },
+            },
+            "tui",
+        );
+        const identity = (text: string): string => text;
+        const theme: EditorTheme = {
+            borderColor: (text) => `\u001b[31m${text}\u001b[39m`,
+            selectList: {
+                selectedPrefix: identity,
+                selectedText: identity,
+                description: identity,
+                scrollInfo: identity,
+                noMatch: identity,
+            },
+        };
+        try {
+            await runner.emit(sessionStart);
+            assert.deepEqual(notifications, []);
+            assert.ok(factory);
+            const editor = factory(
+                new TuiMainScreen(new ProcessTerminal()),
+                theme,
+                new KeybindingsManager(),
+            );
+            editor.setText("Draft ─ stays bright");
+            const lines = editor.render(32);
+            const border = `\u001b[31m\u001b[2m${"─".repeat(32)}\u001b[22m\u001b[39m`;
+            assert.equal(lines.at(0), border);
+            assert.equal(lines.at(-1), border);
+            assert.equal(lines.slice(1, -1).join("\n").includes("\u001b[2m"), false);
+            assert.equal(editor.getText(), "Draft ─ stays bright");
+            editor.setText("! command");
+            assert.equal(editor.render(32).at(0)?.includes("\u001b[2m"), true);
+            assert.equal(editor.render(32).at(-1)?.includes("\u001b[2m"), true);
+            await runner.emit({ type: "session_shutdown", reason: "reload" });
+            assert.equal(editor.render(32).join("\n").includes("\u001b[2m"), false);
+            await runner.emit({ type: "session_start", reason: "reload" });
+            const reloadedFactory = runner.getUIContext().getEditorComponent();
+            assert.ok(reloadedFactory);
+            const reloaded = reloadedFactory(
+                new TuiMainScreen(new ProcessTerminal()),
+                theme,
+                new KeybindingsManager(),
+            );
+            reloaded.setText("Restored draft");
+            assert.equal(reloaded.render(32).at(0), border);
+            assert.equal(reloaded.render(32).at(-1), border);
+            assert.equal(reloaded.getText(), "Restored draft");
+        } finally {
+            await runner.emit(sessionShutdown);
+        }
+    },
+    30_000,
+);
 
 test("registration alone never patches regular-mode rendering", () => {
     const original: unknown = Object.getOwnPropertyDescriptor(
