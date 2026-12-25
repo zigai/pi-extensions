@@ -453,7 +453,7 @@ it("marks an aborted command resolving with exitCode null as stopped", async () 
         operations: {
             exec: async (_command, _cwd, options) =>
                 new Promise((resolve) => {
-                    if (options.signal?.aborted) {
+                    if (options.signal?.aborted === true) {
                         resolve({ exitCode: null });
                         return;
                     }

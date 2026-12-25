@@ -108,12 +108,10 @@ export function detectStructuredOutputLanguage(text: string | undefined): string
 }
 
 function looksLikeJson(text: string): boolean {
-    if (
-        !(
-            (text.startsWith("{") && text.endsWith("}")) ||
-            (text.startsWith("[") && text.endsWith("]"))
-        )
-    ) {
+    if (!(
+        (text.startsWith("{") && text.endsWith("}")) ||
+        (text.startsWith("[") && text.endsWith("]"))
+    )) {
         return false;
     }
 
